@@ -62,6 +62,8 @@ Average input-to-action latency: ~8 ms (half a tick).
 - One cell = one authoritative server instance
 - Handoff via snapshot → transfer → resume (no dual authority)
 
+> **Idea to try (not decided, not implemented):** assign servers contiguous ranges of cells along a Hilbert curve, sized by entity count, and rebalance by moving range boundaries. See `docs/hilbert-curve-sharding.md`. The fixed cells and consistent hash ring described here remain the current design.
+
 ### Combat Bubbles
 
 - Spawned on engagement
