@@ -61,7 +61,7 @@ impl RegionBuffer {
         }
         // Grains with no contact only move and meet the walls: once is enough.
         for i in 0..self.own {
-            if self.list(i).is_empty() {
+            if self.list(i).is_empty() && !self.asleep[i] {
                 self.relax(i, &model, params, envelope, false, true);
             }
         }
@@ -90,7 +90,7 @@ impl RegionBuffer {
             rel_start: offset(self.start[i], self.start[j]),
             shift: self.shift[j],
             off: self.off[j],
-            fixed: false,
+            fixed: self.asleep[j],
             halo: j >= self.own,
             faster: (self.speed[j], self.rows[j]) > (self.speed[i], self.rows[i]),
             rows: (self.rows[i], self.rows[j]),

@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::tunnel_scene::{passes_through, speeds, Target, D};
+use common::tunnel_scene::{passes_through, speeds, Target};
 
 #[test]
 fn nothing_tunnels_at_any_speed_the_velocity_type_allows() {

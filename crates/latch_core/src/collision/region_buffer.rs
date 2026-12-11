@@ -2,7 +2,8 @@
 
 use super::block_grid::BlockGrid;
 use super::cell_bins::CellBins;
-use super::grain_record::GrainRecord;
+use super::grain_record::{GrainRecord, ASLEEP};
+use super::rest_state::next_rest;
 use super::motion_bounds::MotionBounds;
 use super::region::Region;
 use super::region_partition::RegionPartition;
@@ -39,6 +40,11 @@ pub(crate) struct RegionBuffer {
     /// Velocity read from the snapshot.
     pub(super) stored_vel: Vec<[f32; 3]>,
     pub(super) rows: Vec<u32>,
+    /// Sleeping this tick: a fixed obstacle (no path, not solved).
+    pub(super) asleep: Vec<bool>,
+    /// Owned grains: rest counter read, and whether the tick ended still.
+    pub(super) rest: Vec<u16>,
+    pub(super) still: Vec<bool>,
     /// Owned grains with an active contact in the last sweep.
     pub(super) touched: Vec<bool>,
     pub(super) window: RegionWindow,
@@ -95,6 +101,7 @@ impl RegionBuffer {
         let fast_speed = bounds.fast_speed();
         self.fast_items.extend((0..self.start.len() as u32).filter(|&i| self.speed[i as usize] > fast_speed));
         self.touched.resize(self.own, false);
+        self.still.resize(self.own, false);
         self.held_back.resize(self.own, [0.0; 3]);
         self.vel.resize(self.own, [0.0; 3]);
         self.start.len() - self.own
@@ -102,17 +109,33 @@ impl RegionBuffer {
 
     /// Write the owned grains to `out` (same order as the region's grains):
     /// end position rounded to units and kept inside `walls`, velocity
-    /// rounded to the i16 range.
-    pub fn store(&self, out: &mut [GrainMotion], walls: &super::BoxWalls) {
+    /// rounded to the i16 range, rest counter advanced. A sleeping grain is
+    /// written back unchanged; one that falls asleep now keeps no velocity.
+    /// Returns the number asleep after this tick.
+    pub fn store(&self, out: &mut [GrainMotion], walls: &super::BoxWalls, sleep: &super::SleepParams) -> usize {
         debug_assert_eq!(out.len(), self.own);
+        let mut asleep = 0;
         for (i, slot) in out.iter_mut().enumerate() {
+            if self.asleep[i] {
+                *slot = GrainMotion { pos: self.start[i], vel: [0; 3], rest: self.rest[i] };
+                asleep += 1;
+                continue;
+            }
+            let rest = next_rest(self.rest[i], self.still[i], sleep);
             let pos = [0, 1, 2].map(|a| {
                 let end = i64::from(self.start[i][a]) + (self.shift[i][a] + self.off[i][a]).round() as i64;
                 end.clamp(i64::from(walls.min[a]), i64::from(walls.max[a])) as i32
             });
-            let vel = self.vel[i].map(|v| v.round().clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16);
-            *slot = GrainMotion { pos, vel };
+            let falls_asleep = sleep.ticks > 0 && rest >= sleep.ticks;
+            let vel = if falls_asleep {
+                [0; 3]
+            } else {
+                self.vel[i].map(|v| v.round().clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16)
+            };
+            asleep += usize::from(falls_asleep);
+            *slot = GrainMotion { pos, vel, rest };
         }
+        asleep
     }
 
     fn clear(&mut self) {
@@ -127,6 +150,9 @@ impl RegionBuffer {
         self.held_back.clear();
         self.stored_vel.clear();
         self.rows.clear();
+        self.asleep.clear();
+        self.rest.clear();
+        self.still.clear();
         self.touched.clear();
         self.window_cell.clear();
         self.fast_items.clear();
@@ -150,6 +176,8 @@ impl RegionBuffer {
         self.off.push(disp);
         self.stored_vel.push(record.motion.vel.map(f32::from));
         self.rows.push(record.row);
+        self.asleep.push(record.flags & ASLEEP != 0);
+        self.rest.push(record.motion.rest);
     }
 
     /// The fast grain's path, grown by `contact`, overlaps the window's cells.

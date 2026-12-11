@@ -16,4 +16,11 @@ pub(crate) struct GrainRecord {
     pub cell: [i32; 3],
     /// Row in the archetype storage.
     pub row: u32,
+    /// `ASLEEP` and `WAKE_SEED` bits.
+    pub flags: u8,
 }
+
+/// The grain sleeps this tick: no motion, a fixed obstacle.
+pub(crate) const ASLEEP: u8 = 1;
+/// The grain was woken for this tick; grains resting on it wake too.
+pub(crate) const WAKE_SEED: u8 = 2;

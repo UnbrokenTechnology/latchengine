@@ -9,9 +9,11 @@ impl RegionBuffer {
     /// `contact` (diameter + margin) of its own path at some point of the
     /// tick (closest distance between the capsule axes). Slow candidates come
     /// from the window cells around the grain's path; fast grains are tested
-    /// one by one. Returns the number of distinct pairs this region counts:
-    /// owned-owned pairs once, owned-halo pairs only when the owned grain has
-    /// the lower storage row, so the sum over regions counts each pair once.
+    /// one by one. Sleeping owned grains get no list. Returns the number of
+    /// distinct pairs this region counts: owned-owned pairs once, owned-halo
+    /// pairs only when the owned grain has the lower storage row, pairs with
+    /// a sleeping grain from the awake side, so the sum over regions counts
+    /// each pair once.
     pub fn build_contacts(&mut self, contact: u32, cell_size: i32, fast_speed: u32) -> u64 {
         self.bins.bin(&self.window_cell[..self.binned], self.window.cell_count());
         let reach = self.reach.expect("load runs first");
@@ -19,6 +21,11 @@ impl RegionBuffer {
         let mut pairs = 0u64;
         self.nbr_start.push(0);
         for i in 0..self.own {
+            if self.asleep[i] {
+                // Asleep: not solved; awake grains list it as a fixed obstacle.
+                self.nbr_start.push(self.nbrs.len() as u32);
+                continue;
+            }
             let bound = if self.speed[i] > fast_speed { [fast_speed; 3] } else { reach.slow_bound };
             let grow = bound.map(|b| i64::from(contact) + i64::from(b));
             let (lo, hi) = self.cell_box(i, grow, cell_size);
@@ -66,7 +73,14 @@ impl RegionBuffer {
             return 0;
         }
         self.nbrs.push(j as u32);
-        let counted_here = if j < self.own { j > i } else { self.rows[i] < self.rows[j] };
+        // A pair with a sleeping grain is counted from its awake side.
+        let counted_here = if self.asleep[j] {
+            true
+        } else if j < self.own {
+            j > i
+        } else {
+            self.rows[i] < self.rows[j]
+        };
         u64::from(counted_here)
     }
 

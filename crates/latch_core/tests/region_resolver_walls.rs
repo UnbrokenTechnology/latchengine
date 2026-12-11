@@ -37,7 +37,7 @@ fn walls_and_floor_hold_under_a_deep_pile() {
     // grain fired into the pile at full i16 speed toward the left wall.
     let mut world = world_with_rows_per_page(256);
     let half_width = spawn_silo(&mut world, D, 8, 50);
-    latch_core::spawn!(world, Pos { x: half_width - D, y: 25 * D, z: 0 }, Vel { x: i16::MIN, y: -D as i16, z: 0 });
+    latch_core::spawn!(world, Pos { x: half_width - D, y: 25 * D, z: 0 }, Vel { x: i16::MIN, y: -D as i16, ..Vel::ZERO });
     let params = params_for(D, half_width);
     let mut resolver = RegionResolver::new(params, ResolverConfig::default());
     for t in 0..120 {

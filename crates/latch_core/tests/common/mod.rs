@@ -8,4 +8,5 @@ pub mod limits_scene;
 pub mod pile_overlap;
 pub mod sand_scene;
 pub mod sim_tick;
+pub mod sleep_scene;
 pub mod tunnel_scene;

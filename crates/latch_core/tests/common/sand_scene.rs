@@ -1,7 +1,7 @@
 //! Sand grains like poc4, in 3D: components, contact model, spawning,
 //! movement, hash.
 
-use latch_core::collision::{BoxWalls, GrainComponents, GrainMotion, SphereParams};
+use latch_core::collision::{BoxWalls, GrainComponents, GrainMotion, SleepParams, SphereParams};
 use latch_core::define_component;
 use latch_core::ecs::{Component, PageBudget, World};
 use std::num::NonZeroUsize;
@@ -21,6 +21,8 @@ pub struct Vel {
     pub x: i16,
     pub y: i16,
     pub z: i16,
+    /// The resolver's rest counter (ticks at rest; see `SleepParams`).
+    pub rest: u16,
 }
 define_component!(Vel, 8_002, "ResolverTestVel");
 
@@ -31,7 +33,7 @@ impl Pos {
 }
 
 impl Vel {
-    pub const ZERO: Self = Self { x: 0, y: 0, z: 0 };
+    pub const ZERO: Self = Self { x: 0, y: 0, z: 0, rest: 0 };
 }
 
 pub struct Sand;
@@ -41,11 +43,11 @@ impl GrainComponents for Sand {
     type Velocity = Vel;
 
     fn load(p: Pos, v: Vel) -> GrainMotion {
-        GrainMotion { pos: [p.x, p.y, p.z], vel: [v.x, v.y, v.z] }
+        GrainMotion { pos: [p.x, p.y, p.z], vel: [v.x, v.y, v.z], rest: v.rest }
     }
 
     fn store(m: GrainMotion) -> (Pos, Vel) {
-        (Pos::at(m.pos), Vel { x: m.vel[0], y: m.vel[1], z: m.vel[2] })
+        (Pos::at(m.pos), Vel { x: m.vel[0], y: m.vel[1], z: m.vel[2], rest: m.rest })
     }
 }
 
@@ -74,6 +76,7 @@ pub fn params_sized(diameter: i32, half_width: i32) -> SphereParams {
         contact_margin: diameter / 4,
         linear_damping: 0.9,
         tangent_friction: 0.2,
+        sleep: SleepParams::for_diameter(diameter),
     }
 }
 
@@ -159,7 +162,7 @@ pub fn move_all(world: &mut World, step: impl Fn(Pos, Vel) -> (Pos, Vel)) {
     world.swap_buffers();
 }
 
-/// FNV-1a over every row's id, position and velocity in the current buffer,
+/// FNV-1a over every row's id, position, velocity and rest counter in the current buffer,
 /// in row order.
 pub fn state_hash(world: &World) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
@@ -183,6 +186,7 @@ pub fn state_hash(world: &World) -> u64 {
                 for c in [v.x, v.y, v.z] {
                     eat(&c.to_le_bytes());
                 }
+                eat(&v.rest.to_le_bytes());
             }
         }
     }

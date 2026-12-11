@@ -18,7 +18,7 @@
 
 use latch_core::collision::{
     measure_penetration, BoxWalls, GrainComponents, GrainMotion, RegionResolver,
-    ResolverConfig, ResolverStats, SphereParams,
+    ResolverConfig, ResolverStats, SleepParams, SphereParams,
 };
 use latch_core::define_component;
 use latch_core::ecs::{SystemDescriptor, SystemHandle, World};
@@ -64,6 +64,8 @@ define_component!(Position, 1, "Position");
 struct Velocity {
     x: i16,
     y: i16,
+    /// The resolver's rest counter (see `SleepParams`).
+    rest: u16,
 }
 define_component!(Velocity, 2, "Velocity");
 
@@ -88,13 +90,14 @@ impl GrainComponents for SandGrain {
         GrainMotion {
             pos: [position.x, position.y, 0],
             vel: [velocity.x, velocity.y, 0],
+            rest: velocity.rest,
         }
     }
 
     fn store(motion: GrainMotion) -> (Position, Velocity) {
         (
             Position { x: motion.pos[0], y: motion.pos[1] },
-            Velocity { x: motion.vel[0], y: motion.vel[1] },
+            Velocity { x: motion.vel[0], y: motion.vel[1], rest: motion.rest },
         )
     }
 }
@@ -112,6 +115,7 @@ fn sand_sphere_params() -> SphereParams {
         contact_margin: PARTICLE_DIAMETER / 4,
         linear_damping: COLLISION_LINEAR_DAMPING,
         tangent_friction: COLLISION_TANGENT_FRICTION,
+        sleep: SleepParams::for_diameter(PARTICLE_DIAMETER),
     }
 }
 
@@ -437,7 +441,7 @@ impl ParticleRenderer {
                         let velocity = velocities
                             .as_ref()
                             .map(|slice| slice[i])
-                            .unwrap_or(Velocity { x: 0, y: 0 });
+                            .unwrap_or(Velocity { x: 0, y: 0, rest: 0 });
                         instance_data.push(InstanceData {
                             position: [positions[i].x, positions[i].y],
                             velocity: [velocity.x, velocity.y],
@@ -583,7 +587,7 @@ fn spawn_sand(world: &mut World, grains: usize, cols: usize) {
             g: 127,
             b: (((100 - hue) * 255) / 100) as u8,
         };
-        spawn!(world, pos, Velocity { x: 0, y: 0 }, color);
+        spawn!(world, pos, Velocity { x: 0, y: 0, rest: 0 }, color);
     }
 }
 
@@ -638,14 +642,15 @@ impl App {
                     self.profiler.get_timing(name).as_secs_f64() * 1e3 / window.2 as f64
                 };
                 println!(
-                    "tick {tick:>6}: avg {:6.2} ms (collision {:6.2}), max {:6.2} ms | contacts {:>8}, regions {:>5}, halo {:>7}, fast {:>6}",
+                    "tick {tick:>6}: avg {:6.2} ms (collision {:6.2}), max {:6.2} ms | contacts {:>8}, regions {:>5}, halo {:>7}, fast {:>6}, asleep {:>8}",
                     window.0.as_secs_f64() * 1e3 / window.2 as f64,
                     per_tick("collision"),
                     window.1.as_secs_f64() * 1e3,
                     s.contacts,
                     s.regions,
                     s.halo_grains,
-                    s.fast_grains
+                    s.fast_grains,
+                    s.asleep
                 );
                 self.profiler.reset();
                 window = (std::time::Duration::ZERO, std::time::Duration::ZERO, 0);

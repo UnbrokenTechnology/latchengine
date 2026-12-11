@@ -53,6 +53,24 @@ impl RegionPartition {
         &self.regions
     }
 
+    /// Grains in sorted order, to change their motion state (not their cell).
+    #[inline]
+    pub fn sorted_mut(&mut self) -> &mut [GrainRecord] {
+        &mut self.sorted
+    }
+
+    /// Sorted positions of the grains in grid-relative cell `rel`; empty
+    /// outside the grid.
+    pub fn cell_at(&self, rel: [i64; 3]) -> Range<usize> {
+        let shift = self.grid.side().trailing_zeros();
+        let mask = (1i64 << shift) - 1;
+        if rel.iter().any(|&v| v < 0) {
+            return 0..0;
+        }
+        let rank = self.grid.rank_in_block(rel.map(|v| (v & mask) as usize));
+        self.cell_run(rel.map(|v| v >> shift), rank, rank + 1)
+    }
+
     /// Start of each block's grains in `sorted()`, plus the total at the end.
     #[inline]
     pub fn block_starts(&self) -> &[usize] {

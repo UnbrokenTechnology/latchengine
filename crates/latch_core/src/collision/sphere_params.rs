@@ -1,6 +1,6 @@
 //! Constants of the sphere contact model.
 
-use super::BoxWalls;
+use super::{BoxWalls, SleepParams};
 
 /// Motion and contact model for equal spheres. All lengths are in engine units.
 #[derive(Clone, Copy, Debug)]
@@ -17,6 +17,8 @@ pub struct SphereParams {
     pub contact_margin: i32,
     /// Velocity factor applied once per tick to grains that touched anything.
     pub linear_damping: f32,
-    /// Share of the tangential relative velocity removed per contact and tick.
+    /// Share of the tangential relative displacement removed per contact and tick.
     pub tangent_friction: f32,
+    /// When grains fall asleep and wake.
+    pub sleep: SleepParams,
 }
