@@ -1,13 +1,13 @@
 //! A world spread far wider than its grain count: blocks grow to thousands
 //! of cells, so the partition sorts inside blocks by comparison and regions
-//! bin their window sparsely. Contacts must still be exactly the brute-force
-//! pairs, and the result must not depend on the thread count.
+//! bin their window sparsely. With nothing moving, contacts must still be
+//! exactly the brute-force pairs within diameter + margin, and the result must not depend on the thread count.
 
 mod common;
 
 use common::brute_force::pairs_within;
 use common::sand_scene::*;
-use latch_core::collision::{RegionResolver, ResolverConfig};
+use latch_core::collision::{RegionResolver, ResolverConfig, SphereParams};
 use latch_core::ecs::World;
 
 /// 50 clusters of 40 grains, clusters scattered over ±1e9 units.
@@ -38,9 +38,10 @@ fn run(threads: usize) -> (u64, u64, usize) {
     pool.install(|| {
         let mut world = world_with_rows_per_page(256);
         let positions = spawn_clusters(&mut world);
-        let mut resolver = RegionResolver::new(params(i32::MAX / 2 - 1), ResolverConfig::default());
+        let still = SphereParams { gravity: [0; 3], ..params(i32::MAX / 2 - 1) };
+        let mut resolver = RegionResolver::new(still, ResolverConfig::default());
         let stats = resolver.run::<Sand>(&mut world).unwrap();
-        assert_eq!(stats.contacts, pairs_within(&positions, i64::from(DIAMETER)));
+        assert_eq!(stats.contacts, pairs_within(&positions, i64::from(DIAMETER + still.contact_margin)));
         world.swap_buffers();
         for _ in 0..5 {
             resolver.run::<Sand>(&mut world).unwrap();

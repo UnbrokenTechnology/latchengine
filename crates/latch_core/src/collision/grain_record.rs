@@ -2,14 +2,18 @@
 
 use super::GrainMotion;
 
-/// A grain's snapshot state, grid cell and storage row.
+/// A grain's snapshot state, this tick's predicted displacement, grid cell
+/// and storage row.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct GrainRecord {
     pub motion: GrainMotion,
-    /// Absolute grid cell (`floor(pos / cell_size)` per axis).
+    /// Displacement over this tick if nothing is hit: velocity plus gravity
+    /// (zero for a sleeping grain), in units.
+    pub disp: [i32; 3],
+    /// Largest `|disp|` over the axes.
+    pub speed: u32,
+    /// Absolute grid cell of the start position (`floor(pos / cell_size)`).
     pub cell: [i32; 3],
     /// Row in the archetype storage.
     pub row: u32,
-    /// Tie-break sign for axis-aligned contacts: -1 for even entity ids, +1 for odd.
-    pub jitter_sign: i8,
 }

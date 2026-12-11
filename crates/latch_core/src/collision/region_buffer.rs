@@ -1,149 +1,170 @@
 //! The small buffer one worker solves a region in.
 
+use super::block_grid::BlockGrid;
 use super::cell_bins::CellBins;
 use super::grain_record::GrainRecord;
+use super::motion_bounds::MotionBounds;
 use super::region::Region;
 use super::region_partition::RegionPartition;
+use super::region_reach::{region_reach, RegionReach};
 use super::region_window::RegionWindow;
 use super::window_gather::gather_halo;
-use super::{resolve_grain, GrainMotion, SphereParams};
+use super::GrainMotion;
 
-/// Owned grains (local indices `0..own`) followed by halo grains: copies,
-/// read once from the snapshot, solved in place, written out once.
+/// Owned grains (local indices `0..own`), then halo grains whose start cell
+/// is in the window (`own..binned`), then fast grains from farther away
+/// whose path crosses the window (`binned..`). Copies, read once from the
+/// snapshot, solved in place, written out once.
 #[derive(Default)]
 pub(crate) struct RegionBuffer {
-    own: usize,
-    pos: Vec<[i32; 3]>,
-    vel: Vec<[i16; 3]>,
-    jitter: Vec<f32>,
-    rows: Vec<u32>,
-    window: RegionWindow,
-    window_cell: Vec<u64>,
-    bins: CellBins,
-    nbr_start: Vec<u32>,
-    nbrs: Vec<u32>,
+    pub(super) own: usize,
+    pub(super) binned: usize,
+    pub(super) grid: BlockGrid,
+    pub(super) reach: Option<RegionReach>,
+    pub(super) start: Vec<[i32; 3]>,
+    /// Predicted displacement (velocity plus gravity) over the tick.
+    pub(super) disp: Vec<[f32; 3]>,
+    pub(super) speed: Vec<u32>,
+    /// Start shift (out of start overlaps) and displacement from the
+    /// shifted start: solved for owned grains. Halo grains keep no shift;
+    /// a resting one (moving less than `resting_speed`) is assumed to move by
+    /// its velocity alone, since its own supports will stop gravity's step,
+    /// a moving one by its predicted displacement.
+    pub(super) shift: Vec<[f32; 3]>,
+    pub(super) off: Vec<[f32; 3]>,
+    /// Owned grains: velocity out, and displacement the envelope held back
+    /// in the last sweep (kept as momentum).
+    pub(super) vel: Vec<[f32; 3]>,
+    pub(super) held_back: Vec<[f32; 3]>,
+    /// Velocity read from the snapshot.
+    pub(super) stored_vel: Vec<[f32; 3]>,
+    pub(super) rows: Vec<u32>,
+    /// Owned grains with an active contact in the last sweep.
+    pub(super) touched: Vec<bool>,
+    pub(super) window: RegionWindow,
+    pub(super) window_cell: Vec<u64>,
+    pub(super) bins: CellBins,
+    /// Local indices of fast grains (owned or halo).
+    pub(super) fast_items: Vec<u32>,
+    pub(super) nbr_start: Vec<u32>,
+    pub(super) nbrs: Vec<u32>,
 }
 
 impl RegionBuffer {
-    /// Copy the region's grains and its halo: grains of other blocks within
-    /// one cell of the region. Returns the halo size.
-    pub fn load(&mut self, partition: &RegionPartition, region: &Region) -> usize {
+    /// Copy the region's grains, every grain whose start cell is within
+    /// reach of them (see `region_reach`), and every fast grain whose path
+    /// crosses that window. Returns the number of halo grains.
+    pub fn load(
+        &mut self,
+        partition: &RegionPartition,
+        bounds: &MotionBounds,
+        region: &Region,
+        contact: u32,
+        cell_size: i32,
+        resting_speed: u32,
+    ) -> usize {
         self.clear();
-        self.window = RegionWindow::around(partition.grid(), region, 1);
-        for record in &partition.sorted()[region.start..region.end] {
-            self.push_grain(partition, record, true);
+        self.grid = *partition.grid();
+        let reach = region_reach(partition, bounds, region, contact, cell_size as u32);
+        self.reach = Some(reach);
+        self.window = RegionWindow::around(partition.grid(), region, reach.halo_cells);
+        let sorted = partition.sorted();
+        for record in &sorted[region.start..region.end] {
+            self.push_binned(record);
         }
         self.own = region.len();
         let window = self.window;
-        gather_halo(partition, region, &window, |record| self.push_grain(partition, record, false));
-        self.pos.len() - self.own
-    }
-
-    /// Build every owned grain's neighbour list (centre distance ≤
-    /// `diameter`) from the 27 cells around it. Returns the number of
-    /// distinct pairs this region is responsible for counting: owned-owned
-    /// pairs once, owned-halo pairs only when the owned grain has the lower
-    /// storage row, so the sum over regions counts each pair once.
-    pub fn build_contacts(&mut self, diameter: i32) -> u64 {
-        self.bins.bin(&self.window_cell, self.window.cell_count());
-        let reach_sq = i64::from(diameter) * i64::from(diameter);
-        let [wx, _, wz] = self.window.dims;
-        let mut pairs = 0u64;
-        self.nbr_start.push(0);
-        for i in 0..self.own {
-            // Owned grains never sit in the halo, so all 27 cells are in the window.
-            let cell = self.window_cell[i];
-            for dy in [-1i64, 0, 1] {
-                for dz in [-1i64, 0, 1] {
-                    let centre = (cell as i64 + (dy * wz as i64 + dz) * wx as i64) as u64;
-                    for &j in self.bins.cells(centre - 1, centre + 1) {
-                        let j_us = j as usize;
-                        if j_us == i || !self.within(i, j_us, reach_sq) {
-                            continue;
-                        }
-                        self.nbrs.push(j);
-                        let counted_here =
-                            if j_us < self.own { j_us > i } else { self.rows[i] < self.rows[j_us] };
-                        pairs += u64::from(counted_here);
-                    }
-                }
+        gather_halo(partition, region, &window, |record| self.push_binned(record));
+        self.binned = self.start.len();
+        for &k in bounds.fast() {
+            let k = k as usize;
+            if (region.start..region.end).contains(&k) {
+                continue;
             }
-            let list_start = *self.nbr_start.last().unwrap() as usize;
-            let rows = &self.rows;
-            self.nbrs[list_start..].sort_unstable_by_key(|&j| (scramble(rows[j as usize]), j));
-            self.nbr_start.push(self.nbrs.len() as u32);
-        }
-        pairs
-    }
-
-    /// `iterations` Gauss-Seidel sweeps over the owned grains. Halo grains
-    /// stay at their snapshot positions.
-    ///
-    /// The kernel moves one grain per contact in turn, so the order matters:
-    /// a fixed spatial order makes every grain drift the same way. Sweeps
-    /// therefore alternate direction (symmetric Gauss-Seidel), and neighbour
-    /// lists are ordered by a hash of the neighbour's row, not by position.
-    pub fn solve(&mut self, params: &SphereParams, iterations: usize) {
-        for sweep in 0..iterations {
-            let backward = sweep % 2 == 1;
-            for k in 0..self.own {
-                let i = if backward { self.own - 1 - k } else { k };
-                let list = &self.nbrs[self.nbr_start[i] as usize..self.nbr_start[i + 1] as usize];
-                let pos = &self.pos;
-                let motion = GrainMotion { pos: pos[i], vel: self.vel[i] };
-                let neighbour = |&j: &u32| pos[j as usize];
-                let solved = if backward {
-                    resolve_grain(params, motion, self.jitter[i], list.iter().rev().map(neighbour))
-                } else {
-                    resolve_grain(params, motion, self.jitter[i], list.iter().map(neighbour))
-                };
-                self.pos[i] = solved.pos;
-                self.vel[i] = solved.vel;
+            let record = &sorted[k];
+            let in_window = window.local(self.grid.relative(record.cell)).is_some();
+            if !in_window && self.path_crosses_window(record, contact, cell_size) {
+                self.push(record, u64::MAX);
             }
         }
+        for i in self.own..self.start.len() {
+            if self.speed[i] <= resting_speed {
+                self.off[i] = self.stored_vel[i];
+            }
+        }
+        let fast_speed = bounds.fast_speed();
+        self.fast_items.extend((0..self.start.len() as u32).filter(|&i| self.speed[i as usize] > fast_speed));
+        self.touched.resize(self.own, false);
+        self.held_back.resize(self.own, [0.0; 3]);
+        self.vel.resize(self.own, [0.0; 3]);
+        self.start.len() - self.own
     }
 
-    /// Write the owned grains to `out` (same order as the region's grains).
-    pub fn store(&self, out: &mut [GrainMotion]) {
+    /// Write the owned grains to `out` (same order as the region's grains):
+    /// end position rounded to units and kept inside `walls`, velocity
+    /// rounded to the i16 range.
+    pub fn store(&self, out: &mut [GrainMotion], walls: &super::BoxWalls) {
         debug_assert_eq!(out.len(), self.own);
         for (i, slot) in out.iter_mut().enumerate() {
-            *slot = GrainMotion { pos: self.pos[i], vel: self.vel[i] };
+            let pos = [0, 1, 2].map(|a| {
+                let end = i64::from(self.start[i][a]) + (self.shift[i][a] + self.off[i][a]).round() as i64;
+                end.clamp(i64::from(walls.min[a]), i64::from(walls.max[a])) as i32
+            });
+            let vel = self.vel[i].map(|v| v.round().clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16);
+            *slot = GrainMotion { pos, vel };
         }
     }
 
     fn clear(&mut self) {
         self.own = 0;
-        self.pos.clear();
+        self.binned = 0;
+        self.start.clear();
+        self.disp.clear();
+        self.speed.clear();
+        self.shift.clear();
+        self.off.clear();
         self.vel.clear();
-        self.jitter.clear();
+        self.held_back.clear();
+        self.stored_vel.clear();
         self.rows.clear();
+        self.touched.clear();
         self.window_cell.clear();
+        self.fast_items.clear();
         self.nbr_start.clear();
         self.nbrs.clear();
     }
 
-    fn push_grain(&mut self, partition: &RegionPartition, record: &GrainRecord, owned: bool) {
-        let local = self.window.local(partition.grid().relative(record.cell));
+    fn push_binned(&mut self, record: &GrainRecord) {
+        let local = self.window.local(self.grid.relative(record.cell));
         let local = local.expect("gathered grains lie inside the window");
-        self.window_cell.push(self.window.index(local));
-        self.pos.push(record.motion.pos);
-        self.rows.push(record.row);
-        if owned {
-            self.vel.push(record.motion.vel);
-            self.jitter.push(f32::from(record.jitter_sign));
-        }
+        self.push(record, self.window.index(local));
     }
 
-    #[inline]
-    fn within(&self, i: usize, j: usize, reach_sq: i64) -> bool {
-        let d = [0, 1, 2].map(|a| i64::from(self.pos[i][a]) - i64::from(self.pos[j][a]));
-        d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= reach_sq
+    fn push(&mut self, record: &GrainRecord, window_cell: u64) {
+        let disp = record.disp.map(|v| v as f32);
+        self.window_cell.push(window_cell);
+        self.start.push(record.motion.pos);
+        self.disp.push(disp);
+        self.speed.push(record.speed);
+        self.shift.push([0.0; 3]);
+        self.off.push(disp);
+        self.stored_vel.push(record.motion.vel.map(f32::from));
+        self.rows.push(record.row);
+    }
+
+    /// The fast grain's path, grown by `contact`, overlaps the window's cells.
+    fn path_crosses_window(&self, record: &GrainRecord, contact: u32, cell_size: i32) -> bool {
+        let lo = self.grid.relative_cell_of(path_corner(record, -i64::from(contact)), cell_size);
+        let hi = self.grid.relative_cell_of(path_corner(record, i64::from(contact)), cell_size);
+        let w = &self.window;
+        (0..3).all(|a| hi[a] >= w.origin[a] && lo[a] < w.origin[a] + w.dims[a] as i64)
     }
 }
 
-/// Fixed pseudo-random key of a storage row (an odd-multiplier hash), so
-/// neighbour order carries no direction.
-#[inline]
-fn scramble(row: u32) -> u32 {
-    row.wrapping_mul(0x9E37_79B9).rotate_right(13)
+/// Low (`grow < 0`) or high corner of a grain's path box grown by `|grow|`.
+fn path_corner(record: &GrainRecord, grow: i64) -> [i64; 3] {
+    [0, 1, 2].map(|a| {
+        let (p, d) = (i64::from(record.motion.pos[a]), i64::from(record.disp[a]));
+        if grow < 0 { p.min(p + d) + grow } else { p.max(p + d) + grow }
+    })
 }

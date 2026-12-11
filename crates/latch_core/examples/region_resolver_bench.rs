@@ -12,7 +12,7 @@ mod common;
 
 use common::limits_scene::{params_for, spawn_silo};
 use common::sand_scene::*;
-use common::sim_tick::collision_tick;
+use common::sim_tick::run_tick;
 use latch_core::collision::{RegionResolver, ResolverConfig, SphereParams};
 use latch_core::ecs::World;
 use std::time::{Duration, Instant};
@@ -78,7 +78,7 @@ fn bench(n: usize, scene: Scene, threads: usize) {
         let (mut elapsed, mut contacts, mut regions) = (Duration::ZERO, 0, 0);
         for tick in 0..scene.warm_up() + TIMED_TICKS {
             let started = Instant::now();
-            let stats = collision_tick(&mut world, &mut resolver, &params);
+            let stats = run_tick(&mut world, &mut resolver);
             if tick >= scene.warm_up() {
                 elapsed += started.elapsed();
                 contacts += stats.contacts;

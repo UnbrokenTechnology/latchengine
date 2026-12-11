@@ -4,7 +4,7 @@ use super::block_grid::BlockGrid;
 use super::region::Region;
 
 /// Cells `origin .. origin + dims` (grid-relative, per axis x, y, z): the
-/// region's blocks grown by `halo` cells on every side.
+/// region's blocks grown by `halo[axis]` cells on both sides of each axis.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct RegionWindow {
     pub origin: [i64; 3],
@@ -12,16 +12,12 @@ pub(crate) struct RegionWindow {
 }
 
 impl RegionWindow {
-    pub fn around(grid: &BlockGrid, region: &Region, halo: u64) -> Self {
+    pub fn around(grid: &BlockGrid, region: &Region, halo: [u64; 3]) -> Self {
         let side = grid.side() as i64;
-        let h = halo as i64;
-        let origin = [
-            i64::from(region.bx0) * side - h,
-            i64::from(region.by) * side - h,
-            i64::from(region.bz) * side - h,
-        ];
-        let width = u64::from(region.bx1 - region.bx0) * side as u64;
-        Self { origin, dims: [width + 2 * halo, side as u64 + 2 * halo, side as u64 + 2 * halo] }
+        let low = [i64::from(region.bx0), i64::from(region.by), i64::from(region.bz)];
+        let origin = [0, 1, 2].map(|a| low[a] * side - halo[a] as i64);
+        let extent = [u64::from(region.bx1 - region.bx0) * side as u64, side as u64, side as u64];
+        Self { origin, dims: [0, 1, 2].map(|a| extent[a] + 2 * halo[a]) }
     }
 
     #[inline]

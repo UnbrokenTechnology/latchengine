@@ -4,7 +4,7 @@
 mod common;
 
 use common::sand_scene::*;
-use common::sim_tick::collision_tick;
+use common::sim_tick::run_tick;
 use latch_core::collision::{RegionResolver, ResolverConfig};
 
 const GRAINS: usize = 8_000;
@@ -25,7 +25,7 @@ fn run(threads: usize, rows_per_page: usize) -> (u64, Vec<(u32, Pos, Vel)>, usiz
         let mut resolver = RegionResolver::new(params, small_regions());
         let mut regions = 0;
         for _ in 0..TICKS {
-            regions = collision_tick(&mut world, &mut resolver, &params).regions;
+            regions = run_tick(&mut world, &mut resolver).regions;
         }
         (state_hash(&world), states_by_entity(&world), regions)
     })

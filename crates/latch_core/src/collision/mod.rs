@@ -1,35 +1,47 @@
 //! Sphere collision resolver built on small per-region buffers.
 //!
-//! Each tick the resolver reads the current buffer, sorts grains into
-//! cubic blocks of grid cells, groups blocks into regions of about a
-//! thousand grains, and solves each region in a buffer small enough to stay
-//! in L1: owned grains plus a read-only halo of neighbours from the same
-//! snapshot. Regions own disjoint grains, so they run in parallel; results
+//! Each tick the resolver reads the current buffer, predicts every grain's
+//! path (velocity plus gravity), sorts grains into cubic blocks of grid
+//! cells, groups blocks into regions of about a thousand grains, and solves
+//! each region in a buffer small enough to stay in cache: owned grains plus
+//! a read-only halo of every grain whose path can come near them. Contacts
+//! are swept: a pair is listed when the two paths (capsules) come within a
+//! diameter plus a margin, and resolved at the moment of impact. Regions own disjoint grains, so they run in parallel; results
 //! are written once to the next buffer. Nothing depends on thread
 //! scheduling, so the result is the same for any thread count.
 
 mod block_grid;
 mod box_walls;
+mod capsule_distance;
 mod cell_bins;
 mod counting_sort;
 mod disjoint_writer;
+mod fallback_normal;
 mod grain_components;
+mod grain_envelope;
 mod grain_motion;
 mod grain_record;
 mod grain_snapshot;
 mod grain_writeback;
+mod motion_bounds;
 mod penetration;
 mod penetration_report;
 mod region;
 mod region_buffer;
+mod region_contacts;
 mod region_partition;
-mod region_window;
+mod region_reach;
 mod region_resolver;
+mod region_solve;
+mod region_window;
 mod resolver_config;
 mod resolver_error;
 mod resolver_stats;
 mod sphere_kernel;
 mod sphere_params;
+mod sweep_toi;
+mod vec3;
+mod wall_clamp;
 mod window_gather;
 
 pub use box_walls::BoxWalls;
@@ -41,5 +53,4 @@ pub use region_resolver::RegionResolver;
 pub use resolver_config::ResolverConfig;
 pub use resolver_error::ResolverError;
 pub use resolver_stats::ResolverStats;
-pub use sphere_kernel::resolve_grain;
 pub use sphere_params::SphereParams;

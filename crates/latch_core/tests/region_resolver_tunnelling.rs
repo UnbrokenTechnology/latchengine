@@ -1,12 +1,18 @@
-//! A grain fired at a grain, at a wall of grains and at the box wall.
+//! A grain fired at a grain, at a wall of grains and at the box wall, at
+//! speeds up to the i16 velocity limit (16 diameters per tick): swept
+//! contacts must stop it every time.
 
 mod common;
 
 use common::tunnel_scene::{passes_through, speeds, Target, D};
 
 #[test]
-fn a_grain_slower_than_one_diameter_per_tick_does_not_pass_through() {
-    assert!(!passes_through(Target::Grain, D - 1));
+fn nothing_tunnels_at_any_speed_the_velocity_type_allows() {
+    for target in [Target::Grain, Target::GrainWall, Target::BoxWall] {
+        for (share, speed) in speeds() {
+            assert!(!passes_through(target, speed), "{target:?}: passed through at {speed} units/tick ({share} D)");
+        }
+    }
 }
 
 #[test]

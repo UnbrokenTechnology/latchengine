@@ -59,15 +59,21 @@ pub fn box_walls(diameter: i32, half_width: i32) -> BoxWalls {
     BoxWalls { min: [-half_width + r, r, -half_width + r], max: [half_width - r, i32::MAX, half_width - r] }
 }
 
-/// poc4's contact constants in a box of `±half_width`.
+/// The sand model in a box of `±half_width`: gravity -50 units/tick², a
+/// contact margin of a quarter diameter.
 pub fn params(half_width: i32) -> SphereParams {
+    params_sized(DIAMETER, half_width)
+}
+
+/// The sand model for grains of `diameter`.
+pub fn params_sized(diameter: i32, half_width: i32) -> SphereParams {
     SphereParams {
-        diameter: DIAMETER,
-        walls: box_walls(DIAMETER, half_width),
-        linear_damping: 0.96,
+        diameter,
+        walls: box_walls(diameter, half_width),
+        gravity: [0, GRAVITY, 0],
+        contact_margin: diameter / 4,
+        linear_damping: 0.9,
         tangent_friction: 0.2,
-        axis_jitter_epsilon: 0.000_1,
-        axis_jitter_push: 1.0,
     }
 }
 
@@ -132,25 +138,6 @@ pub fn spawn_jittered(world: &mut World, count: usize, cols: usize, jitter: i32)
         latch_core::spawn!(world, Pos { x, y, z }, Vel::ZERO);
     }
     half_width
-}
-
-/// poc4's movement step: gravity, integrate, clamp to the walls.
-/// Reads the current buffer, writes the next one, page by page.
-pub fn gravity_step(world: &mut World, params: &SphereParams) {
-    let limit = params.diameter - 1;
-    move_all(world, |p, v| {
-        let vel = [i32::from(v.x), (i32::from(v.y) + i32::from(GRAVITY)).clamp(-limit, limit), i32::from(v.z)];
-        let mut pos = [p.x + vel[0], p.y + vel[1], p.z + vel[2]];
-        let mut vel = vel;
-        for a in 0..3 {
-            let (lo, hi) = (params.walls.min[a], params.walls.max[a]);
-            if pos[a] < lo || pos[a] > hi {
-                pos[a] = pos[a].clamp(lo, hi);
-                vel[a] = 0;
-            }
-        }
-        (Pos::at(pos), Vel { x: vel[0] as i16, y: vel[1] as i16, z: vel[2] as i16 })
-    });
 }
 
 /// Apply `step` to every grain: reads the current buffer, writes the next

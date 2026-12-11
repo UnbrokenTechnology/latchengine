@@ -4,7 +4,7 @@
 mod common;
 
 use common::sand_scene::*;
-use common::sim_tick::collision_tick;
+use common::sim_tick::run_tick;
 use latch_core::collision::{measure_penetration, RegionResolver, ResolverConfig};
 
 #[test]
@@ -22,7 +22,7 @@ fn resolver_runs_on_an_archetype_with_many_pages() {
     let before = measure_penetration::<Sand>(&world, DIAMETER).unwrap();
     let mut resolver = RegionResolver::new(params, ResolverConfig::default());
     for _ in 0..30 {
-        let stats = collision_tick(&mut world, &mut resolver, &params);
+        let stats = run_tick(&mut world, &mut resolver);
         assert_eq!(stats.grains, 3_000);
     }
     let after = measure_penetration::<Sand>(&world, DIAMETER).unwrap();

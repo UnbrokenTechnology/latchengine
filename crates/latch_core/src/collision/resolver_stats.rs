@@ -7,11 +7,13 @@ use std::ops::AddAssign;
 pub struct ResolverStats {
     pub grains: usize,
     pub regions: usize,
-    /// Distinct overlapping pairs (centre distance ≤ diameter) in the snapshot.
+    /// Distinct pairs whose paths come within diameter + margin this tick.
     pub contacts: u64,
     /// Halo grains copied, summed over regions.
     pub halo_grains: usize,
     pub largest_region: usize,
+    /// Grains moving faster than the fast threshold.
+    pub fast_grains: usize,
 }
 
 impl AddAssign for ResolverStats {
@@ -21,5 +23,6 @@ impl AddAssign for ResolverStats {
         self.contacts += other.contacts;
         self.halo_grains += other.halo_grains;
         self.largest_region = self.largest_region.max(other.largest_region);
+        self.fast_grains += other.fast_grains;
     }
 }

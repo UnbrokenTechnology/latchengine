@@ -53,6 +53,12 @@ impl RegionPartition {
         &self.regions
     }
 
+    /// Start of each block's grains in `sorted()`, plus the total at the end.
+    #[inline]
+    pub fn block_starts(&self) -> &[usize] {
+        &self.block_start
+    }
+
     /// Position in `sorted()` of each storage row.
     #[inline]
     pub fn slot_of_row(&self) -> &[u32] {

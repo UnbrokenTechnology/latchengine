@@ -15,6 +15,11 @@ pub struct ResolverConfig {
     pub max_region_blocks: usize,
     /// Rows per write-back tile.
     pub writeback_tile_rows: usize,
+    /// A grain moving more than this many cells (diameters) per tick on
+    /// some axis is "fast": searched along its whole path and copied into
+    /// every region its path crosses, instead of deepening every halo
+    /// around it. Capped so slow contacts stay within adjacent blocks.
+    pub fast_cells: u32,
 }
 
 impl Default for ResolverConfig {
@@ -25,6 +30,7 @@ impl Default for ResolverConfig {
             target_region_grains: 1_000,
             max_region_blocks: 4,
             writeback_tile_rows: 4_096,
+            fast_cells: 2,
         }
     }
 }

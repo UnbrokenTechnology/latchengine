@@ -2,19 +2,21 @@
 
 use super::BoxWalls;
 
-/// Contact model for equal spheres. All lengths are in engine units.
+/// Motion and contact model for equal spheres. All lengths are in engine units.
 #[derive(Clone, Copy, Debug)]
 pub struct SphereParams {
     /// Centre distance below which two spheres overlap (the diameter).
     pub diameter: i32,
     /// Limits on grain centres (one radius inside the physical walls).
     pub walls: BoxWalls,
-    /// Velocity factor applied after each grain update.
+    /// Added to every awake grain's velocity each tick, in units per tick².
+    pub gravity: [i16; 3],
+    /// Pairs whose paths come within diameter + margin are listed as
+    /// contacts; each grain's end point stays within margin / 2 of its
+    /// predicted path, so no unlisted pair can touch.
+    pub contact_margin: i32,
+    /// Velocity factor applied once per tick to grains that touched anything.
     pub linear_damping: f32,
-    /// Share of the tangential velocity removed per contact.
+    /// Share of the tangential relative velocity removed per contact and tick.
     pub tangent_friction: f32,
-    /// A contact normal closer than this to an axis gets a sideways nudge.
-    pub axis_jitter_epsilon: f32,
-    /// Size of that nudge, in units.
-    pub axis_jitter_push: f32,
 }

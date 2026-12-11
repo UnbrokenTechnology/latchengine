@@ -1,20 +1,18 @@
 //! Scenes for the resolver's limits: grains of any diameter, a movement
 //! step without speed or wall clamps, and piles of a chosen depth.
 
-use super::sand_scene::{box_walls, move_all, states_by_entity, Pos, Vel};
+use super::sand_scene::{params_sized, states_by_entity, Pos, Vel};
 use latch_core::collision::{ResolverConfig, SphereParams};
 use latch_core::ecs::World;
 
-/// poc4's contact constants for grains of `diameter` in a box of `±half_width`.
+/// The sand model for grains of `diameter` in a box of `±half_width`.
 pub fn params_for(diameter: i32, half_width: i32) -> SphereParams {
-    SphereParams {
-        diameter,
-        walls: box_walls(diameter, half_width),
-        linear_damping: 0.96,
-        tangent_friction: 0.2,
-        axis_jitter_epsilon: 0.000_1,
-        axis_jitter_push: 1.0,
-    }
+    params_sized(diameter, half_width)
+}
+
+/// The same with `gravity` (units per tick²) straight down.
+pub fn params_with_gravity(diameter: i32, half_width: i32, gravity: i16) -> SphereParams {
+    SphereParams { gravity: [0, gravity, 0], ..params_sized(diameter, half_width) }
 }
 
 /// Blocks big enough that the whole scene is one region: no seams.
@@ -25,16 +23,6 @@ pub fn one_region() -> ResolverConfig {
         max_region_blocks: usize::MAX,
         ..ResolverConfig::default()
     }
-}
-
-/// Movement with no speed clamp and no wall clamp: velocity += gravity,
-/// position += velocity. Only the resolver keeps grains inside the box.
-pub fn free_step(world: &mut World, gravity: i16) {
-    move_all(world, |p, v| {
-        let vy = v.y.saturating_add(gravity);
-        let pos = Pos { x: p.x + i32::from(v.x), y: p.y + i32::from(vy), z: p.z + i32::from(v.z) };
-        (pos, Vel { y: vy, ..v })
-    });
 }
 
 /// A box `cols × cols` diameters wide filled with `layers` layers of

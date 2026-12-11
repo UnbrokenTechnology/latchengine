@@ -1,80 +1,159 @@
-//! Per-grain contact response of the region resolver.
+//! Response of one grain to one contact: start overlap and swept impact.
 
-use super::{GrainMotion, SphereParams};
+use super::fallback_normal::fallback_normal;
+use super::sweep_toi::first_touch;
+use super::vec3::{add, dot, scale, sub};
 
-/// Push one grain out of its neighbours and update its velocity.
-///
-/// Moves only `grain`: each contact removes half of the overlap, cancels the
-/// approaching normal velocity and damps the tangential one. Then the grain
-/// is clamped to the box walls, damped, and rounded back to integer units.
-/// `jitter_sign` (±1) breaks ties when grains are stacked exactly on an
-/// axis. f32 maths on offsets from the grain's own position, so precision
-/// does not depend on where in the world the grain is.
-pub fn resolve_grain(
-    params: &SphereParams,
-    grain: GrainMotion,
-    jitter_sign: f32,
-    neighbours: impl IntoIterator<Item = [i32; 3]>,
-) -> GrainMotion {
-    let diameter = params.diameter as f32;
-    let mut off = [0.0f32; 3];
-    let mut vel = grain.vel.map(f32::from);
-
-    for neighbour in neighbours {
-        let d = [0, 1, 2].map(|a| (grain.pos[a] as f32 - neighbour[a] as f32) + off[a]);
-        let dist_sq = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-        if dist_sq <= 1.0 {
-            continue;
-        }
-        let dist = dist_sq.sqrt();
-        let penetration = diameter - dist;
-        if penetration <= 0.0 {
-            continue;
-        }
-        let n = d.map(|v| v / dist);
-        for a in 0..3 {
-            off[a] += n[a] * penetration * 0.5;
-        }
-        // Stacked exactly on one axis: nudge sideways so the stack can fall.
-        let eps = params.axis_jitter_epsilon;
-        let on_axis = [0, 1, 2].map(|a| n[a].abs() <= eps);
-        if on_axis.iter().filter(|&&b| b).count() == 2 {
-            let free = (0..3).find(|&a| !on_axis[a]).unwrap_or(1);
-            off[(free + 1) % 3] += jitter_sign * params.axis_jitter_push;
-        }
-
-        let rel = vel[0] * n[0] + vel[1] * n[1] + vel[2] * n[2];
-        if rel < 0.0 {
-            for a in 0..3 {
-                vel[a] -= n[a] * rel;
-            }
-        }
-        let normal_part = vel[0] * n[0] + vel[1] * n[1] + vel[2] * n[2];
-        for a in 0..3 {
-            let tangent = vel[a] - n[a] * normal_part;
-            vel[a] -= tangent * params.tangent_friction;
-        }
-    }
-
-    let mut pos = [0i32; 3];
-    for a in 0..3 {
-        let p = i64::from(grain.pos[a]) + off[a].round() as i64;
-        let (lo, hi) = (i64::from(params.walls.min[a]), i64::from(params.walls.max[a]));
-        if p < lo {
-            pos[a] = lo as i32;
-            vel[a] = vel[a].max(0.0);
-        } else if p > hi {
-            pos[a] = hi as i32;
-            vel[a] = vel[a].min(0.0);
-        } else {
-            pos[a] = p as i32;
-        }
-        vel[a] *= params.linear_damping;
-    }
-    GrainMotion { pos, vel: vel.map(round_to_i16) }
+/// The grain being solved, as offsets from its stored start position:
+/// `shift` moves its start out of overlaps it began the tick with (this
+/// adds no velocity), `off` is its displacement over the tick from the
+/// shifted start (this becomes its velocity).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Mover {
+    pub shift: [f32; 3],
+    pub off: [f32; 3],
+    /// Some swept contact was active.
+    pub touched: bool,
+    /// Largest correction a contact applied this sweep, in units.
+    pub worst_push: f32,
 }
 
+/// A neighbour as the mover sees it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Neighbour {
+    /// Mover's stored start minus the neighbour's stored start.
+    pub rel_start: [f32; 3],
+    /// Neighbour's start shift and displacement.
+    pub shift: [f32; 3],
+    pub off: [f32; 3],
+    /// The neighbour does not move this tick (asleep): the mover takes the
+    /// whole correction instead of half.
+    pub fixed: bool,
+    /// The neighbour belongs to another region (its path here is a guess).
+    pub halo: bool,
+    /// The neighbour moves faster than the mover this tick (ties broken by row).
+    pub faster: bool,
+    /// Storage rows of the mover and the neighbour, which pick the normal
+    /// if the two centres coincide.
+    pub rows: (u32, u32),
+}
+
+/// Contact constants.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ContactModel {
+    /// Centre distance at touch (sum of radii).
+    pub reach: f32,
+    /// Share of the tangential relative displacement removed per contact and tick.
+    pub friction: f32,
+    /// Unit vector against gravity (zero without gravity).
+    pub up: [f32; 3],
+    /// Squared relative displacement below which a contact counts as
+    /// resting, so shock propagation applies.
+    pub resting_sq: f32,
+}
+
+impl ContactModel {
+    /// The mover's share of a correction along `n` (from the neighbour to
+    /// the mover); the neighbour's own share is one minus it. A fixed
+    /// neighbour leaves all of it to the mover. In a resting contact the
+    /// upper grain takes more, all of it once the normal is within 60° of
+    /// vertical (shock propagation, Guendelman et al. 2003): a stack swept
+    /// bottom-up then settles in one sweep instead of needing many. Two
+    /// grains meeting faster split it (momentum is shared), except across a
+    /// region seam: there each side only guesses the other's path and would
+    /// take its full share against that guess, so only the faster grain
+    /// responds. In the final sweep (`shock`) every contact uses the
+    /// height rule, so each grain ends on the final position of what it
+    /// rests on.
+    #[inline]
+    fn share(&self, nb: &Neighbour, n: [f32; 3], q: [f32; 3], shock: bool) -> f32 {
+        if nb.fixed {
+            return 1.0;
+        }
+        if !shock && dot(q, q) > self.resting_sq {
+            return match (nb.halo, nb.faster) {
+                (false, _) => 0.5,
+                (true, true) => 0.0,
+                (true, false) => 1.0,
+            };
+        }
+        let height = dot(n, self.up);
+        0.5 + 0.5 * (2.0 * height).clamp(-1.0, 1.0)
+    }
+}
+
+impl Neighbour {
+    #[inline]
+    fn unit(&self, v: [f32; 3]) -> [f32; 3] {
+        let len = dot(v, v).sqrt();
+        if len > 1e-3 { scale(v, 1.0 / len) } else { fallback_normal(self.rows.0, self.rows.1) }
+    }
+}
+
+/// Move the mover's start out of an overlap with the neighbour's start
+/// (its share of it). Returns the overlap seen.
 #[inline]
-fn round_to_i16(value: f32) -> i16 {
-    value.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16
+pub(crate) fn separate_starts(mover: &mut Mover, nb: &Neighbour, model: &ContactModel) -> f32 {
+    let s = add(nb.rel_start, sub(mover.shift, nb.shift));
+    let dist_sq = dot(s, s);
+    if dist_sq >= model.reach * model.reach {
+        return 0.0;
+    }
+    let overlap = model.reach - dist_sq.sqrt();
+    let n = nb.unit(s);
+    let q = sub(mover.off, nb.off);
+    mover.shift = add(mover.shift, scale(n, overlap * model.share(nb, n, q, true)));
+    overlap
+}
+
+/// Where to take the neighbour's end point. A halo grain moving faster
+/// than resting may be stopped anywhere along its predicted path by grains
+/// this region does not see, so against it the mover keeps clear of the
+/// nearest point of that whole path (its capsule), not of its predicted end.
+#[inline]
+fn guessed_end(nb: &Neighbour, s: [f32; 3], mover_off: [f32; 3], model: &ContactModel) -> [f32; 3] {
+    if !nb.halo || dot(nb.off, nb.off) <= model.resting_sq {
+        return nb.off;
+    }
+    // Mover's end relative to the neighbour's start, projected on its path.
+    let end = add(s, mover_off);
+    let len_sq = dot(nb.off, nb.off);
+    let t = (dot(end, nb.off) / len_sq).clamp(0.0, 1.0);
+    scale(nb.off, t)
+}
+
+/// Find when the two paths (from the shifted starts) first touch this tick;
+/// if they do, take the contact normal at that moment and push the mover's
+/// end point out to the plane one `reach` (or the start distance, if they
+/// still overlap at the start) from the neighbour's end along it
+/// (so the mover stops where it was at impact, keeping any sliding along the
+/// plane); in the final sweep (`last`) shares follow the shock rule and
+/// friction damps the tangential relative displacement. Returns the
+/// correction applied (0 if none).
+#[inline]
+pub(crate) fn respond(mover: &mut Mover, nb: &Neighbour, model: &ContactModel, last: bool) -> f32 {
+    let s = add(nb.rel_start, sub(mover.shift, nb.shift));
+    let nb_off = guessed_end(nb, s, mover.off, model);
+    let q = sub(mover.off, nb_off);
+    let Some((_, at)) = first_touch(s, q, model.reach) else {
+        return 0.0;
+    };
+    mover.touched = true;
+    let n = nb.unit(at);
+    let share = model.share(nb, n, q, last);
+    // Pairs still overlapping at the (shifted) start may not get closer;
+    // removing that overlap is the start shift's job, so it adds no velocity.
+    let target = model.reach.min(dot(s, s).sqrt());
+    if share == 0.0 {
+        return 0.0;
+    }
+    let push = (target - dot(add(s, q), n)).max(0.0) * share;
+    mover.off = add(mover.off, scale(n, push));
+    if last {
+        let rel = sub(mover.off, nb_off);
+        let tangent = sub(rel, scale(n, dot(rel, n)));
+        mover.off = sub(mover.off, scale(tangent, model.friction * share));
+    }
+    mover.worst_push = mover.worst_push.max(push);
+    push
 }

@@ -63,6 +63,19 @@ impl BlockGrid {
         [0, 1, 2].map(|a| i64::from(cell[a]) - i64::from(self.origin[a]))
     }
 
+    /// Grid-relative coordinate of absolute cell `cell` on `axis`.
+    #[inline]
+    pub fn relative_axis(&self, cell: i64, axis: usize) -> i64 {
+        cell - i64::from(self.origin[axis])
+    }
+
+    /// Grid-relative cell holding the point `pos` (any i64, so points
+    /// beyond the i32 range around grains near its edge are fine).
+    #[inline]
+    pub fn relative_cell_of(&self, pos: [i64; 3], cell_size: i32) -> [i64; 3] {
+        [0, 1, 2].map(|a| self.relative_axis(pos[a].div_euclid(i64::from(cell_size)), a))
+    }
+
     #[inline]
     pub fn block_of(&self, cell: [i32; 3]) -> usize {
         let r = self.relative(cell);
