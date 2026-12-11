@@ -1,8 +1,8 @@
 # Software Rasterizer Design
 
-## Philosophy: Quake 3 Performance Parity
+## Philosophy: Retro-Era Performance Parity
 
-**Goal**: Games that look like Quake 3 should run as fast as Quake 3 on equivalent hardware.
+**Goal** (decided Dec 11 2026): games of the late-1980s to mid-1990s class (Wolfenstein 3D, Ocarina of Time, Mario 64, Sonic Adventure, Final Fantasy 7) should run fast and bug-free on today's hardware. If those games rendered 30 years ago, there is no reason they should be slow or buggy now. No single game is the target. Quake 3 (1999) stays below as a documented reference data point for the triangle budget.
 
 ### Why This Matters
 
@@ -439,7 +439,7 @@ Total:               15.8ms  ✅ Under budget
 
 The software rasterizer is **not a fallback for modern games**. It's a **first-class citizen for retro-style games**.
 
-**Philosophy**: If your game looks like Quake 3, it should run like Quake 3.
+**Philosophy**: If your game looks like a late-80s to mid-90s game, it should run as fast as those games did, and faster on modern hardware.
 
 **Implementation**: Dual-compile Effect IR to GPU shaders and CPU functions. Use Quake's PVS + frustum culling to keep triangle counts low. SIMD optimization for transform/rasterization.
 

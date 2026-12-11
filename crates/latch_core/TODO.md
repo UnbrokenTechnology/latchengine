@@ -1,6 +1,6 @@
 # latch_core TODO
 
-- [ ] Bring `time` module in line with ECS design (50 Hz tick, deterministic budgeting, remove 60 Hz assumptions).
+- [ ] Bring `time` module in line with ECS design (16 ms / 62.5 Hz tick, deterministic budgeting, remove 60 Hz assumptions).
 - [ ] Tighten `PagedPool` API error propagation and document invariants for tiled iteration.
 - [x] Rebuild `ecs::storage::Column` around the new paged double-buffer abstraction (Result-returning tile access, lockstep frees).
 - [x] Reimplement `ecs::storage::ArchetypeStorage` with page-sized column planning and deterministic bulk despawn flow.

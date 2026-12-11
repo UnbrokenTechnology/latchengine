@@ -1,6 +1,6 @@
 Latch Engine — Core Architecture Guide
 
-A Rust-first, scripting language compatiable (Lua, JavaScript, etc), cross-platform game engine focused on fast iteration, deterministic simulation, and universal compatibility.
+A Rust-first, scripting language compatiable (TypeScript/JavaScript first; any language that compiles to WASM or to a native binary later), cross-platform game engine focused on fast iteration, deterministic simulation, and universal compatibility.
 
 ## Core Principles
 
@@ -12,7 +12,7 @@ A Rust-first, scripting language compatiable (Lua, JavaScript, etc), cross-platf
 - **Git built-in**: Git + LFS + GCM integrated into editor
 - **MMO-ready**: Same code for solo → MMO via distributed authority
 - **Rust + Scripts**: Engine in Rust, gameplay in scripts, Rust for hot paths
-- **Quake 3 performance**: Low-poly games run as fast on equivalent hardware, including CPU fallback
+- **Retro-era performance**: Games of the late-1980s to mid-1990s class (Wolfenstein 3D, Ocarina of Time, Mario 64, Sonic Adventure, Final Fantasy 7; no single game is the target) run fast and bug-free on equivalent or better hardware, including CPU fallback
 
 **Non-goals**: Cutting-edge GPU features (ray tracing, custom shaders), translation layers (Wine)
 
@@ -36,6 +36,8 @@ A Rust-first, scripting language compatiable (Lua, JavaScript, etc), cross-platf
 
 - **Dev mode**: Scripts → interpreter (instant hot reload)
 - **Ship mode**: Scripts → compiled (identical FFI)
+- **Scripting is never WASM-only**: WASM is never mandatory. Game logic compiled natively (Rust, Go, ...) is a first-class path over the same FFI. Which of TypeScript or C# comes first is still open.
+- **Fixed point everywhere possible**: simulation state is integer / fixed-point (see Note on Positions); `f32` appears only at the GPU boundary.
 - **FFI contract**: As best as each language will allow, scripts should be given direct access to memory to avoid unnecessary copying. For example, if using JavaScript/TypeScript, we can use `ArrayBuffer` and `DataView` to read/write component data directly from Rust's memory.
 
 ### Memory Model
@@ -51,7 +53,7 @@ A Rust-first, scripting language compatiable (Lua, JavaScript, etc), cross-platf
 
 - Capability probes → strategy selection → auto-scaling
 - GPU backends: D3D9/11, GL2.1-3.3, Metal 2+, WebGL 1/2, console SDKs
-- Software rasterizer: Quake 3 target (5-10k tris @ 60 FPS, SIMD optimized)
+- Software rasterizer: retro-era target (5-10k tris @ 60 FPS, SIMD optimized)
 - Effect IR: Backend-neutral → compiles to shaders + Rust functions
 - Visibility: Frustum culling (always), PVS for static scenes, occlusion queries (GPU)
 
@@ -69,7 +71,7 @@ A Rust-first, scripting language compatiable (Lua, JavaScript, etc), cross-platf
 
 **Server-authoritative rollback networking** with distributed world authority.
 
-- Simulation: 50 Hz fixed tick, 2-tick input buffer, 8-tick rollback
+- Simulation: fixed 16 ms tick (62.5 Hz), 2-tick input buffer, 16-tick (256 ms) rollback
 - Authority: Cells (spatial regions) + Combat Bubbles (temporary combat instances)
 - Replication: Delta compression, interest management, lag compensation
 - Self-organizing servers: Gossip (SWIM) + Raft leader election + consistent hashing
@@ -146,22 +148,24 @@ Note: We separate `Position` from `Rotation` to optimize the memory footprint an
 
 Similarly we separate `Velocity` and `AngularVelocity` for the same reason. This allows systems that only need to update linear velocity to avoid touching the angular velocity data, and vice versa.
 
+**Open (undecided, Dec 11 2026):** whether to keep separate `Position`/`Rotation`/`Scale` or switch to one `Transform`. There is not enough information yet; the text above stands until it is decided.
+
 ## Note on Positions
 
 Our opinionated engine will put the following constraints on position data:
-- World coordinates are in "UNITS" (i32) to allow for large worlds without floating point precision issues.
+- World coordinates are in "UNITS" (i32) to allow for large worlds without floating point precision issues. Fixed point is used anywhere and everywhere possible in the simulation; `f32` is converted at the GPU boundary only.
 - The default world scale is 1 UNIT = 10 micrometers, which allows for animations and movements with imperceptible precision (0.01 mm is less than the width of a human hair) while still supporting large worlds (up to 43 kilometers in each direction, or ~1600 square kilometers).
 - The `Position` component will store coordinates as `i32` values, and systems that need to convert to world units can do so by multiplying by the scale factor (10 micrometers per UNIT).
 
-The world scale can be reinterpreted as necessary for different game types. For example, a space game might use 1 UNIT = 1 meter, while a city builder might use 1 UNIT = 1 centimeter. The key is that the engine will provide integer-based positions.
+The world scale can be reinterpreted as necessary for different game types. For example, a space game might use 1 UNIT = 1 meter, while a city builder might use 1 UNIT = 1 centimeter. The key is that the engine will provide integer-based positions. Developers can rescale freely (for an interstellar game, declare that stars are the size of tennis balls).
 
 ## Opinionated Defaults
 
 | Setting | Value |
 |---------|-------|
-| Tick rate | 50 Hz fixed |
-| Input buffer | 2 ticks (40 ms) |
-| Rollback window | 8 ticks (160 ms) |
+| Tick rate | 16 ms fixed (62.5 Hz) |
+| Input buffer | 2 ticks (32 ms) |
+| Rollback window | 16 ticks (256 ms) |
 | Prediction | Always on |
 | Authority | Server (even single-player) |
 | Persistence | SQLite (Postgres optional) |

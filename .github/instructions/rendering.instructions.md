@@ -56,9 +56,9 @@ Controls: LOD bias, shadow map size, MSAA, particle density, post-FX scale
 
 Editor warns when CPU-raster worst-case would miss 60 FPS.
 
-## Software Rasterizer (Quake 3 Target)
+## Software Rasterizer (Retro-Era Target)
 
-**Goal**: Games that look like Quake 3 should run as fast as Quake 3.
+**Goal**: Games of the late-1980s to mid-1990s class (Wolfenstein 3D, Ocarina of Time, Mario 64, FF7; no single game is the target) should run fast and bug-free. Quake 3 numbers below are a reference data point.
 
 ### Performance Target
 
@@ -110,6 +110,15 @@ Logarithmic reallocations, amortized O(1) like Vec.
 - WebGL 1/2 (Web)
 - Console SDKs (NVN/GNM via vendor integrations)
 - Software rasterizer (always available)
+
+## Fog, Transparency, Shadows (Goals only, provisional)
+
+*Decided Dec 11 2026 as goals only. Provisional until the renderer exists: the implementation depends on how rendering is managed (possibly an own shader language covering fixed-function and modern GPUs; each feature either a fixed function or a tool in a shader kit).*
+
+- Fog, transparency and shadows work without the developer writing rendering code.
+- Features such as reflections, water surfaces and light rays are easy to implement in a way that does not harm performance.
+- If the engine has solved shadows, a developer turns them on without worrying about how they work.
+- No per-feature design yet; no promise of which tier gets which technique.
 
 ## Effect IR (Future)
 

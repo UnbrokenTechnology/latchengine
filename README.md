@@ -51,7 +51,7 @@ We're validating core technical risks through proof-of-concepts:
 1. **PoC 1**: Cross-platform windowing + triangle rendering
 2. **PoC 2**: Minimal ECS + deterministic simulation
 3. **PoC 3**: Rust ↔ TypeScript FFI
-4. **PoC 4**: Distributed server authority
+4. **PoC 4**: Falling sand (collision at scale). Distributed server authority comes after ECS correctness, collision and the runtime/server loop.
 
 See [docs/phase0-plan.md](docs/phase0-plan.md) for details.
 
@@ -59,7 +59,7 @@ See [docs/phase0-plan.md](docs/phase0-plan.md) for details.
 
 - **Multi-crate workspace**: Fast incremental compilation, clear boundaries
 - **Server-always-runs**: Same code for single-player, co-op, and MMO
-- **Fixed 60 Hz simulation**: Deterministic, replay-friendly
+- **Fixed 16 ms (62.5 Hz) simulation**: Deterministic, replay-friendly
 - **Handle-based scripting**: Scripts never hold raw pointers
 - **Hot reload**: QuickJS for dev, WASM for shipping
 

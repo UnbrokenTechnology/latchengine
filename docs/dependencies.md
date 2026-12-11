@@ -48,15 +48,14 @@ This document explains every external dependency and whether we should keep, rep
 
 #### **wgpu** - GPU abstraction
 - **Status**: Keep for Phase 0 PoCs
-- **Long-term plan**: Replace with custom backends for D3D9, OpenGL 2.1, software rasterizer (per project plan)
+- **Long-term plan**: Replace with custom backends for D3D9, OpenGL 2.1, software rasterizer (per project plan). Confirmed Dec 11 2026: the plan stays, for tight control of the rendering pipeline and to support any hardware through adapters / compilers.
 - **Reason**: wgpu targets modern APIs (D3D11+, Vulkan, Metal). We need older API support.
 - **Timeline**: Replace in Phase 2 (rendering system implementation)
 
 #### **glam** - Math library
 - **Status**: Keep for now
-- **Concern**: Uses `f32` by default. We may need fixed-point for determinism.
-- **Evaluate**: After PoC 2 (determinism testing). If floats work deterministically, keep it.
-- **Alternative**: Write custom fixed-point math or use `fixed` crate.
+- **Concern**: Uses `f32` by default. Decided (Dec 11 2026): the simulation uses fixed point everywhere possible; `f32` only at the GPU boundary.
+- **Use**: glam only for rendering-side math (GPU boundary). Simulation math is custom fixed-point (or the `fixed` crate).
 
 #### **tokio** - Async runtime
 - **Status**: **Consider removing or making optional**
@@ -127,7 +126,7 @@ From your project plan:
 **When to write our own**:
 - ✅ ECS (authority-aware, specific to our needs)
 - ✅ Rendering backends (need D3D9/GL2.1 support wgpu doesn't provide)
-- ✅ Deterministic math (if floats prove non-deterministic)
+- ✅ Deterministic fixed-point math (decided: fixed point everywhere possible)
 - ❌ Windowing (winit is perfect)
 - ❌ QUIC (quinn is battle-tested)
 - ❌ Serialization framework (serde is zero-cost)
@@ -143,7 +142,7 @@ From your project plan:
 ### Phase 0
 - [ ] Evaluate if we actually need `tokio` (make optional or remove)
 - [ ] Remove `serde_json` if not needed
-- [ ] Keep `glam` but test determinism in PoC 2
+- [ ] Keep `glam` for rendering-side math only; simulation math is fixed point
 
 ### Phase 1+
 - [ ] Remove `hecs` once we have our own ECS
@@ -161,7 +160,7 @@ From your project plan:
 | rquickjs | ~2,000 | 2-3 weeks | Marginal | **Keep** |
 | serde | ~5,000 | 1-2 months | None (zero-cost) | **Keep** |
 | quinn | ~20,000 | 3-6 months | Unknown | **Keep** |
-| glam | ~3,000 | 2-4 weeks | Maybe (fixed-point) | **Evaluate** |
+| glam | ~3,000 | 2-4 weeks | Yes (simulation is fixed-point; glam stays for rendering) | **Keep for rendering only** |
 | wgpu | ~15,000 | 2-3 months | Yes (custom backends needed) | **Replace Phase 2** |
 | tokio | N/A | N/A | Yes (may not need async) | **Make optional** |
 
