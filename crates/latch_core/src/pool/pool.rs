@@ -225,58 +225,48 @@ impl<T> PagedPool<T> {
         page_ref.slice_mut(local)
     }
 
+    /// Remove `gidx` by moving the pool's global last item into its slot.
+    ///
+    /// Every page but the last stays full, which `len_total` and the
+    /// `gidx -> (page, slot)` mapping rely on. `fix_index(from, to)` is called
+    /// when an item moves.
     pub fn free_one_swap_remove(
         &mut self,
         gidx: usize,
         mut fix_index: impl FnMut(usize, usize),
     ) -> Result<(), PoolError> {
-        let page_idx = self.page_of(gidx);
-        let local = self.local_of(gidx);
-        let page = self
-            .pages
-            .get_mut(page_idx)
-            .ok_or(PoolError::PageMissing { page: page_idx })?;
-        if let Some((from_local, to_local)) = page.free_one(local)? {
-            let from_g = (page_idx << self.shift) | from_local;
-            let to_g = (page_idx << self.shift) | to_local;
-            fix_index(from_g, to_g);
+        let len = self.len_total();
+        if gidx >= len {
+            return Err(PoolError::IndexOutOfBounds { index: gidx, len });
+        }
+        let last = len - 1;
+        let last_page = self.page_of(last);
+        let tail = self.pages[last_page]
+            .pop()
+            .ok_or(PoolError::PageMissing { page: last_page })?;
+        if self.pages[last_page].len() == 0 {
+            self.pages.pop();
+        }
+        if gidx != last {
+            *self.get_mut(gidx)? = tail;
+            fix_index(last, gidx);
         }
         Ok(())
     }
 
+    /// Remove every index in `gidxs` with the same rule as
+    /// [`free_one_swap_remove`](Self::free_one_swap_remove), highest index
+    /// first. Duplicates are ignored. `fix_index` sees the moves in the order
+    /// they happen; an item can move more than once.
     pub fn free_bulk_swap_remove(
         &mut self,
         mut gidxs: Vec<usize>,
         mut fix_index: impl FnMut(usize, usize),
     ) -> Result<(), PoolError> {
-        if gidxs.is_empty() {
-            return Ok(());
-        }
-        gidxs.sort_unstable_by_key(|&g| (self.page_of(g), self.local_of(g)));
-        let mut cursor = 0;
-        while cursor < gidxs.len() {
-            let page_idx = self.page_of(gidxs[cursor]);
-            let start = cursor;
-            while cursor < gidxs.len() && self.page_of(gidxs[cursor]) == page_idx {
-                cursor += 1;
-            }
-            let locals: Vec<usize> = gidxs[start..cursor]
-                .iter()
-                .map(|&g| self.local_of(g))
-                .collect();
-            let page = self
-                .pages
-                .get_mut(page_idx)
-                .ok_or(PoolError::PageMissing { page: page_idx })?;
-            page.free_bulk(locals, |from_local, to_local| {
-                let from_g = (page_idx << self.shift) | from_local;
-                let to_g = (page_idx << self.shift) | to_local;
-                fix_index(from_g, to_g);
-            })?;
-        }
-
-        while self.pages.last().map_or(false, |p| p.len() == 0) {
-            self.pages.pop();
+        gidxs.sort_unstable();
+        gidxs.dedup();
+        for &gidx in gidxs.iter().rev() {
+            self.free_one_swap_remove(gidx, &mut fix_index)?;
         }
         Ok(())
     }

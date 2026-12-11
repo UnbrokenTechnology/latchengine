@@ -209,6 +209,7 @@ Generic paged object pool with stable intra-page addresses and O(1) swap-remove.
 
 ### Notes
 - Ranges must not cross page boundaries; checked in API.
+- Swap-remove moves the pool's **global** last item into the hole (bulk: highest index first), so every page but the last stays full. Columns and the `entity_ids` sidecar use this same rule.
 - Generic enough to be used by audio engine, networking, etc.
 - No reallocation; pages never move.
 
@@ -229,12 +230,11 @@ Fixed-size allocation chunk used by PagedPool.
 - `write_at(idx, T)`
 - `slice(range) -> &[T]`
 - `slice_mut(range) -> &mut [T]`
-- `free_one(idx) -> Option<(from, to)>`
-- `free_bulk(indices, fix_index_local)`
+- `pop() -> Option<T>` (removes the last item; PagedPool builds swap-remove on it)
 
 ### Notes
 - Uses `assume_init_read` / `assume_init_drop`.
-- Swap-removal keeps pages dense.
+- Pages stay dense: swap-remove is done by PagedPool across pages, not inside a page.
 - No panics in release: return `Result` where appropriate.
 
 ---
