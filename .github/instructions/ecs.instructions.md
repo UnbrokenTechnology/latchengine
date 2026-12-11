@@ -15,15 +15,15 @@ Core principles:
 - Dynamic component model supporting scripting languages.
 - Batch despawning + swap-remove compaction.
 - Generic PagedPool usable outside ECS.
-- 50 Hz fixed tick, deterministic simulation.
+- Fixed 16 ms tick (62.5 Hz), deterministic simulation.
 
-**Why 50 Hz?**
-- 1000 ms is divisible by 50, making time calculations simpler. This helps us synchronize with real-world time so we can keep servers in sync and avoid drift.
-- 50 Hz is fast enough for smooth gameplay while allowing more time for complex simulations and scripting.
-- 50 Hz is a common choice for server tick rates in multiplayer games, so it aligns well with our networking model.
-- 50 Hz allows for a larger rollback window (8 ticks = 160 ms) which provides better latency compensation for players.
+**Why exactly 16 ms (62.5 Hz)?** *(Decided Dec 11 2026.)*
+- The tick is at least 60 Hz, so a 60 FPS frame always has new simulation data.
+- 16 ms is 2^4 ms, so the tick number is the current time in milliseconds shifted right by 4. Servers derive the tick from the wall clock without drift.
+- It is fast enough for smooth gameplay while leaving time for complex simulations and scripting.
+- The rollback window is 16 ticks = 256 ms (see networking.instructions.md).
 
-Note that physics simulation tick rate can be decoupled from frame rate. The ECS will run at 50 Hz, but rendering can be at 60 FPS or higher with interpolation. All rendering interpolation should be done on the GPU to avoid CPU overhead.
+Note that physics simulation tick rate can be decoupled from frame rate. The ECS will run at 62.5 Hz, but rendering can be at 60 FPS or higher with interpolation. All rendering interpolation should be done on the GPU to avoid CPU overhead.
 
 ---
 
@@ -32,7 +32,13 @@ Note that physics simulation tick rate can be decoupled from frame rate. The ECS
 Lightweight identifiers for rows in archetype storage.
 
 ### Properties
-- **Globally unique** `EntityId` (u64 recommended).
+- **Globally unique** `Entity` handle, 8 bytes (u64): server / generation / index split. The single-process layout is `generation << 32 | index`; the cluster layout below is a **proposal** (not yet decided).
+- **Proposal (Dec 11 2026), `Entity(u64)` bit layout:** `[63..52] server (12 bits) | [51..32] generation (20 bits) | [31..0] index (32 bits)`.
+  - `index()` stays the low 32 bits, as in the code today; `generation` shrinks from 32 to 20 bits and the top 12 bits name the server that minted the id.
+  - No collisions: two servers can never mint the same id, because the server field differs. Server ids are unique for the cluster's lifetime and handed out by the Raft leader.
+  - Migration keeps the id. The server field means "minted by", not "owned by"; ownership comes from the cell / hash ring. The receiving host indexes the foreign id in its entity map and gives it a local row; it does not renumber, so references held by other entities, clients and scripts stay valid.
+  - Limits: 4096 minting servers per cluster, 4,294,967,296 indices per server, 1,048,576 reuses of one slot before generation wraps (compare generations modulo 2^20).
+  - Single-player and standalone use server 0, so the layout costs nothing there.
 - No per-entity heap or object allocation.
 - Data lives in **Column** storage; entity only maps to `{archetype, global_idx}`.
 

@@ -9,9 +9,9 @@ Each QA implements:
 - **Pair enumeration (optional)**: `for_pairs(ctx, fun)` — emits candidate pairs once per tick (e.g., for collisions), so systems don’t repeat the same neighborhood query N times.
 
 ### Example QA Types
-- **Uniform Spatial Grid (Cell List)** — near-neighbor queries; predictable, SIMD-friendly; best general default.
+- **Uniform Spatial Grid (Cell List)** — near-neighbor queries; predictable, SIMD-friendly; the default for "what is near this thing".
 - **Sweep-and-Prune (SAP)** — broadphase for AABBs; great when velocity is mostly axis-aligned / coherent.
-- **BVH** — for sparse scenes/meshes; slower to build but tighter culling.
+- **BVH** — for sparse scenes/meshes; slower to build but tighter culling. Used for raycasts ("what does this ray hit") and for mixed-size objects, where a uniform grid is a poor fit. The engine answers both kinds of question without custom game code.
 - **CSR Graph** — adjacency (social, nav, constraints).
 - **Inverted Index / Radix Bins** — attributes & exact/range lookups (e.g., “Faction==Orc”, “Health<20%”).
 - **Event Index** — per-tick append-only queues mapped to subscribers (topic → entity spans).
@@ -113,7 +113,7 @@ Each worker has isolated arenas; avoid false sharing and maintain cell affinity 
 ---
 
 ## 9. Determinism
-- Fixed-point arithmetic everywhere.
+- Fixed-point arithmetic everywhere possible; `f32` only at the GPU boundary.
 - Stable entity ordering within cells.
 - Canonical tie-breakers for sort collisions.
 - No randomized hashing.

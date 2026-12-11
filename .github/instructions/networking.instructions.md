@@ -7,7 +7,7 @@ applyTo: "crates/latch_net/**"
 ## Core Principles
 
 1. **Server always runs** - even single-player has embedded server
-2. **Deterministic simulation** - 50 Hz fixed tick, seeded RNG
+2. **Deterministic simulation** - Fixed 16 ms tick (62.5 Hz), seeded RNG
 3. **Rollback networking** - client prediction + server correction
 4. **Distributed authority** - multiple servers own different world regions
 
@@ -15,7 +15,7 @@ applyTo: "crates/latch_net/**"
 
 ### Fixed Timestep
 
-- **Tick rate**: 60 Hz (16.666 ms)
+- **Tick rate**: exactly 16 ms (62.5 Hz); tick number = time in ms >> 4
 - **Render**: Variable, interpolates between ticks
 - **Catch-up**: Max 1 extra substep, then time dilation
 - **Input**: Sampled each render, applied on next tick
@@ -38,8 +38,8 @@ No wall-clock, stable iteration order, platform-stable math.
 
 ### Defaults
 
-- Input buffer: 2 ticks (~33 ms)
-- Rollback window: 8 ticks (~133 ms)
+- Input buffer: 2 ticks (32 ms)
+- Rollback window: 16 ticks (256 ms), right at the lower limit of human reaction time; longer windows cause visible rubber banding
 - Authority: Server-authoritative
 - Transport: UDP/QUIC with reliable channels
 
@@ -67,7 +67,7 @@ Average input-to-action latency: ~8 ms (half a tick).
 ### Combat Bubbles
 
 - Spawned on engagement
-- 60 Hz with 8-tick rollback
+- 62.5 Hz with 16-tick rollback
 - Covers active combatants (~2-16 players)
 - Merges back after disengagement
 
@@ -135,9 +135,9 @@ Server maintains rewind buffer:
 ## Default Settings (Recommended)
 
 ```rust
-const TICK_RATE: u32 = 50;
+const TICK_MS: u32 = 16; // 62.5 Hz
 const INPUT_BUFFER_TICKS: u32 = 2;
-const ROLLBACK_WINDOW_TICKS: u32 = 8;
+const ROLLBACK_WINDOW_TICKS: u32 = 16;
 const CELL_SIZE_METERS: f32 = 192.0;
 const BUBBLE_SIZE_PLAYERS: usize = 16;
 const TARGET_RTT_MS: u32 = 40;
@@ -147,5 +147,5 @@ const TARGET_RTT_MS: u32 = 40;
 
 - Cell size: 128-256 m with 2-cell hysteresis
 - Bubble size: 2-16 players
-- Target RTT: ≤40 ms (2 ticks)
+- Target RTT: ≤40 ms (~2.5 ticks)
 - Workers auto-balance load via consistent hashing

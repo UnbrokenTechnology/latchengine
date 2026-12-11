@@ -130,6 +130,8 @@ export function updateSystem(
 
 ## The Plan
 
+**Decided Dec 11 2026:** WASM is never mandatory. It is the ship path for TypeScript/JS (and any language that targets WASM), or for browser builds. Game logic written in a natively compiled language (Rust, Go, ...) compiles to a binary and is a first-class path over the same FFI. Which of TypeScript or C# comes first is still open.
+
 ### Phase 1: QuickJS (Current)
 - Rapid prototyping
 - Per-entity or small-batch calls

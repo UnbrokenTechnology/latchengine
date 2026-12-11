@@ -90,9 +90,9 @@ Add position/velocity components, fixed timestep, render moving triangles.
 
 Expose ECS to QuickJS, test hot reload.
 
-### 4. PoC 4: Distributed Authority
+### 4. PoC 4: Falling Sand
 
-Two servers, gossip discovery, cell handoff.
+Collision at scale on the ECS. Distributed authority (two servers, gossip discovery, cell handoff) comes later: after ECS correctness and collision, then the runtime/server loop.
 
 ## Development Workflow Tips
 

@@ -7,7 +7,7 @@ Latch is a **server-authoritative, deterministic, cross-platform** game engine w
 ## Core Principles
 
 1. **Server Always Runs**: Even in single-player, a server process manages game state
-2. **Deterministic Simulation**: Fixed 60 Hz tick, seeded RNG, replay-friendly
+2. **Deterministic Simulation**: Fixed 16 ms tick (62.5 Hz), seeded RNG, replay-friendly
 3. **Distributed Authority**: Multiple servers can own different spatial regions (cells)
 4. **Handle-Based Scripting**: Scripts use opaque handles, never raw pointers
 5. **Hot Reload First**: Dev iteration speed is paramount
@@ -62,7 +62,7 @@ Temporary high-frequency simulation regions spawned during combat. Merge back af
 
 ### Determinism
 
-- Fixed 60 Hz tick
+- Fixed 16 ms tick (62.5 Hz)
 - Seeded RNG (no `rand::random()`)
 - No wall-clock reads in gameplay
 - Stable iteration order (ECS)
@@ -73,7 +73,7 @@ Temporary high-frequency simulation regions spawned during combat. Merge back af
 - Client predicts immediately
 - Server runs authoritative sim
 - Client rolls back and resimulates on correction
-- 2-tick input buffer, 8-tick rollback window
+- 2-tick input buffer, 16-tick (256 ms) rollback window
 
 ## Crate Responsibilities
 
@@ -92,7 +92,7 @@ Temporary high-frequency simulation regions spawned during combat. Merge back af
 ## Threading Model
 
 - **Main thread**: Graphics/audio APIs (platform requirement)
-- **Sim thread**: Fixed 60 Hz tick, ECS updates
+- **Sim thread**: Fixed 16 ms (62.5 Hz) tick, ECS updates
 - **Job threads**: Work-stealing pool for parallel systems
 - **Net thread**: I/O, replication
 
