@@ -45,14 +45,15 @@ fn cache_line_size() -> Option<usize> {
             return None;
         }
         let count = len as usize / std::mem::size_of::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION>();
-        let mut buf = vec![SYSTEM_LOGICAL_PROCESSOR_INFORMATION::default(); count];
+        // Plain C struct without `Default` in windows-sys 0.59; all-zero is a valid value.
+        let mut buf = vec![std::mem::zeroed::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION>(); count];
         if GetLogicalProcessorInformation(buf.as_mut_ptr(), &mut len) == 0 {
             return None;
         }
         for rec in &buf {
             if rec.Relationship == RelationCache {
                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
-                if c.Level == 1 && c.Type as u32 == CacheData {
+                if c.Level == 1 && c.Type == CacheData {
                     return Some(c.LineSize as usize);
                 }
             }
@@ -61,7 +62,7 @@ fn cache_line_size() -> Option<usize> {
         for rec in &buf {
             if rec.Relationship == RelationCache {
                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
-                if c.Type as u32 == CacheData {
+                if c.Type == CacheData {
                     return Some(c.LineSize as usize);
                 }
             }
@@ -82,14 +83,15 @@ fn cache_size_by_level(level: u8) -> Option<usize> {
             return None;
         }
         let count = len as usize / std::mem::size_of::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION>();
-        let mut buf = vec![SYSTEM_LOGICAL_PROCESSOR_INFORMATION::default(); count];
+        // Plain C struct without `Default` in windows-sys 0.59; all-zero is a valid value.
+        let mut buf = vec![std::mem::zeroed::<SYSTEM_LOGICAL_PROCESSOR_INFORMATION>(); count];
         if GetLogicalProcessorInformation(buf.as_mut_ptr(), &mut len) == 0 {
             return None;
         }
         for rec in &buf {
             if rec.Relationship == RelationCache {
                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
-                if c.Type as u32 == CacheData && c.Level == level {
+                if c.Type == CacheData && c.Level == level {
                     return Some(c.Size as usize);
                 }
             }
@@ -112,12 +114,11 @@ fn l3_size() -> Option<usize> {
 
 #[cfg(target_os = "windows")]
 fn total_ram_bytes() -> Option<u64> {
-    use windows_sys::Win32::System::Memory::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
     unsafe {
-        let mut st = MEMORYSTATUSEX {
-            dwLength: std::mem::size_of::<MEMORYSTATUSEX>() as u32,
-            ..Default::default()
-        };
+        // Plain C struct without `Default` in windows-sys 0.59; all-zero is a valid value.
+        let mut st: MEMORYSTATUSEX = std::mem::zeroed();
+        st.dwLength = std::mem::size_of::<MEMORYSTATUSEX>() as u32;
         if GlobalMemoryStatusEx(&mut st) != 0 {
             Some(st.ullTotalPhys as u64)
         } else {
