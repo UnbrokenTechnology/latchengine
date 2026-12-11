@@ -2,12 +2,11 @@
 //!
 //! Archetypes group entities that share an identical set of component
 //! types. We compute a stable 64-bit identifier by hashing the sorted
-//! component IDs. This allows cheap equality checks and convenient use
-//! as keys in hash maps.
+//! component IDs with a hash the engine owns (FNV-1a), so the same set
+//! gets the same id in every process, build and platform. This allows
+//! cheap equality checks, use as map keys, and saving or sending ids.
 
 use crate::ecs::ComponentId;
-use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash, Hasher};
 
 pub type ArchetypeId = u64;
 
@@ -44,8 +43,17 @@ impl ArchetypeLayout {
     }
 }
 
+/// FNV-1a 64 over the component ids as little-endian `u32` bytes.
+///
+/// `std`'s `DefaultHasher` is not promised to stay the same between Rust
+/// releases, so it cannot be used for ids that are saved or sent.
 fn hash_components(components: &[ComponentId]) -> ArchetypeId {
-    let mut hasher = DefaultHasher::new();
-    components.iter().for_each(|c| c.hash(&mut hasher));
-    hasher.finish()
+    const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+    components
+        .iter()
+        .flat_map(|c| c.to_le_bytes())
+        .fold(FNV_OFFSET_BASIS, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)
+        })
 }

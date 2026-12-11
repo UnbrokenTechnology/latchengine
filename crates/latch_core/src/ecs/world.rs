@@ -4,7 +4,10 @@ use crate::ecs::{
     EntityBuilderError, EntityId, EntityLoc, Generation, SystemDescriptor, SystemHandle,
     SystemRegistrationError, SystemRegistry,
 };
-use std::{collections::HashMap, convert::TryFrom};
+use std::{
+    collections::{BTreeMap, HashMap},
+    convert::TryFrom,
+};
 use thiserror::Error;
 
 struct ArchetypeEntry {
@@ -66,7 +69,10 @@ pub enum WorldError {
 
 pub struct World {
     page_budget: PageBudget,
-    storages: HashMap<ArchetypeId, ArchetypeEntry>,
+    /// Ordered by `ArchetypeId`: every walk over archetypes (`for_each`,
+    /// despawn flush) has the same order in every process.
+    storages: BTreeMap<ArchetypeId, ArchetypeEntry>,
+    /// Lookup only; each list is kept in ascending `ArchetypeId` order.
     component_index: HashMap<ComponentId, Vec<ArchetypeId>>,
     systems: SystemRegistry,
     slots: Vec<EntitySlot>,
@@ -82,7 +88,7 @@ impl World {
     pub fn with_page_budget(page_budget: PageBudget) -> Self {
         Self {
             page_budget,
-            storages: HashMap::new(),
+            storages: BTreeMap::new(),
             component_index: HashMap::new(),
             systems: SystemRegistry::new(),
             slots: Vec::new(),
@@ -338,10 +344,10 @@ impl World {
         self.storages
             .insert(archetype_id, ArchetypeEntry::new(storage));
         for component_id in component_ids {
-            self.component_index
-                .entry(component_id)
-                .or_default()
-                .push(archetype_id);
+            let archetypes = self.component_index.entry(component_id).or_default();
+            if let Err(pos) = archetypes.binary_search(&archetype_id) {
+                archetypes.insert(pos, archetype_id);
+            }
         }
         Ok(())
     }
