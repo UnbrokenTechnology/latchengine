@@ -27,3 +27,6 @@ hecs = { workspace = true, optional = true }
 default = ["metrics"]  # Enable metrics by default in dev
 metrics = ["latch_metrics/metrics"]  # Forward to latch_metrics
 reference_ecs = ["hecs"]  # Use hecs for initial prototyping
+
+[dev-dependencies]
+rayon = { workspace = true }

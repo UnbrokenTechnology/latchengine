@@ -1,0 +1,26 @@
+//! One grain as the partition sorts it.
+
+use super::GrainMotion;
+
+/// A grain's snapshot state, this tick's predicted displacement, grid cell
+/// and storage row.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct GrainRecord {
+    pub motion: GrainMotion,
+    /// Displacement over this tick if nothing is hit: velocity plus gravity
+    /// (zero for a sleeping grain), in units.
+    pub disp: [i32; 3],
+    /// Largest `|disp|` over the axes.
+    pub speed: u32,
+    /// Absolute grid cell of the start position (`floor(pos / cell_size)`).
+    pub cell: [i32; 3],
+    /// Row in the archetype storage.
+    pub row: u32,
+    /// `ASLEEP` and `WAKE_SEED` bits.
+    pub flags: u8,
+}
+
+/// The grain sleeps this tick: no motion, a fixed obstacle.
+pub(crate) const ASLEEP: u8 = 1;
+/// The grain was woken for this tick; grains resting on it wake too.
+pub(crate) const WAKE_SEED: u8 = 2;

@@ -15,6 +15,8 @@ use std::{
 };
 use thiserror::Error;
 
+use super::{PagedSlices, PagedSlicesMut};
+
 #[derive(Debug, Clone)]
 pub struct ColumnPlan {
     pub component_id: ComponentId,
@@ -444,6 +446,31 @@ impl ComponentColumn {
         ))
     }
 
+    /// Every page of the current (read) buffer as its own typed slice.
+    pub fn pages_read_typed<T>(&self) -> Result<PagedSlices<'_, T>, ColumnError> {
+        self.validate_typed::<T>()?;
+        let pages = self
+            .cur_pages
+            .iter()
+            .map(|page| Self::cast_bytes::<T>(page.slice_bytes(0, page.len()), page.len()))
+            .collect();
+        Ok(PagedSlices::new(pages, self.rows_per_page))
+    }
+
+    /// Every page of the next (write) buffer as its own typed mutable slice.
+    pub fn pages_write_typed<T>(&mut self) -> Result<PagedSlicesMut<'_, T>, ColumnError> {
+        self.validate_typed::<T>()?;
+        let pages = self
+            .nxt_pages
+            .iter_mut()
+            .map(|page| {
+                let rows = page.len();
+                Self::cast_bytes_mut::<T>(page.slice_bytes_mut(0, rows), rows)
+            })
+            .collect();
+        Ok(PagedSlicesMut::new(pages, self.rows_per_page))
+    }
+
     pub fn column_slice_read<T>(&self) -> Result<&[T], ColumnError> {
         self.slice_read_typed::<T>(0..self.len)
     }
@@ -733,6 +760,19 @@ impl ArchetypeStorage {
         self.entity_ids
             .slice_tile(range)
             .map_err(StorageError::EntityPool)
+    }
+
+    /// Every page of the `entity_ids` sidecar as its own slice.
+    pub fn entity_id_pages(&self) -> Result<PagedSlices<'_, EntityId>, StorageError> {
+        let rows_per_page = self.rows_per_page();
+        let pages = (0..self.len)
+            .step_by(rows_per_page)
+            .map(|start| {
+                let end = (start + rows_per_page).min(self.len);
+                self.entity_ids_slice(start..end)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(PagedSlices::new(pages, rows_per_page))
     }
 
     pub fn set_entity_id(&mut self, gidx: usize, entity_id: EntityId) -> Result<(), StorageError> {
