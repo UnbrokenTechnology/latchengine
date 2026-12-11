@@ -277,14 +277,14 @@ pub trait Component: 'static + Send + Sync {
         )
     }
 
-    /// Lazy component handle registration.
+    /// Lazily registered handle of this type.
+    ///
+    /// Each implementor must cache its handle in a static of its own (see
+    /// `define_component!`). A static inside a default method would be one
+    /// static shared by every implementor.
     fn handle() -> ComponentHandle
     where
-        Self: Sized,
-    {
-        static HANDLE: OnceCell<ComponentHandle> = OnceCell::new();
-        *HANDLE.get_or_init(Self::register_layout)
-    }
+        Self: Sized;
 
     #[inline]
     fn id() -> ComponentId
@@ -301,6 +301,12 @@ macro_rules! define_component {
     ($ty:ty, $name:expr) => {
         impl $crate::ecs::Component for $ty {
             const NAME: &'static str = $name;
+
+            fn handle() -> $crate::ecs::ComponentHandle {
+                static HANDLE: $crate::ecs::__ComponentOnceCell<$crate::ecs::ComponentHandle> =
+                    $crate::ecs::__ComponentOnceCell::new();
+                *HANDLE.get_or_init(<$ty as $crate::ecs::Component>::register_layout)
+            }
         }
 
         impl $ty {
