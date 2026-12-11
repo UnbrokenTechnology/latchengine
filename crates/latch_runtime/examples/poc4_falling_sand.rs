@@ -1,10 +1,12 @@
 // PoC 4: Entity Query System - Falling Sand
 //
 // Goals:
-// - Demonstrate spatial hash grid query accelerator
-// - Sand particles that detect nearby particles
-// - Push particles away from each other on collision
-// - Show efficient neighbor queries without iterating all entities
+// - Sand particles that push each other apart on collision
+// - Collision through the engine's region resolver (latch_core::collision):
+//   regions of ~1,000 grains solved in L1-sized buffers, in parallel
+//
+// Run: cargo run --release --example poc4_falling_sand [-- --grains N --cols N]
+//      add `--headless T` to run T ticks without a window and print timings
 //
 // Success Criteria:
 // - 10,000+ sand particles
@@ -12,12 +14,12 @@
 // - Particles never overlap
 // - Query performance scales better than O(n²)
 
-use latch_core::define_component;
-use latch_core::ecs::query::{reset_spatial_hash_metrics, spatial_hash_metrics_snapshot};
-use latch_core::ecs::{
-    ComponentId, EntityId, QueryRegistry, RelationBuffer, RelationType, SpatialHashConfig,
-    SpatialHashGrid, SystemDescriptor, SystemHandle, World,
+use latch_core::collision::{
+    measure_penetration, DiscParams, GrainComponents, GrainMotion, RegionResolver,
+    ResolverConfig, ResolverStats,
 };
+use latch_core::define_component;
+use latch_core::ecs::{ComponentId, SystemDescriptor, SystemHandle, World};
 use latch_core::spawn;
 use latch_core::time::SimulationTime;
 use latch_metrics::{FrameTimer, SystemProfiler};
@@ -42,15 +44,14 @@ const UNITS_PER_NDC: i32 = 2 * UNITS_PER_METER;
 const PARTICLE_RADIUS: i32 = 1000; // 5 mm radius particles
 const PARTICLE_DIAMETER: i32 = PARTICLE_RADIUS * 2;
 const FLOOR_Y: i32 = -UNITS_PER_NDC / 2; // keep pile within view
-const DEBUG_ENTITY_ID: Option<EntityId> = None;
-const DEBUG_NEIGHBOR_LIMIT: usize = 8;
-const COLLISION_RELATION: RelationType = RelationType::new(1);
+const COLLISION_ITERATIONS: usize = 10;
 const AXIS_JITTER_EPSILON: f32 = 0.000_1;
 const AXIS_JITTER_PUSH: f32 = 1.0;
 const COLLISION_LINEAR_DAMPING: f32 = 0.96;
 const COLLISION_TANGENT_FRICTION: f32 = 0.2;
 
 #[derive(Clone, Copy, Debug)]
+#[repr(C)]
 struct Position {
     x: i32,
     y: i32,
@@ -58,6 +59,7 @@ struct Position {
 define_component!(Position, 1, "Position");
 
 #[derive(Clone, Copy, Debug)]
+#[repr(C)]
 struct Velocity {
     x: i16,
     y: i16,
@@ -71,6 +73,42 @@ struct Color {
     b: u8,
 }
 define_component!(Color, 3, "Color");
+
+/// Tells the engine's region resolver which components are a grain's state.
+struct SandGrain;
+
+impl GrainComponents for SandGrain {
+    type Position = Position;
+    type Velocity = Velocity;
+
+    fn load(position: Position, velocity: Velocity) -> GrainMotion {
+        GrainMotion {
+            pos: [position.x, position.y],
+            vel: [velocity.x, velocity.y],
+        }
+    }
+
+    fn store(motion: GrainMotion) -> (Position, Velocity) {
+        (
+            Position { x: motion.pos[0], y: motion.pos[1] },
+            Velocity { x: motion.vel[0], y: motion.vel[1] },
+        )
+    }
+}
+
+/// The sand contact model (f32 maths for now; fixed point is the target).
+fn sand_disc_params() -> DiscParams {
+    DiscParams {
+        diameter: PARTICLE_DIAMETER,
+        min_x: -(UNITS_PER_NDC - PARTICLE_RADIUS),
+        max_x: UNITS_PER_NDC - PARTICLE_RADIUS,
+        floor_y: FLOOR_Y + PARTICLE_RADIUS,
+        linear_damping: COLLISION_LINEAR_DAMPING,
+        tangent_friction: COLLISION_TANGENT_FRICTION,
+        axis_jitter_epsilon: AXIS_JITTER_EPSILON,
+        axis_jitter_push: AXIS_JITTER_PUSH,
+    }
+}
 
 // ============================================================================
 // Systems
@@ -184,11 +222,11 @@ impl MovementSystem {
     }
 }
 
+/// Collision: the engine's region resolver (reads current, writes next).
 struct CollisionSystem {
     #[allow(dead_code)]
     handle: SystemHandle,
-    component_filter: Vec<ComponentId>,
-    iterations: usize,
+    resolver: RegionResolver,
 }
 
 impl CollisionSystem {
@@ -196,185 +234,23 @@ impl CollisionSystem {
         let descriptor = SystemDescriptor::new("collision")
             .reads([Position::ID, Velocity::ID])
             .writes([Position::ID, Velocity::ID]);
-
-        let component_filter = descriptor.all_components().to_vec();
         let handle = world
             .register_system(descriptor)
             .expect("failed to register collision system");
-
+        let config = ResolverConfig {
+            iterations: iterations.max(1),
+            ..ResolverConfig::default()
+        };
         Self {
             handle,
-            component_filter,
-            iterations: iterations.max(1),
+            resolver: RegionResolver::new(sand_disc_params(), config),
         }
     }
 
-    fn run(&mut self, world: &mut World, relations: &RelationBuffer) {
-        world.for_each(&self.component_filter, |storage| {
-            let archetype_id = storage.plan().layout.id();
-            let entity_count = storage.entity_count();
-            if entity_count == 0 {
-                return;
-            }
-
-            let entity_ids: Vec<EntityId> = storage
-                .entity_ids_slice(0..entity_count)
-                .expect("entity id slice")
-                .to_vec();
-
-            let (pos_col, vel_col) = storage
-                .columns_mut_pair(Position::ID, Velocity::ID)
-                .expect("archetype missing position/velocity columns");
-            let pos_write = pos_col
-                .column_slice_write::<Position>()
-                .expect("position column slice");
-            let vel_write = vel_col
-                .column_slice_write::<Velocity>()
-                .expect("velocity column slice");
-
-            for _ in 0..self.iterations {
-                for row_index in 0..entity_count {
-                    let entity_id = entity_ids[row_index];
-                    let jitter_sign = if entity_id % 2 == 0 { -1.0 } else { 1.0 };
-                    let debug_this_entity = DEBUG_ENTITY_ID
-                        .map(|target| target == entity_id)
-                        .unwrap_or(false);
-                    let neighbors = relations.relations_for_entity_id(entity_id);
-
-                    let base_pos_x = pos_write[row_index].x as f32;
-                    let base_pos_y = pos_write[row_index].y as f32;
-                    let mut pos_x = base_pos_x;
-                    let mut pos_y = base_pos_y;
-                    let mut vel_x = vel_write[row_index].x as f32;
-                    let mut vel_y_f = vel_write[row_index].y as f32;
-
-                    if debug_this_entity {
-                        println!(
-                            "[dbg] collision iter entity={} pos=({}, {}), vel=({}, {}) neighbors={}",
-                            entity_id,
-                            pos_write[row_index].x,
-                            pos_write[row_index].y,
-                            vel_write[row_index].x,
-                            vel_write[row_index].y,
-                            neighbors.len()
-                        );
-                    }
-
-                    for (idx, relation) in neighbors.iter().enumerate() {
-                        let (neighbor_x, neighbor_y) = if let Some(loc) = relation.other_location {
-                            if loc.archetype == archetype_id && loc.row < pos_write.len() {
-                                let neighbor = pos_write[loc.row];
-                                (neighbor.x as f32, neighbor.y as f32)
-                            } else if let Some(delta) = relation.delta {
-                                (
-                                    base_pos_x + delta.dx as f32,
-                                    base_pos_y + delta.dy as f32,
-                                )
-                            } else {
-                                continue;
-                            }
-                        } else if let Some(delta) = relation.delta {
-                            (
-                                base_pos_x + delta.dx as f32,
-                                base_pos_y + delta.dy as f32,
-                            )
-                        } else {
-                            continue;
-                        };
-
-                        let dx = pos_x - neighbor_x;
-                        let dy = pos_y - neighbor_y;
-                        let dist_sq = dx.mul_add(dx, dy * dy);
-                        if dist_sq <= 1.0 {
-                            continue;
-                        }
-                        let dist = dist_sq.sqrt();
-                        let penetration = (PARTICLE_DIAMETER as f32) - dist;
-                        if penetration <= 0.0 {
-                            continue;
-                        }
-
-                        let normal_x = dx / dist;
-                        let normal_y = dy / dist;
-                        let correction = penetration * 0.5;
-                        pos_x += normal_x * correction;
-                        pos_y += normal_y * correction;
-
-                        if normal_x.abs() <= AXIS_JITTER_EPSILON {
-                            pos_x += jitter_sign * AXIS_JITTER_PUSH;
-                        } else if normal_y.abs() <= AXIS_JITTER_EPSILON {
-                            pos_y += jitter_sign * AXIS_JITTER_PUSH;
-                        }
-
-                        let rel_vel = vel_x * normal_x + vel_y_f * normal_y;
-                        if rel_vel < 0.0 {
-                            vel_x -= normal_x * rel_vel;
-                            vel_y_f -= normal_y * rel_vel;
-                        }
-
-                        let tangent_x = -normal_y;
-                        let tangent_y = normal_x;
-                        let rel_tangent = vel_x * tangent_x + vel_y_f * tangent_y;
-                        if rel_tangent.abs() > f32::EPSILON {
-                            let friction_impulse = rel_tangent * COLLISION_TANGENT_FRICTION;
-                            vel_x -= tangent_x * friction_impulse;
-                            vel_y_f -= tangent_y * friction_impulse;
-                        }
-
-                        if debug_this_entity && idx < DEBUG_NEIGHBOR_LIMIT {
-                            let (dx_dbg, dy_dbg) = relation
-                                .delta
-                                .map(|d| (d.dx, d.dy))
-                                .unwrap_or((0, 0));
-                            println!(
-                                "  -> neighbor={} delta=({}, {}), pen={:.2}, normal=({:.2}, {:.2})",
-                                relation.other.index(),
-                                dx_dbg,
-                                dy_dbg,
-                                penetration,
-                                normal_x,
-                                normal_y
-                            );
-                        }
-                    }
-
-                    let horizontal_bound = (UNITS_PER_NDC - PARTICLE_RADIUS) as f32;
-                    let floor = (FLOOR_Y + PARTICLE_RADIUS) as f32;
-
-                    if pos_x < -horizontal_bound {
-                        pos_x = -horizontal_bound;
-                        vel_x = 0.0;
-                    } else if pos_x > horizontal_bound {
-                        pos_x = horizontal_bound;
-                        vel_x = 0.0;
-                    }
-
-                    if pos_y < floor {
-                        let penetration = floor - pos_y;
-                        pos_y = floor;
-                        if penetration > 0.0 && vel_y_f < 0.0 {
-                            vel_y_f = 0.0;
-                        }
-                    }
-
-                    vel_x *= COLLISION_LINEAR_DAMPING;
-                    vel_y_f *= COLLISION_LINEAR_DAMPING;
-
-                    pos_write[row_index] = Position {
-                        x: pos_x.round() as i32,
-                        y: pos_y.round() as i32,
-                    };
-                    vel_write[row_index] = Velocity {
-                        x: vel_x
-                            .round()
-                            .clamp(i16::MIN as f32, i16::MAX as f32) as i16,
-                        y: vel_y_f
-                            .round()
-                            .clamp(i16::MIN as f32, i16::MAX as f32) as i16,
-                    };
-                }
-            }
-        });
+    fn run(&mut self, world: &mut World) -> ResolverStats {
+        self.resolver
+            .run::<SandGrain>(world)
+            .expect("collision resolver failed")
     }
 }
 
@@ -760,74 +636,75 @@ struct App {
     window: Option<Arc<Window>>,
     renderer: Option<ParticleRenderer>,
     world: World,
-    queries: QueryRegistry,
-    relation_buffer: RelationBuffer,
     movement: MovementSystem,
     collision: CollisionSystem,
+    last_collision: ResolverStats,
     time: SimulationTime,
     frame_timer: FrameTimer,
     profiler: SystemProfiler,
     last_print: std::time::Instant,
 }
 
-impl App {
-    fn new() -> Self {
-        let mut world = World::new();
+/// Command line: `--grains N` (default 10000), `--cols N` (default 50),
+/// `--headless T` (run T ticks without a window and print timings).
+struct Options {
+    grains: usize,
+    cols: usize,
+    headless_ticks: Option<usize>,
+}
 
-        // Spawn sand particles starting near the floor so rows build upward
-        // Allow rows to extend above the camera so sand continues pouring in
-        let num_particles = 10_000;
-        for i in 0..num_particles {
-            // Distribute particles in a rectangular column rising from the floor
-            let cols = 50; // Spread them out horizontally
-            let row = i / cols;
-            let col = i % cols;
-
-            let spacing = PARTICLE_DIAMETER * 2; // keep roughly one particle gap
-            let start_x = -(cols as i32 * spacing) / 2;
-            let start_y = (FLOOR_Y + PARTICLE_RADIUS) + (row as i32 * spacing);
-
-            let pos = Position {
-                x: start_x + col as i32 * spacing,
-                y: start_y,
-            };
-
-            let vel = Velocity { x: 0, y: 0 };
-
-            // Color based on position
-            let hue = (i % 100) as i32;
-            let color = Color {
-                r: ((hue * 255) / 100) as u8,
-                g: 127,
-                b: (((100 - hue) * 255) / 100) as u8,
-            };
-
-            spawn!(world, pos, vel, color);
+impl Options {
+    fn from_args() -> Self {
+        let args: Vec<String> = std::env::args().collect();
+        let value = |flag: &str| {
+            args.iter()
+                .position(|a| a == flag)
+                .and_then(|i| args.get(i + 1))
+                .and_then(|v| v.parse::<usize>().ok())
+        };
+        Self {
+            grains: value("--grains").unwrap_or(10_000),
+            cols: value("--cols").unwrap_or(50).max(1),
+            headless_ticks: value("--headless"),
         }
+    }
+}
 
+/// Sand in a rectangular column `cols` wide rising from the floor, one
+/// particle gap apart, so rows build upward and keep pouring in.
+fn spawn_sand(world: &mut World, grains: usize, cols: usize) {
+    let spacing = PARTICLE_DIAMETER * 2;
+    let start_x = -(cols as i32 * spacing) / 2;
+    for i in 0..grains {
+        let (row, col) = ((i / cols) as i32, (i % cols) as i32);
+        let pos = Position {
+            x: start_x + col * spacing,
+            y: (FLOOR_Y + PARTICLE_RADIUS) + row * spacing,
+        };
+        let hue = (i % 100) as i32;
+        let color = Color {
+            r: ((hue * 255) / 100) as u8,
+            g: 127,
+            b: (((100 - hue) * 255) / 100) as u8,
+        };
+        spawn!(world, pos, Velocity { x: 0, y: 0 }, color);
+    }
+}
+
+impl App {
+    fn new(options: &Options) -> Self {
+        let mut world = World::new();
+        spawn_sand(&mut world, options.grains, options.cols);
         let movement = MovementSystem::new(&mut world);
-        let collision = CollisionSystem::new(&mut world, 10);
-
-        let mut queries = QueryRegistry::new();
-        let spatial_config = SpatialHashConfig::new(
-            Position::ID,
-            PARTICLE_RADIUS,   // tighter cells reduce bucket occupancy
-            PARTICLE_DIAMETER, // keep full contact radius
-            COLLISION_RELATION,
-        );
-        let spatial_hash = Box::new(SpatialHashGrid::new(spatial_config));
-        queries.register(spatial_hash);
-
-        let relation_buffer = RelationBuffer::new(2048, 256);
+        let collision = CollisionSystem::new(&mut world, COLLISION_ITERATIONS);
 
         Self {
             window: None,
             renderer: None,
             world,
-            queries,
-            relation_buffer,
             movement,
             collision,
+            last_collision: ResolverStats::default(),
             time: SimulationTime::new(),
             frame_timer: FrameTimer::new(60),
             profiler: SystemProfiler::new(),
@@ -841,25 +718,58 @@ impl App {
         self.profiler.time_system("movement", || {
             self.movement.run(&mut self.world);
         });
-
-        // Movement writes into the next buffer; swap to expose it for query rebuilds.
+        // Movement wrote the next buffer; make it current for collision.
         self.world.swap_buffers();
 
-        self.profiler.time_system("rebuild_queries", || {
-            self.relation_buffer.clear();
-            self.queries
-                .rebuild_all(&self.world, &mut self.relation_buffer);
-        });
-
-        // Swap back so collision can iterate over the next buffer while reading deltas from the rebuild.
-        self.world.swap_buffers();
-
+        let mut stats = ResolverStats::default();
         self.profiler.time_system("collision", || {
-            self.collision.run(&mut self.world, &self.relation_buffer);
+            stats = self.collision.run(&mut self.world);
         });
-
-        // Commit collision corrections
+        self.last_collision = stats;
+        // Collision wrote the next buffer; commit it.
         self.world.swap_buffers();
+    }
+
+    /// Run `ticks` ticks without a window; print tick times and overlap.
+    fn run_headless(&mut self, ticks: usize) {
+        let threads = rayon::current_num_threads();
+        println!(
+            "headless: {} grains, {ticks} ticks, {threads} threads, {COLLISION_ITERATIONS} iterations",
+            self.world.entity_count()
+        );
+        let mut window = (std::time::Duration::ZERO, std::time::Duration::ZERO, 0usize);
+        let report_every = (ticks / 10).max(1);
+        for tick in 1..=ticks {
+            let started = std::time::Instant::now();
+            self.tick();
+            let elapsed = started.elapsed();
+            window = (window.0 + elapsed, window.1.max(elapsed), window.2 + 1);
+            if tick % report_every == 0 {
+                let s = self.last_collision;
+                let per_tick = |name: &str| {
+                    self.profiler.get_timing(name).as_secs_f64() * 1e3 / window.2 as f64
+                };
+                println!(
+                    "tick {tick:>6}: avg {:6.2} ms (movement {:5.2}, collision {:6.2}), max {:6.2} ms | contacts {:>8}, regions {:>5}, halo {:>7}",
+                    window.0.as_secs_f64() * 1e3 / window.2 as f64,
+                    per_tick("movement"),
+                    per_tick("collision"),
+                    window.1.as_secs_f64() * 1e3,
+                    s.contacts,
+                    s.regions,
+                    s.halo_grains
+                );
+                self.profiler.reset();
+                window = (std::time::Duration::ZERO, std::time::Duration::ZERO, 0);
+            }
+        }
+        match measure_penetration::<SandGrain>(&self.world, PARTICLE_DIAMETER) {
+            Ok(r) => println!(
+                "overlap after tick {ticks}: {} pairs, total {:.0} units, max {:.0} units (diameter {PARTICLE_DIAMETER})",
+                r.overlapping_pairs, r.total, r.max
+            ),
+            Err(e) => println!("overlap measure failed: {e}"),
+        }
     }
 }
 
@@ -925,47 +835,18 @@ impl ApplicationHandler for App {
 
                     println!("Entities: {}", self.world.entity_count());
 
-                    let rebuild_ms =
-                        self.profiler.get_timing("rebuild_queries").as_secs_f64() * 1000.0;
                     let movement_ms = self.profiler.get_timing("movement").as_secs_f64() * 1000.0;
                     let collision_ms = self.profiler.get_timing("collision").as_secs_f64() * 1000.0;
                     let render_ms = self.profiler.get_timing("render").as_secs_f64() * 1000.0;
                     println!(
-                        "Systems: movement={:.2}ms, collision={:.2}ms, rebuild_queries={:.2}ms, render={:.2}ms",
-                        movement_ms, collision_ms, rebuild_ms, render_ms
+                        "Systems: movement={:.2}ms, collision={:.2}ms, render={:.2}ms",
+                        movement_ms, collision_ms, render_ms
                     );
-
-                    let hash_metrics = spatial_hash_metrics_snapshot();
-                    if hash_metrics.total_calls > 0 {
-                        let avg_total_ms = (hash_metrics.total_ns as f64)
-                            / (hash_metrics.total_calls as f64)
-                            / 1_000_000.0;
-                        let avg_emit_ns = if hash_metrics.emit_calls > 0 {
-                            (hash_metrics.emit_ns as f64) / (hash_metrics.emit_calls as f64)
-                        } else {
-                            0.0
-                        };
-                        let avg_entities = hash_metrics.entities / hash_metrics.total_calls;
-                        let avg_relations = hash_metrics.relations / hash_metrics.total_calls;
-                        let avg_lookups = hash_metrics.bucket_lookups / hash_metrics.total_calls;
-                        let hit_rate = if hash_metrics.bucket_lookups > 0 {
-                            (hash_metrics.bucket_hits as f64) / (hash_metrics.bucket_lookups as f64)
-                                * 100.0
-                        } else {
-                            0.0
-                        };
-                        println!(
-                            "SpatialHash: avg_total={:.2}ms, emit_avg={:.2}ns, entities/tick={}, relations/tick={}, lookups/tick={}, hit_rate={:.1}%",
-                            avg_total_ms,
-                            avg_emit_ns,
-                            avg_entities,
-                            avg_relations,
-                            avg_lookups,
-                            hit_rate
-                        );
-                    }
-
-                    reset_spatial_hash_metrics();
+                    let s = self.last_collision;
+                    println!(
+                        "Collision: contacts={}, regions={}, halo grains={}, largest region={}",
+                        s.contacts, s.regions, s.halo_grains, s.largest_region
+                    );
 
                     self.profiler.reset();
                 }
@@ -990,9 +871,13 @@ impl ApplicationHandler for App {
 // ============================================================================
 
 fn main() {
+    let options = Options::from_args();
+    let mut app = App::new(&options);
+    if let Some(ticks) = options.headless_ticks {
+        app.run_headless(ticks);
+        return;
+    }
     let event_loop = EventLoop::new().unwrap();
     event_loop.set_control_flow(ControlFlow::Poll);
-
-    let mut app = App::new();
     event_loop.run_app(&mut app).unwrap();
 }
