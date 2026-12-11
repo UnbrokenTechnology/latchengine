@@ -13,7 +13,7 @@ use std::ops::Range;
 /// comparison sort per block.
 const MAX_RANK_BUCKETS: usize = 1 << 16;
 
-/// Grains in a fixed spatial order: by block (row by row), then by cell
+/// Grains in a fixed spatial order: by block (y-major), then by cell
 /// inside the block, then by storage row. The order depends only on the
 /// snapshot, never on threads or hash maps.
 #[derive(Default)]
@@ -21,7 +21,8 @@ pub(crate) struct RegionPartition {
     grid: BlockGrid,
     scratch: Vec<GrainRecord>,
     sorted: Vec<GrainRecord>,
-    ranks: Vec<u32>,
+    /// In-block cell rank of each sorted grain (u64: big sparse blocks have up to 3 × 31-bit ranks).
+    ranks: Vec<u64>,
     block_start: Vec<usize>,
     regions: Vec<Region>,
     slot_of_row: Vec<u32>,
@@ -52,26 +53,45 @@ impl RegionPartition {
         &self.regions
     }
 
+    /// Grains in sorted order, to change their motion state (not their cell).
+    #[inline]
+    pub fn sorted_mut(&mut self) -> &mut [GrainRecord] {
+        &mut self.sorted
+    }
+
+    /// Sorted positions of the grains in grid-relative cell `rel`; empty
+    /// outside the grid.
+    pub fn cell_at(&self, rel: [i64; 3]) -> Range<usize> {
+        let shift = self.grid.side().trailing_zeros();
+        let mask = (1i64 << shift) - 1;
+        if rel.iter().any(|&v| v < 0) {
+            return 0..0;
+        }
+        let rank = self.grid.rank_in_block(rel.map(|v| (v & mask) as usize));
+        self.cell_run(rel.map(|v| v >> shift), rank, rank + 1)
+    }
+
+    /// Start of each block's grains in `sorted()`, plus the total at the end.
+    #[inline]
+    pub fn block_starts(&self) -> &[usize] {
+        &self.block_start
+    }
+
     /// Position in `sorted()` of each storage row.
     #[inline]
     pub fn slot_of_row(&self) -> &[u32] {
         &self.slot_of_row
     }
 
-    /// In-block cell rank of the grain at sorted position `k`.
-    #[inline]
-    pub fn rank_at(&self, k: usize) -> usize {
-        self.ranks[k] as usize
-    }
 
-    /// Sorted positions of the grains of block `(bx, by)` whose in-block cell
-    /// rank is in `rank_lo..rank_hi`; empty outside the grid.
-    pub fn cell_run(&self, bx: i64, by: i64, rank_lo: usize, rank_hi: usize) -> Range<usize> {
-        let (bxs, bys) = (self.grid.blocks_x() as i64, self.grid.blocks_y() as i64);
-        if bx < 0 || by < 0 || bx >= bxs || by >= bys {
+    /// Sorted positions of the grains of block `b` (x, y, z) whose in-block
+    /// cell rank is in `rank_lo..rank_hi`; empty outside the grid.
+    pub fn cell_run(&self, b: [i64; 3], rank_lo: usize, rank_hi: usize) -> Range<usize> {
+        let blocks = self.grid.blocks();
+        if (0..3).any(|a| b[a] < 0 || b[a] >= blocks[a] as i64) {
             return 0..0;
         }
-        let block = (by * bxs + bx) as usize;
+        let block = self.grid.block_index(b.map(|v| v as usize));
         let base = self.block_start[block];
         let ranks = &self.ranks[base..self.block_start[block + 1]];
         let lo = ranks.partition_point(|&r| (r as usize) < rank_lo);
@@ -84,11 +104,11 @@ impl RegionPartition {
             .par_iter()
             .map(|r| (r.cell, r.cell))
             .reduce(
-                || ([i32::MAX; 2], [i32::MIN; 2]),
+                || ([i32::MAX; 3], [i32::MIN; 3]),
                 |(lo_a, hi_a), (lo_b, hi_b)| {
                     (
-                        [lo_a[0].min(lo_b[0]), lo_a[1].min(lo_b[1])],
-                        [hi_a[0].max(hi_b[0]), hi_a[1].max(hi_b[1])],
+                        [0, 1, 2].map(|a| lo_a[a].min(lo_b[a])),
+                        [0, 1, 2].map(|a| hi_a[a].max(hi_b[a])),
                     )
                 },
             );
@@ -98,10 +118,10 @@ impl RegionPartition {
 
     fn sort_records(&mut self, records: &[GrainRecord]) {
         let grid = self.grid;
-        let side = grid.side();
-        if side * side <= MAX_RANK_BUCKETS {
+        let cells = grid.side().pow(3);
+        if cells <= MAX_RANK_BUCKETS {
             // Two stable passes (least significant key first): cell rank, then block.
-            counting_sort(records, &mut self.scratch, side * side, |r| grid.rank_of(r.cell));
+            counting_sort(records, &mut self.scratch, cells, |r| grid.rank_of(r.cell));
             self.block_start =
                 counting_sort(&self.scratch, &mut self.sorted, grid.block_count(), |r| {
                     grid.block_of(r.cell)
@@ -124,40 +144,43 @@ impl RegionPartition {
         self.ranks
             .par_iter_mut()
             .zip(self.sorted.par_iter())
-            .for_each(|(rank, r)| *rank = grid.rank_of(r.cell) as u32);
+            .for_each(|(rank, r)| *rank = grid.rank_of(r.cell) as u64);
     }
 
-    /// Walk block rows left to right; a region takes adjacent blocks of one
-    /// row until it holds `target` grains or spans `max_blocks` blocks.
-    /// Empty blocks start no region.
+    /// Walk block rows along x (rows ordered by y, then z); a region takes
+    /// adjacent blocks of one row until it holds `target` grains or spans
+    /// `max_blocks` blocks. Empty blocks start no region.
     fn build_regions(&mut self, target: usize, max_blocks: usize) {
         self.regions.clear();
-        let (bxs, bys) = (self.grid.blocks_x(), self.grid.blocks_y());
+        let [bxs, bys, bzs] = self.grid.blocks();
         let starts = &self.block_start;
         let grains_in = |row: usize, bx0: usize, bx1: usize| starts[row + bx1] - starts[row + bx0];
         for by in 0..bys {
-            let row = by * bxs;
-            let mut bx = 0;
-            while bx < bxs {
-                if grains_in(row, bx, bx + 1) == 0 {
-                    bx += 1;
-                    continue;
+            for bz in 0..bzs {
+                let row = self.grid.block_index([0, by, bz]);
+                let mut bx = 0;
+                while bx < bxs {
+                    if grains_in(row, bx, bx + 1) == 0 {
+                        bx += 1;
+                        continue;
+                    }
+                    let mut bx1 = bx + 1;
+                    while bx1 < bxs && bx1 - bx < max_blocks && grains_in(row, bx, bx1) < target {
+                        bx1 += 1;
+                    }
+                    while grains_in(row, bx1 - 1, bx1) == 0 {
+                        bx1 -= 1;
+                    }
+                    self.regions.push(Region {
+                        by: by as u32,
+                        bz: bz as u32,
+                        bx0: bx as u32,
+                        bx1: bx1 as u32,
+                        start: starts[row + bx],
+                        end: starts[row + bx1],
+                    });
+                    bx = bx1;
                 }
-                let mut bx1 = bx + 1;
-                while bx1 < bxs && bx1 - bx < max_blocks && grains_in(row, bx, bx1) < target {
-                    bx1 += 1;
-                }
-                while grains_in(row, bx1 - 1, bx1) == 0 {
-                    bx1 -= 1;
-                }
-                self.regions.push(Region {
-                    by: by as u32,
-                    bx0: bx as u32,
-                    bx1: bx1 as u32,
-                    start: starts[row + bx],
-                    end: starts[row + bx1],
-                });
-                bx = bx1;
             }
         }
     }

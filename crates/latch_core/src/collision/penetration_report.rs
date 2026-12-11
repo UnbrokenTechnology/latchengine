@@ -1,6 +1,6 @@
 //! Overlap left in a world.
 
-/// Overlap between discs, from [`super::measure_penetration`].
+/// Overlap between spheres, from [`super::measure_penetration`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PenetrationReport {
     /// Pairs whose centres are closer than one diameter.

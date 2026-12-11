@@ -1,17 +1,21 @@
 //! Copy every grain of an archetype out of the current buffer.
 
-use super::grain_record::GrainRecord;
-use super::{GrainComponents, ResolverError};
+use super::grain_record::{GrainRecord, ASLEEP, WAKE_SEED};
+use super::rest_state::{is_asleep, REST_WOKEN};
+use super::{GrainComponents, ResolverError, SphereParams};
 use crate::ecs::{ArchetypeStorage, Component};
 use rayon::prelude::*;
 
-/// Fill `out[row]` with each row's position, velocity and grid cell, reading
-/// the current buffer one page at a time (one rayon task per page).
+/// Fill `out[row]` with each row's position, velocity, predicted
+/// displacement (velocity plus gravity, in the i16 range; none for a
+/// sleeping grain), grid cell and sleep flags,
+/// reading the current buffer one page at a time (one rayon task per page).
 pub(crate) fn snapshot_grains<G: GrainComponents>(
     storage: &ArchetypeStorage,
-    cell_size: i32,
+    params: &SphereParams,
     out: &mut Vec<GrainRecord>,
 ) -> Result<(), ResolverError> {
+    let cell_size = params.diameter;
     let positions = storage
         .column(<G::Position as Component>::id())?
         .pages_read_typed::<G::Position>()?;
@@ -28,17 +32,30 @@ pub(crate) fn snapshot_grains<G: GrainComponents>(
             let first_row = ids.page_start(page);
             let page_pos = positions.pages()[page];
             let page_vel = velocities.pages()[page];
-            let page_ids = ids.pages()[page];
             for (slot, record) in records.iter_mut().enumerate() {
                 let motion = G::load(page_pos[slot], page_vel[slot]);
+                let asleep = is_asleep(motion.rest, &params.sleep);
+                let flags = if asleep {
+                    ASLEEP
+                } else if motion.rest == REST_WOKEN && params.sleep.ticks > 0 {
+                    WAKE_SEED
+                } else {
+                    0
+                };
+                let disp = [0, 1, 2].map(|a| {
+                    if asleep {
+                        return 0;
+                    }
+                    (i32::from(motion.vel[a]) + i32::from(params.gravity[a]))
+                        .clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+                });
                 *record = GrainRecord {
                     motion,
-                    cell: [
-                        motion.pos[0].div_euclid(cell_size),
-                        motion.pos[1].div_euclid(cell_size),
-                    ],
+                    disp,
+                    speed: disp.iter().map(|d| d.unsigned_abs()).max().unwrap_or(0),
+                    cell: motion.pos.map(|v| v.div_euclid(cell_size)),
                     row: (first_row + slot) as u32,
-                    jitter_sign: if page_ids[slot] % 2 == 0 { -1 } else { 1 },
+                    flags,
                 };
             }
         });

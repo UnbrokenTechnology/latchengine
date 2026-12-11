@@ -1,9 +1,12 @@
-//! Shared scene, movement step and reference resolver for the collision
-//! tests and the resolver benchmark.
+//! Shared scenes and movement steps for the collision tests and the
+//! resolver benchmark.
 #![allow(dead_code)]
 
+pub mod brute_force;
 pub mod crowd_push;
-pub mod in_place_reference;
 pub mod limits_scene;
 pub mod pile_overlap;
 pub mod sand_scene;
+pub mod sim_tick;
+pub mod sleep_scene;
+pub mod tunnel_scene;

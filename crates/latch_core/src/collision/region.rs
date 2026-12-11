@@ -1,9 +1,10 @@
-//! A run of blocks in one block row whose grains one worker solves.
+//! A run of blocks along x whose grains one worker solves.
 
-/// Blocks `bx0..bx1` of block row `by`, owning sorted grains `start..end`.
+/// Blocks `bx0..bx1` of the block row `(by, bz)`, owning sorted grains `start..end`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Region {
     pub by: u32,
+    pub bz: u32,
     pub bx0: u32,
     pub bx1: u32,
     pub start: usize,

@@ -2,8 +2,10 @@
 //
 // Goals:
 // - Sand particles that push each other apart on collision
-// - Collision through the engine's region resolver (latch_core::collision):
-//   regions of ~1,000 grains solved in L1-sized buffers, in parallel
+// - Motion and collision through the engine's region resolver
+//   (latch_core::collision): gravity, swept sphere contacts, regions of
+//   ~1,000 grains solved in cache-sized buffers, in parallel. The resolver is
+//   3D; this demo locks z = 0.
 //
 // Run: cargo run --release --example poc4_falling_sand [-- --grains N --cols N]
 //      add `--headless T` to run T ticks without a window and print timings
@@ -15,11 +17,11 @@
 // - Query performance scales better than O(n²)
 
 use latch_core::collision::{
-    measure_penetration, DiscParams, GrainComponents, GrainMotion, RegionResolver,
-    ResolverConfig, ResolverStats,
+    measure_penetration, BoxWalls, GrainComponents, GrainMotion, RegionResolver,
+    ResolverConfig, ResolverStats, SleepParams, SphereParams,
 };
 use latch_core::define_component;
-use latch_core::ecs::{ComponentId, SystemDescriptor, SystemHandle, World};
+use latch_core::ecs::{SystemDescriptor, SystemHandle, World};
 use latch_core::spawn;
 use latch_core::time::SimulationTime;
 use latch_metrics::{FrameTimer, SystemProfiler};
@@ -45,9 +47,8 @@ const PARTICLE_RADIUS: i32 = 1000; // 5 mm radius particles
 const PARTICLE_DIAMETER: i32 = PARTICLE_RADIUS * 2;
 const FLOOR_Y: i32 = -UNITS_PER_NDC / 2; // keep pile within view
 const COLLISION_ITERATIONS: usize = 10;
-const AXIS_JITTER_EPSILON: f32 = 0.000_1;
-const AXIS_JITTER_PUSH: f32 = 1.0;
-const COLLISION_LINEAR_DAMPING: f32 = 0.96;
+const GRAVITY: i16 = -50; // units per tick², straight down
+const COLLISION_LINEAR_DAMPING: f32 = 0.9;
 const COLLISION_TANGENT_FRICTION: f32 = 0.2;
 
 #[derive(Clone, Copy, Debug)]
@@ -63,6 +64,8 @@ define_component!(Position, 1, "Position");
 struct Velocity {
     x: i16,
     y: i16,
+    /// The resolver's rest counter (see `SleepParams`).
+    rest: u16,
 }
 define_component!(Velocity, 2, "Velocity");
 
@@ -75,6 +78,8 @@ struct Color {
 define_component!(Color, 3, "Color");
 
 /// Tells the engine's region resolver which components are a grain's state.
+/// The resolver is 3D; this demo is 2D, so z is locked at 0 here (loaded as
+/// 0, dropped on store, and the box walls allow only z = 0).
 struct SandGrain;
 
 impl GrainComponents for SandGrain {
@@ -83,144 +88,40 @@ impl GrainComponents for SandGrain {
 
     fn load(position: Position, velocity: Velocity) -> GrainMotion {
         GrainMotion {
-            pos: [position.x, position.y],
-            vel: [velocity.x, velocity.y],
+            pos: [position.x, position.y, 0],
+            vel: [velocity.x, velocity.y, 0],
+            rest: velocity.rest,
         }
     }
 
     fn store(motion: GrainMotion) -> (Position, Velocity) {
         (
             Position { x: motion.pos[0], y: motion.pos[1] },
-            Velocity { x: motion.vel[0], y: motion.vel[1] },
+            Velocity { x: motion.vel[0], y: motion.vel[1], rest: motion.rest },
         )
     }
 }
 
 /// The sand contact model (f32 maths for now; fixed point is the target).
-fn sand_disc_params() -> DiscParams {
-    DiscParams {
+fn sand_sphere_params() -> SphereParams {
+    let side = UNITS_PER_NDC - PARTICLE_RADIUS;
+    SphereParams {
         diameter: PARTICLE_DIAMETER,
-        min_x: -(UNITS_PER_NDC - PARTICLE_RADIUS),
-        max_x: UNITS_PER_NDC - PARTICLE_RADIUS,
-        floor_y: FLOOR_Y + PARTICLE_RADIUS,
+        walls: BoxWalls {
+            min: [-side, FLOOR_Y + PARTICLE_RADIUS, 0],
+            max: [side, i32::MAX, 0],
+        },
+        gravity: [0, GRAVITY, 0],
+        contact_margin: PARTICLE_DIAMETER / 4,
         linear_damping: COLLISION_LINEAR_DAMPING,
         tangent_friction: COLLISION_TANGENT_FRICTION,
-        axis_jitter_epsilon: AXIS_JITTER_EPSILON,
-        axis_jitter_push: AXIS_JITTER_PUSH,
+        sleep: SleepParams::for_diameter(PARTICLE_DIAMETER),
     }
 }
 
 // ============================================================================
 // Systems
 // ============================================================================
-
-struct MovementSystem {
-    #[allow(dead_code)]
-    handle: SystemHandle,
-    component_filter: Vec<ComponentId>,
-}
-
-impl MovementSystem {
-    fn new(world: &mut World) -> Self {
-        let descriptor = SystemDescriptor::new("movement")
-            .reads([Position::ID, Velocity::ID])
-            .writes([Position::ID, Velocity::ID]);
-
-        let component_filter = descriptor.all_components().to_vec();
-        let handle = world
-            .register_system(descriptor)
-            .expect("failed to register movement system");
-
-        Self {
-            handle,
-            component_filter,
-        }
-    }
-
-    fn run(&mut self, world: &mut World) {
-        const GRAVITY: i16 = -50; // Downward acceleration
-
-        world.for_each(&self.component_filter, |storage| {
-            let page_count = {
-                let column = storage
-                    .column(Position::ID)
-                    .expect("position column missing");
-                column.page_count()
-            };
-            for page_idx in 0..page_count {
-                let range = {
-                    let column = storage
-                        .column(Position::ID)
-                        .expect("position column missing");
-                    column.page_range(page_idx)
-                };
-                if range.is_empty() {
-                    continue;
-                }
-
-                let (pos_col, vel_col) = storage
-                    .columns_mut_pair(Position::ID, Velocity::ID)
-                    .expect("archetype missing position/velocity columns");
-
-                let (pos_read, pos_write) = pos_col
-                    .slice_rw_typed::<Position>(range.clone())
-                    .expect("position tile slice");
-                let (vel_read, vel_write) = vel_col
-                    .slice_rw_typed::<Velocity>(range.clone())
-                    .expect("velocity tile slice");
-
-                for i in 0..pos_read.len() {
-                    let src_pos = pos_read[i];
-                    let src_vel = vel_read[i];
-
-                    let mut pos_x = src_pos.x as f32;
-                    let mut pos_y = src_pos.y as f32;
-                    let mut vel_x = src_vel.x as f32;
-                    let mut vel_y_f = src_vel.y as f32;
-
-                    vel_y_f = (vel_y_f + GRAVITY as f32).max(-10_000.0);
-                    vel_y_f = vel_y_f.clamp(
-                        -(PARTICLE_DIAMETER - 1) as f32,
-                        (PARTICLE_DIAMETER - 1) as f32,
-                    );
-
-                    pos_x += vel_x;
-                    pos_y += vel_y_f;
-
-                    let horizontal_bound = (UNITS_PER_NDC - PARTICLE_RADIUS) as f32;
-                    let floor = (FLOOR_Y + PARTICLE_RADIUS) as f32;
-
-                    if pos_x < -horizontal_bound {
-                        pos_x = -horizontal_bound;
-                        vel_x = 0.0;
-                    } else if pos_x > horizontal_bound {
-                        pos_x = horizontal_bound;
-                        vel_x = 0.0;
-                    }
-
-                    if pos_y < floor {
-                        let penetration = floor - pos_y;
-                        pos_y = floor;
-                        if penetration > 0.0 && vel_y_f < 0.0 {
-                            vel_y_f = 0.0;
-                        }
-                    }
-
-                    let new_x = pos_x.round() as i32;
-                    let new_y = pos_y.round() as i32;
-                    let new_vel_x = vel_x.round() as i32;
-                    let new_vel_y = vel_y_f.round() as i32;
-
-                    pos_write[i] = Position { x: new_x, y: new_y };
-                    vel_write[i] = Velocity {
-                        x: new_vel_x.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
-                        y: new_vel_y.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
-                    };
-                }
-            }
-        });
-    }
-}
 
 /// Collision: the engine's region resolver (reads current, writes next).
 struct CollisionSystem {
@@ -243,7 +144,7 @@ impl CollisionSystem {
         };
         Self {
             handle,
-            resolver: RegionResolver::new(sand_disc_params(), config),
+            resolver: RegionResolver::new(sand_sphere_params(), config),
         }
     }
 
@@ -540,7 +441,7 @@ impl ParticleRenderer {
                         let velocity = velocities
                             .as_ref()
                             .map(|slice| slice[i])
-                            .unwrap_or(Velocity { x: 0, y: 0 });
+                            .unwrap_or(Velocity { x: 0, y: 0, rest: 0 });
                         instance_data.push(InstanceData {
                             position: [positions[i].x, positions[i].y],
                             velocity: [velocity.x, velocity.y],
@@ -636,7 +537,6 @@ struct App {
     window: Option<Arc<Window>>,
     renderer: Option<ParticleRenderer>,
     world: World,
-    movement: MovementSystem,
     collision: CollisionSystem,
     last_collision: ResolverStats,
     time: SimulationTime,
@@ -687,7 +587,7 @@ fn spawn_sand(world: &mut World, grains: usize, cols: usize) {
             g: 127,
             b: (((100 - hue) * 255) / 100) as u8,
         };
-        spawn!(world, pos, Velocity { x: 0, y: 0 }, color);
+        spawn!(world, pos, Velocity { x: 0, y: 0, rest: 0 }, color);
     }
 }
 
@@ -695,14 +595,12 @@ impl App {
     fn new(options: &Options) -> Self {
         let mut world = World::new();
         spawn_sand(&mut world, options.grains, options.cols);
-        let movement = MovementSystem::new(&mut world);
         let collision = CollisionSystem::new(&mut world, COLLISION_ITERATIONS);
 
         Self {
             window: None,
             renderer: None,
             world,
-            movement,
             collision,
             last_collision: ResolverStats::default(),
             time: SimulationTime::new(),
@@ -714,12 +612,6 @@ impl App {
 
     fn tick(&mut self) {
         self.frame_timer.begin();
-
-        self.profiler.time_system("movement", || {
-            self.movement.run(&mut self.world);
-        });
-        // Movement wrote the next buffer; make it current for collision.
-        self.world.swap_buffers();
 
         let mut stats = ResolverStats::default();
         self.profiler.time_system("collision", || {
@@ -750,14 +642,15 @@ impl App {
                     self.profiler.get_timing(name).as_secs_f64() * 1e3 / window.2 as f64
                 };
                 println!(
-                    "tick {tick:>6}: avg {:6.2} ms (movement {:5.2}, collision {:6.2}), max {:6.2} ms | contacts {:>8}, regions {:>5}, halo {:>7}",
+                    "tick {tick:>6}: avg {:6.2} ms (collision {:6.2}), max {:6.2} ms | contacts {:>8}, regions {:>5}, halo {:>7}, fast {:>6}, asleep {:>8}",
                     window.0.as_secs_f64() * 1e3 / window.2 as f64,
-                    per_tick("movement"),
                     per_tick("collision"),
                     window.1.as_secs_f64() * 1e3,
                     s.contacts,
                     s.regions,
-                    s.halo_grains
+                    s.halo_grains,
+                    s.fast_grains,
+                    s.asleep
                 );
                 self.profiler.reset();
                 window = (std::time::Duration::ZERO, std::time::Duration::ZERO, 0);
@@ -835,12 +728,11 @@ impl ApplicationHandler for App {
 
                     println!("Entities: {}", self.world.entity_count());
 
-                    let movement_ms = self.profiler.get_timing("movement").as_secs_f64() * 1000.0;
                     let collision_ms = self.profiler.get_timing("collision").as_secs_f64() * 1000.0;
                     let render_ms = self.profiler.get_timing("render").as_secs_f64() * 1000.0;
                     println!(
-                        "Systems: movement={:.2}ms, collision={:.2}ms, render={:.2}ms",
-                        movement_ms, collision_ms, render_ms
+                        "Systems: collision={:.2}ms, render={:.2}ms",
+                        collision_ms, render_ms
                     );
                     let s = self.last_collision;
                     println!(
