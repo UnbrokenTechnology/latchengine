@@ -33,10 +33,7 @@ pub(crate) fn snapshot_grains<G: GrainComponents>(
                 let motion = G::load(page_pos[slot], page_vel[slot]);
                 *record = GrainRecord {
                     motion,
-                    cell: [
-                        motion.pos[0].div_euclid(cell_size),
-                        motion.pos[1].div_euclid(cell_size),
-                    ],
+                    cell: motion.pos.map(|v| v.div_euclid(cell_size)),
                     row: (first_row + slot) as u32,
                     jitter_sign: if page_ids[slot] % 2 == 0 { -1 } else { 1 },
                 };

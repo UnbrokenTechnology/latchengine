@@ -15,8 +15,8 @@
 // - Query performance scales better than O(n²)
 
 use latch_core::collision::{
-    measure_penetration, DiscParams, GrainComponents, GrainMotion, RegionResolver,
-    ResolverConfig, ResolverStats,
+    measure_penetration, BoxWalls, GrainComponents, GrainMotion, RegionResolver,
+    ResolverConfig, ResolverStats, SphereParams,
 };
 use latch_core::define_component;
 use latch_core::ecs::{ComponentId, SystemDescriptor, SystemHandle, World};
@@ -75,6 +75,8 @@ struct Color {
 define_component!(Color, 3, "Color");
 
 /// Tells the engine's region resolver which components are a grain's state.
+/// The resolver is 3D; this demo is 2D, so z is locked at 0 here (loaded as
+/// 0, dropped on store, and the box walls allow only z = 0).
 struct SandGrain;
 
 impl GrainComponents for SandGrain {
@@ -83,8 +85,8 @@ impl GrainComponents for SandGrain {
 
     fn load(position: Position, velocity: Velocity) -> GrainMotion {
         GrainMotion {
-            pos: [position.x, position.y],
-            vel: [velocity.x, velocity.y],
+            pos: [position.x, position.y, 0],
+            vel: [velocity.x, velocity.y, 0],
         }
     }
 
@@ -97,12 +99,14 @@ impl GrainComponents for SandGrain {
 }
 
 /// The sand contact model (f32 maths for now; fixed point is the target).
-fn sand_disc_params() -> DiscParams {
-    DiscParams {
+fn sand_sphere_params() -> SphereParams {
+    let side = UNITS_PER_NDC - PARTICLE_RADIUS;
+    SphereParams {
         diameter: PARTICLE_DIAMETER,
-        min_x: -(UNITS_PER_NDC - PARTICLE_RADIUS),
-        max_x: UNITS_PER_NDC - PARTICLE_RADIUS,
-        floor_y: FLOOR_Y + PARTICLE_RADIUS,
+        walls: BoxWalls {
+            min: [-side, FLOOR_Y + PARTICLE_RADIUS, 0],
+            max: [side, i32::MAX, 0],
+        },
         linear_damping: COLLISION_LINEAR_DAMPING,
         tangent_friction: COLLISION_TANGENT_FRICTION,
         axis_jitter_epsilon: AXIS_JITTER_EPSILON,
@@ -243,7 +247,7 @@ impl CollisionSystem {
         };
         Self {
             handle,
-            resolver: RegionResolver::new(sand_disc_params(), config),
+            resolver: RegionResolver::new(sand_sphere_params(), config),
         }
     }
 

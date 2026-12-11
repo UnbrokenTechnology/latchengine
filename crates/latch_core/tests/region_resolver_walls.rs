@@ -17,7 +17,7 @@ const GRAVITY: i16 = -50;
 fn fire_at_wall(speed: i16) -> bool {
     let mut world = world_with_rows_per_page(64);
     let params = params_for(D, 20 * D);
-    latch_core::spawn!(world, Pos { x: 0, y: 5 * D }, Vel { x: speed, y: 0 });
+    latch_core::spawn!(world, Pos { x: 0, y: 5 * D, z: 0 }, Vel { x: speed, ..Vel::ZERO });
     let mut resolver = RegionResolver::new(params, ResolverConfig::default());
     (0..10).all(|_| {
         free_step(&mut world, 0);
@@ -36,11 +36,11 @@ fn walls_hold_at_any_speed() {
 
 #[test]
 fn walls_and_floor_hold_under_a_deep_pile() {
-    // 64 x 50 silo, every grain shoved toward a wall each tick, and one
+    // 16 x 16 x 50 silo, every grain shoved toward a wall each tick, and one
     // grain fired into the pile at full i16 speed toward the left wall.
     let mut world = world_with_rows_per_page(256);
-    let half_width = spawn_silo(&mut world, D, 64, 50);
-    latch_core::spawn!(world, Pos { x: half_width - D, y: 25 * D }, Vel { x: i16::MIN, y: -D as i16 });
+    let half_width = spawn_silo(&mut world, D, 16, 50);
+    latch_core::spawn!(world, Pos { x: half_width - D, y: 25 * D, z: 0 }, Vel { x: i16::MIN, y: -D as i16, z: 0 });
     let params = params_for(D, half_width);
     let mut resolver = RegionResolver::new(params, ResolverConfig::default());
     for tick in 0..120 {
@@ -60,7 +60,7 @@ fn coincident_grains_separate() {
     let mut world = world_with_rows_per_page(64);
     let params = params_for(D, 10 * D);
     for _ in 0..2 {
-        latch_core::spawn!(world, Pos { x: params.max_x, y: params.floor_y }, Vel { x: 0, y: 0 });
+        latch_core::spawn!(world, Pos::at([params.walls.max[0], params.walls.min[1], params.walls.max[2]]), Vel::ZERO);
     }
     let mut resolver = RegionResolver::new(params, ResolverConfig::default());
     for _ in 0..10 {

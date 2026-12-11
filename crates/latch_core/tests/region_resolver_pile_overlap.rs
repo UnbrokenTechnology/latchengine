@@ -11,20 +11,20 @@ use common::sand_scene::{spawn_jittered, world_with_rows_per_page, DIAMETER};
 use latch_core::collision::ResolverConfig;
 
 const GRAVITY: i16 = -50;
-const COLS: usize = 32;
+const COLS: usize = 12;
 
-/// A 32-wide silo of touching grains, the box exactly as wide as the pile.
+/// A 12 × 12 silo of touching grains, the box exactly as wide as the pile.
 fn silo(diameter: i32, layers: usize, gravity: i16, config: ResolverConfig) -> String {
     let mut world = world_with_rows_per_page(1 << 12);
     let half_width = spawn_silo(&mut world, diameter, COLS, layers);
     format_overlap(track_overlap(&mut world, params_for(diameter, half_width), config, gravity))
 }
 
-/// A 32-wide pile with random offsets of up to 300 units, one spare
+/// A 12 × 12 pile with random offsets of up to 300 units, one spare
 /// diameter of room in the box.
 fn jittered(layers: usize, config: ResolverConfig) -> String {
     let mut world = world_with_rows_per_page(1 << 12);
-    let half_width = spawn_jittered(&mut world, COLS * layers, COLS, 300);
+    let half_width = spawn_jittered(&mut world, COLS * COLS * layers, COLS, 300);
     format_overlap(track_overlap(&mut world, params_for(DIAMETER, half_width), config, GRAVITY))
 }
 

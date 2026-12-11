@@ -6,8 +6,8 @@ use super::GrainMotion;
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct GrainRecord {
     pub motion: GrainMotion,
-    /// Absolute grid cell (`floor(pos / cell_size)`).
-    pub cell: [i32; 2],
+    /// Absolute grid cell (`floor(pos / cell_size)` per axis).
+    pub cell: [i32; 3],
     /// Row in the archetype storage.
     pub row: u32,
     /// Tie-break sign for axis-aligned contacts: -1 for even entity ids, +1 for odd.

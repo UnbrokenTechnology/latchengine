@@ -3,6 +3,6 @@
 /// Position (10 µm units) and velocity (units per tick) of one grain.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct GrainMotion {
-    pub pos: [i32; 2],
-    pub vel: [i16; 2],
+    pub pos: [i32; 3],
+    pub vel: [i16; 3],
 }

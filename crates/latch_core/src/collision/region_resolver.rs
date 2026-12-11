@@ -5,19 +5,19 @@ use super::grain_snapshot::snapshot_grains;
 use super::grain_writeback::write_back;
 use super::region_buffer::RegionBuffer;
 use super::region_partition::RegionPartition;
-use super::{DiscParams, GrainComponents, GrainMotion, ResolverConfig, ResolverError, ResolverStats};
+use super::{SphereParams, GrainComponents, GrainMotion, ResolverConfig, ResolverError, ResolverStats};
 use crate::ecs::{ArchetypeStorage, Component, World};
 use rayon::prelude::*;
 use std::sync::Mutex;
 
-/// Resolves disc overlaps for every archetype holding `G`'s components.
+/// Resolves sphere overlaps for every archetype holding `G`'s components.
 ///
 /// Reads the current buffer and writes every row of the next buffer once;
 /// call `World::swap_buffers` afterwards. Runs on the current rayon pool
 /// (wrap the call in `ThreadPool::install` to choose the thread count); the
 /// result is bit-identical for any thread count.
 pub struct RegionResolver {
-    params: DiscParams,
+    params: SphereParams,
     config: ResolverConfig,
     records: Vec<GrainRecord>,
     partition: RegionPartition,
@@ -27,7 +27,7 @@ pub struct RegionResolver {
 }
 
 impl RegionResolver {
-    pub fn new(params: DiscParams, config: ResolverConfig) -> Self {
+    pub fn new(params: SphereParams, config: ResolverConfig) -> Self {
         Self {
             params,
             config,
@@ -39,7 +39,7 @@ impl RegionResolver {
     }
 
     #[inline]
-    pub fn params(&self) -> &DiscParams {
+    pub fn params(&self) -> &SphereParams {
         &self.params
     }
 

@@ -1,4 +1,4 @@
-//! Measure how much discs still overlap.
+//! Measure how much spheres still overlap.
 
 use super::{GrainComponents, PenetrationReport, ResolverError};
 use crate::ecs::{Component, World};
@@ -13,8 +13,8 @@ pub fn measure_penetration<G: GrainComponents>(
         return Err(ResolverError::BadDiameter(diameter));
     }
     let positions = collect_positions::<G>(world)?;
-    let cell_of = |p: [i32; 2]| (p[1].div_euclid(diameter), p[0].div_euclid(diameter));
-    let mut order: Vec<((i32, i32), u32)> = positions
+    let cell_of = |p: [i32; 3]| (p[1].div_euclid(diameter), p[2].div_euclid(diameter), p[0].div_euclid(diameter));
+    let mut order: Vec<((i32, i32, i32), u32)> = positions
         .iter()
         .enumerate()
         .map(|(i, &p)| (cell_of(p), i as u32))
@@ -23,20 +23,20 @@ pub fn measure_penetration<G: GrainComponents>(
 
     let d = f64::from(diameter);
     let mut report = PenetrationReport::default();
-    for &((cy, cx), i) in &order {
+    for &((cy, cz, cx), i) in &order {
         let pi = positions[i as usize];
         for ny in cy.saturating_sub(1)..=cy.saturating_add(1) {
-            for nx in cx.saturating_sub(1)..=cx.saturating_add(1) {
-                let lo = order.partition_point(|e| e.0 < (ny, nx));
-                let hi = order.partition_point(|e| e.0 <= (ny, nx));
+            for nz in cz.saturating_sub(1)..=cz.saturating_add(1) {
+                // Cells (ny, nz, cx-1..=cx+1) are consecutive in the order.
+                let lo = order.partition_point(|e| e.0 < (ny, nz, cx.saturating_sub(1)));
+                let hi = order.partition_point(|e| e.0 <= (ny, nz, cx.saturating_add(1)));
                 for &(_, j) in &order[lo..hi] {
                     if j <= i {
                         continue;
                     }
                     let pj = positions[j as usize];
-                    let dx = f64::from(pi[0]) - f64::from(pj[0]);
-                    let dy = f64::from(pi[1]) - f64::from(pj[1]);
-                    let overlap = d - (dx * dx + dy * dy).sqrt();
+                    let dist_sq: f64 = (0..3).map(|a| (f64::from(pi[a]) - f64::from(pj[a])).powi(2)).sum();
+                    let overlap = d - dist_sq.sqrt();
                     if overlap > 0.0 {
                         report.overlapping_pairs += 1;
                         report.total += overlap;
@@ -49,7 +49,7 @@ pub fn measure_penetration<G: GrainComponents>(
     Ok(report)
 }
 
-fn collect_positions<G: GrainComponents>(world: &World) -> Result<Vec<[i32; 2]>, ResolverError> {
+fn collect_positions<G: GrainComponents>(world: &World) -> Result<Vec<[i32; 3]>, ResolverError> {
     let mut positions = Vec::new();
     for &arch in world.archetypes_with(<G::Position as Component>::id()) {
         let Some(storage) = world.storage(arch) else { continue };

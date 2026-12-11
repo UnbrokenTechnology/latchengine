@@ -1,15 +1,14 @@
-//! Constants of the disc contact model.
+//! Constants of the sphere contact model.
 
-/// Contact model for equal discs. All lengths are in engine units.
+use super::BoxWalls;
+
+/// Contact model for equal spheres. All lengths are in engine units.
 #[derive(Clone, Copy, Debug)]
-pub struct DiscParams {
-    /// Centre distance below which two discs overlap (the diameter).
+pub struct SphereParams {
+    /// Centre distance below which two spheres overlap (the diameter).
     pub diameter: i32,
-    /// Smallest and largest allowed centre x.
-    pub min_x: i32,
-    pub max_x: i32,
-    /// Smallest allowed centre y.
-    pub floor_y: i32,
+    /// Limits on grain centres (one radius inside the physical walls).
+    pub walls: BoxWalls,
     /// Velocity factor applied after each grain update.
     pub linear_damping: f32,
     /// Share of the tangential velocity removed per contact.

@@ -4,29 +4,28 @@
 mod common;
 
 use common::sand_scene::*;
+use common::sim_tick::collision_tick;
 use latch_core::collision::{RegionResolver, ResolverConfig};
 
-const GRAINS: usize = 6_000;
+const GRAINS: usize = 8_000;
 const TICKS: usize = 25;
 
 /// Small blocks and regions, so a few thousand grains give many regions and
 /// many seams between them.
 fn small_regions() -> ResolverConfig {
-    ResolverConfig { block_shift: 3, target_region_grains: 100, writeback_tile_rows: 256, ..ResolverConfig::default() }
+    ResolverConfig { block_shift: 2, target_region_grains: 100, writeback_tile_rows: 256, ..ResolverConfig::default() }
 }
 
 fn run(threads: usize, rows_per_page: usize) -> (u64, Vec<(u32, Pos, Vel)>, usize) {
     let pool = rayon::ThreadPoolBuilder::new().num_threads(threads).build().unwrap();
     pool.install(|| {
         let mut world = world_with_rows_per_page(rows_per_page);
-        let half_width = spawn_lattice(&mut world, GRAINS, 80, 1_960);
+        let half_width = spawn_lattice(&mut world, GRAINS, 20, 1_960);
         let params = params(half_width);
         let mut resolver = RegionResolver::new(params, small_regions());
         let mut regions = 0;
         for _ in 0..TICKS {
-            gravity_step(&mut world, &params);
-            regions = resolver.run::<Sand>(&mut world).unwrap().regions;
-            world.swap_buffers();
+            regions = collision_tick(&mut world, &mut resolver, &params).regions;
         }
         (state_hash(&world), states_by_entity(&world), regions)
     })
