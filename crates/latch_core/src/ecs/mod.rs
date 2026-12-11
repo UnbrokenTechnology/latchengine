@@ -33,8 +33,8 @@ pub use query::{
     RelationRecord, RelationType, SpatialHashConfig, SpatialHashGrid,
 };
 pub use storage::{
-    plan_archetype, ArchetypePlan, ArchetypeStorage, ColumnError, PageBudget, PlanError,
-    StorageError,
+    plan_archetype, ArchetypePlan, ArchetypeStorage, ColumnError, PageBudget, PagedSlices,
+    PagedSlicesMut, PlanError, StorageError, TileMut,
 };
 pub use system_descriptor::SystemDescriptor;
 pub use system_handle::SystemHandle;

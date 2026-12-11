@@ -3,9 +3,15 @@
 mod archetype_storage;
 mod column;
 mod macros;
+mod paged_slices;
+mod paged_slices_mut;
+mod tile_mut;
 
 pub use archetype_storage::{
     plan_archetype, ArchetypePlan, ArchetypeStorage, ColumnError, PageBudget, PlanError,
     StorageError,
 };
 pub use column::Column;
+pub use paged_slices::PagedSlices;
+pub use paged_slices_mut::PagedSlicesMut;
+pub use tile_mut::TileMut;
