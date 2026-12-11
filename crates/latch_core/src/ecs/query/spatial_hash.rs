@@ -19,6 +19,14 @@ pub struct SpatialHashConfig {
 }
 
 impl SpatialHashConfig {
+    /// Cells searched in each direction around an entity's own cell. A contact
+    /// at distance `radius` can lie up to `ceil(radius / cell_size)` cells away.
+    #[inline]
+    fn search_rings(&self) -> i32 {
+        let (radius, cell) = (i64::from(self.radius), i64::from(self.cell_size));
+        ((radius + cell - 1) / cell) as i32
+    }
+
     pub fn new(
         component_id: ComponentId,
         cell_size: i32,
@@ -45,17 +53,14 @@ impl CellCoord {
         Self { x, y }
     }
 
-    fn neighbors(&self) -> [CellCoord; 8] {
-        [
-            CellCoord::new(self.x + 1, self.y - 1),
-            CellCoord::new(self.x + 1, self.y),
-            CellCoord::new(self.x + 1, self.y + 1),
-            CellCoord::new(self.x, self.y + 1),
-            CellCoord::new(self.x, self.y - 1),
-            CellCoord::new(self.x - 1, self.y - 1),
-            CellCoord::new(self.x - 1, self.y),
-            CellCoord::new(self.x - 1, self.y + 1),
-        ]
+    /// Every other cell within `rings` cells of this one, row by row.
+    fn neighbors(self, rings: i32) -> impl Iterator<Item = CellCoord> {
+        (-rings..=rings)
+            .flat_map(move |dy| (-rings..=rings).map(move |dx| (dx, dy)))
+            .filter(|&offset| offset != (0, 0))
+            .filter_map(move |(dx, dy)| {
+                Some(CellCoord::new(self.x.checked_add(dx)?, self.y.checked_add(dy)?))
+            })
     }
 }
 
@@ -288,7 +293,7 @@ impl SpatialHashGrid {
                     .fetch_add(1, Ordering::Relaxed);
                 Self::emit_against(&entry, bucket, radius_sq, buffer, self.config.relation);
             }
-            for neighbor in entry.coord.neighbors() {
+            for neighbor in entry.coord.neighbors(self.config.search_rings()) {
                 SPATIAL_HASH_METRICS
                     .bucket_lookups
                     .fetch_add(1, Ordering::Relaxed);
