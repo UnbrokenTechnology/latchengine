@@ -5,7 +5,7 @@ use crate::{
 use latch_env::memory::Memory;
 use std::{
     alloc::{alloc, dealloc, handle_alloc_error, Layout},
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     mem,
     num::NonZeroUsize,
     ops::Range,
@@ -479,6 +479,8 @@ impl ComponentColumn {
         Ok(moved)
     }
 
+    /// Remove rows highest first, each by moving the global last row into it.
+    /// Returns the moves `(from, to)` in the order they happen.
     pub fn free_bulk_swap_remove(
         &mut self,
         mut gidxs: Vec<usize>,
@@ -505,7 +507,6 @@ impl ComponentColumn {
             self.len -= 1;
         }
         self.trim_trailing_pages();
-        moves.reverse();
         Ok(moves)
     }
 
@@ -953,6 +954,11 @@ impl ArchetypeStorage {
         Ok(())
     }
 
+    /// Remove the rows `gidxs` from the sidecar and every column with one
+    /// swap-remove rule (highest row first, global last row moves into the hole).
+    ///
+    /// `on_move(from, to)` is called once per surviving entity whose row changed,
+    /// with its row before and after the whole batch, in ascending `to` order.
     pub fn free_bulk_swap_remove(
         &mut self,
         gidxs: Vec<usize>,
@@ -961,21 +967,18 @@ impl ArchetypeStorage {
         if gidxs.is_empty() {
             return Ok(());
         }
-        let mut moved = Vec::new();
+        let mut moves = Vec::new();
         self.entity_ids
-            .free_bulk_swap_remove(gidxs.clone(), |from, to| moved.push((from, to)))
+            .free_bulk_swap_remove(gidxs.clone(), |from, to| moves.push((from, to)))
             .map_err(StorageError::EntityPool)?;
         for column in &mut self.columns {
-            let mut column_moves = column.free_bulk_swap_remove(gidxs.clone())?;
-            moved.append(&mut column_moves);
+            let column_moves = column.free_bulk_swap_remove(gidxs.clone())?;
+            debug_assert_eq!(column_moves, moves, "column and entity_ids diverged");
         }
-        moved.sort_unstable();
-        moved.dedup();
-        for (from, to) in moved {
+        for (to, from) in net_moves(&moves) {
             on_move(from, to);
         }
         self.len = self.entity_ids.len_total();
-        debug_assert_eq!(self.len, self.entity_ids.len_total());
         Ok(())
     }
 
@@ -1037,4 +1040,16 @@ impl ArchetypeStorage {
             .column_slice_write::<T>()
             .unwrap_or_else(|err| panic!("failed to borrow column for write: {err}"))
     }
+}
+
+/// Collapse a sequence of swap-remove moves into a map `final_row -> original_row`,
+/// one entry per moved row. A batch can move a row twice (row 4 into 3, then row 3
+/// into 0); only its final row matters to callers.
+fn net_moves(moves: &[(usize, usize)]) -> BTreeMap<usize, usize> {
+    let mut origin_by_row: BTreeMap<usize, usize> = BTreeMap::new();
+    for &(from, to) in moves {
+        let origin = origin_by_row.remove(&from).unwrap_or(from);
+        origin_by_row.insert(to, origin);
+    }
+    origin_by_row
 }

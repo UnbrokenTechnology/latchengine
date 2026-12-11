@@ -119,72 +119,17 @@ impl<T> Page<T> {
         })
     }
 
-    pub fn free_one(&mut self, idx: usize) -> Result<Option<(usize, usize)>, PoolError> {
-        if idx >= self.len {
-            return Err(PoolError::IndexOutOfBounds {
-                index: idx,
-                len: self.len,
-            });
+    /// Remove the last initialized item and return it.
+    pub fn pop(&mut self) -> Option<T> {
+        if self.len == 0 {
+            return None;
         }
-        let last = self.len - 1;
-        unsafe {
-            if idx != last {
-                let moved = self.buf[last].assume_init_read();
-                self.buf[idx].assume_init_drop();
-                ptr::write(self.buf[idx].as_mut_ptr(), moved);
-                self.len -= 1;
-                Ok(Some((last, idx)))
-            } else {
-                self.buf[last].assume_init_drop();
-                self.len -= 1;
-                Ok(None)
-            }
-        }
-    }
-
-    pub fn free_bulk(
-        &mut self,
-        mut idxs: Vec<usize>,
-        mut fix_index_local: impl FnMut(usize, usize),
-    ) -> Result<(), PoolError> {
-        if idxs.is_empty() {
-            return Ok(());
-        }
-        idxs.sort_unstable();
-        let mut len = self.len;
-
-        while let Some(mut target) = idxs.pop() {
-            while target >= len {
-                if let Some(next) = idxs.pop() {
-                    target = next;
-                } else {
-                    break;
-                }
-            }
-            if target >= len {
-                break;
-            }
-
-            let last = len - 1;
-            unsafe {
-                if target != last {
-                    let moved = self.buf[last].assume_init_read();
-                    self.buf[target].assume_init_drop();
-                    ptr::write(self.buf[target].as_mut_ptr(), moved);
-                    fix_index_local(last, target);
-                } else {
-                    self.buf[last].assume_init_drop();
-                }
-            }
-            len -= 1;
-
-            while idxs.last().copied() == Some(len) {
-                idxs.pop();
-            }
-        }
-
-        self.len = len;
-        Ok(())
+        self.len -= 1;
+        Some(unsafe {
+            // SAFETY: entry `len` was initialized and is now outside 0..len, so it is
+            // read exactly once and never dropped by the page.
+            self.buf[self.len].assume_init_read()
+        })
     }
 }
 
