@@ -8,6 +8,8 @@ pub mod crowd_push;
 pub mod keyed_pile;
 pub mod limits_scene;
 pub mod logic_game;
+pub mod mixed_pair;
+pub mod mixed_scene;
 pub mod pile_overlap;
 pub mod sand_scene;
 pub mod server_pair;

@@ -1,6 +1,8 @@
 //! Errors of the region resolver.
 
 use crate::ecs::{ColumnError, StorageError};
+use super::{DistanceLink, SphereBody};
+use crate::scheduler::Key;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -17,4 +19,10 @@ pub enum ResolverError {
     MissingKey,
     #[error("border copies need ResolverConfig::order_free")]
     CopiesNeedOrderFree,
+    #[error("SphereBody and DistanceLink need ResolverConfig::order_free: the default solver knows only equal spheres")]
+    BodiesNeedOrderFree,
+    #[error("a sphere needs a diameter and a mass of at least 1; {key:?} has {shape:?}")]
+    BadBody { key: Key, shape: SphereBody },
+    #[error("a link needs two different spheres and a length of at least 1; {key:?} is {link:?}")]
+    BadLink { key: Key, link: DistanceLink },
 }

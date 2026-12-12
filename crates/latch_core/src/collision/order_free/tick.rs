@@ -1,9 +1,10 @@
 //! One tick of the order-free mode over a world and its border copies.
 
 use super::body::Body;
-use super::gather::gather_bodies;
+use super::gather::{gather_bodies, gather_links};
+use super::link_groups::LinkGroups;
 use super::relations::Relations;
-use super::solver::solve;
+use super::solver::{solve, Scene};
 use super::wake::find_woken;
 use crate::collision::grain_writeback::write_back;
 use crate::collision::{BoxWalls, GrainComponents, GrainMotion, ResolverConfig, ResolverError, ResolverStats, SphereParams};
@@ -31,10 +32,15 @@ impl OrderFreeTick<'_> {
         if let Some(copies) = copies {
             gather_bodies::<G>(copies, self.params, self.wake_boxes, &mut bodies)?;
         }
+        let mut links = Vec::new();
+        for world in std::iter::once(&*world).chain(copies) {
+            gather_links(world, &mut links)?;
+        }
         if bodies.len() > u32::MAX as usize {
             return Err(ResolverError::TooManyRows { rows: bodies.len() });
         }
-        let (solved, mut stats) = solve_bodies(&bodies, owned, self.params, self.config.iterations);
+        let links = LinkGroups::build(links, &mut bodies, self.params)?;
+        let (solved, mut stats) = solve_bodies(&bodies, &links, owned, self.params, self.config.iterations);
         stats.halo_grains = bodies.len() - owned;
         for (archetype, first) in archetypes {
             let Some(storage) = world.storage_mut(archetype) else { continue };
@@ -47,26 +53,20 @@ impl OrderFreeTick<'_> {
 }
 
 /// The new state of the first `owned` bodies.
-fn solve_bodies(bodies: &[Body], owned: usize, params: &SphereParams, passes: usize) -> (Vec<GrainMotion>, ResolverStats) {
-    let contact = (params.diameter as u32).saturating_add(params.contact_margin.max(0) as u32);
+fn solve_bodies(bodies: &[Body], links: &LinkGroups, owned: usize, params: &SphereParams, passes: usize) -> (Vec<GrainMotion>, ResolverStats) {
+    let margin = params.contact_margin.max(0) as u32;
     let waking = bodies.iter().any(|b| b.wakes_above);
     // Nothing moves or wakes in a world that is asleep: no need to look.
-    let still = !waking && bodies.iter().all(|b| b.asleep);
-    let relations = if still { Relations::none(bodies.len()) } else { Relations::find(bodies, contact, waking) };
-    solve_related(bodies, owned, &relations, params, passes)
+    let still = !waking && bodies.iter().all(Body::is_still);
+    let relations = if still { Relations::none(bodies.len()) } else { Relations::find(bodies, links, margin) };
+    solve_related(Scene { bodies, relations: &relations, links, params }, owned, passes)
 }
 
-fn solve_related(
-    bodies: &[Body],
-    owned: usize,
-    relations: &Relations,
-    params: &SphereParams,
-    passes: usize,
-) -> (Vec<GrainMotion>, ResolverStats) {
-    let state = solve(bodies, relations, params, passes);
+fn solve_related(scene: Scene, owned: usize, passes: usize) -> (Vec<GrainMotion>, ResolverStats) {
+    let Scene { bodies, relations, params, .. } = scene;
+    let state = solve(scene, passes);
     let woken = find_woken(bodies, relations, &state, params, passes);
-    let solved: Vec<GrainMotion> =
-        (0..owned).into_par_iter().map(|i| state.finish(i, bodies, relations, params, woken[i])).collect();
+    let solved: Vec<GrainMotion> = (0..owned).into_par_iter().map(|i| state.finish(i, scene, woken[i])).collect();
     let stats = ResolverStats {
         grains: owned,
         contacts: relations.pair_count(),
@@ -80,7 +80,7 @@ fn solve_related(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::collision::SleepParams;
+    use crate::collision::{SleepParams, SphereBody};
 
     fn next(state: &mut u64, bound: usize) -> usize {
         *state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
@@ -109,19 +109,20 @@ mod tests {
             start.push(GrainMotion { pos, vel: [next(&mut seed, 3_000) as i16, 0, 0], rest: 0 });
         }
         let (mut plain, mut shuffled) = (start.clone(), start);
+        let links = LinkGroups::default();
         let mut reordered = false;
         for tick in 0..200 {
             let bodies = |grains: &[GrainMotion]| -> Vec<Body> {
-                grains.iter().enumerate().map(|(i, &m)| Body::new(i as u64, m, false, &params)).collect()
+                grains.iter().enumerate().map(|(i, &m)| Body::new(i as u64, m, SphereBody { diameter: 2_000, mass: 1 }, false, &params)).collect()
             };
             let before = bodies(&plain);
-            plain = solve_bodies(&before, before.len(), &params, 10).0;
+            plain = solve_bodies(&before, &links, before.len(), &params, 10).0;
             let before = bodies(&shuffled);
-            let mut relations = Relations::find(&before, 2_500, true);
+            let mut relations = Relations::find(&before, &links, 500);
             let natural: Vec<Vec<u32>> = (0..before.len()).map(|i| relations.of(i).to_vec()).collect();
             relations.shuffle(|bound| next(&mut seed, bound));
             reordered |= (0..before.len()).any(|i| relations.of(i) != natural[i]);
-            shuffled = solve_related(&before, before.len(), &relations, &params, 10).0;
+            shuffled = solve_related(Scene { bodies: &before, relations: &relations, links: &links, params: &params }, before.len(), 10).0;
             assert!(plain == shuffled, "tick {tick}");
         }
         assert!(reordered, "the shuffle changed no order");
