@@ -9,12 +9,12 @@ pub type SystemError = Box<dyn Error + Send + Sync>;
 
 pub(crate) type RowFn = Box<dyn Fn(&Chunk<'_>) -> Result<(), AccessError> + Send + Sync>;
 pub(crate) type WorldFn =
-    Box<dyn FnMut(&mut World, &TickInfo) -> Result<(), SystemError> + Send + Sync>;
+    Box<dyn FnMut(&mut World, &World, &TickInfo) -> Result<(), SystemError> + Send + Sync>;
 
 pub(crate) enum SystemCode {
     /// Called once per tile of owned rows, in parallel.
     Rows(RowFn),
-    /// Called once per tick with the owned world.
+    /// Called once per tick with the owned world and the border copies.
     World(WorldFn),
 }
 
@@ -105,10 +105,23 @@ impl System {
     /// current buffer of its declared components and write only the next
     /// buffer of its declared writes (which start as the current values),
     /// must not swap buffers, spawn or despawn, and may keep only scratch
-    /// state that cannot change a result. It sees no border copies.
-    pub fn run_world<F>(mut self, f: F) -> Self
+    /// state that cannot change a result. It sees no border copies; see
+    /// `run_world_with_copies`.
+    pub fn run_world<F>(self, mut f: F) -> Self
     where
         F: FnMut(&mut World, &TickInfo) -> Result<(), SystemError> + Send + Sync + 'static,
+    {
+        self.run_world_with_copies(move |world, _, info| f(world, info))
+    }
+
+    /// As `run_world`, and `f` also gets the border copies (second
+    /// argument): other servers' entities as they were at the start of the
+    /// tick. Declare every component read from them with `looks_up`, so the
+    /// schedule rejects a system that changes it earlier in the tick: the
+    /// copies would not have that change.
+    pub fn run_world_with_copies<F>(mut self, f: F) -> Self
+    where
+        F: FnMut(&mut World, &World, &TickInfo) -> Result<(), SystemError> + Send + Sync + 'static,
     {
         self.code = Some(SystemCode::World(Box::new(f)));
         self

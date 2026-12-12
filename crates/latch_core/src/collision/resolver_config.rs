@@ -3,7 +3,9 @@
 /// How the resolver partitions and how long it iterates.
 #[derive(Clone, Copy, Debug)]
 pub struct ResolverConfig {
-    /// Gauss-Seidel sweeps over each region per tick.
+    /// Gauss-Seidel sweeps over each region per tick; with `order_free`,
+    /// passes over all grains, and so the number of neighbours a push (and
+    /// the need for border copies) reaches per tick.
     pub iterations: usize,
     /// A block is `2^block_shift` cells along each axis (cells are one
     /// diameter wide). 3 gives 8³ = 512 cells, about 600 packed grains.
@@ -20,6 +22,11 @@ pub struct ResolverConfig {
     /// every region its path crosses, instead of deepening every halo
     /// around it. Capped so slow contacts stay within adjacent blocks.
     pub fast_cells: u32,
+    /// Solve so that the result depends on neither the order of entities nor
+    /// on which server holds them, so several servers can solve the same
+    /// contacts and agree bit for bit (`docs/order-free-solver.md`). Needs a
+    /// `Key` on every grain. Off: region-by-region sweeps.
+    pub order_free: bool,
 }
 
 impl Default for ResolverConfig {
@@ -31,6 +38,7 @@ impl Default for ResolverConfig {
             max_region_blocks: 4,
             writeback_tile_rows: 4_096,
             fast_cells: 2,
+            order_free: false,
         }
     }
 }

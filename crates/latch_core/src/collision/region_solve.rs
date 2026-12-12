@@ -27,7 +27,7 @@ fn velocity_from_motion(moved: [f32; 3], swept: [f32; 3]) -> [f32; 3] {
 /// a contact, or a halo grain, is resting.
 pub(crate) const RESTING_GRAVITY_STEPS: f32 = 4.0;
 
-fn contact_model(params: &SphereParams) -> ContactModel {
+pub(crate) fn contact_model(params: &SphereParams) -> ContactModel {
     let g = params.gravity.map(f32::from);
     let g_len = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt();
     let up = if g_len > 0.0 { g.map(|v| -v / g_len) } else { [0.0; 3] };

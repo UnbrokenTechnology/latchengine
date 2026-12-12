@@ -9,6 +9,10 @@
 //! diameter plus a margin, and resolved at the moment of impact. Regions own disjoint grains, so they run in parallel; results
 //! are written once to the next buffer. Nothing depends on thread
 //! scheduling, so the result is the same for any thread count.
+//!
+//! `ResolverConfig::order_free` switches to a second solver whose result also
+//! does not depend on storage order or on which server holds which grain; see
+//! `order_free` and `docs/order-free-solver.md`.
 
 mod block_grid;
 mod box_walls;
@@ -24,6 +28,7 @@ mod grain_record;
 mod grain_snapshot;
 mod grain_writeback;
 mod motion_bounds;
+mod order_free;
 mod penetration;
 mod penetration_report;
 mod region;

@@ -1,0 +1,27 @@
+//! Order-free solve: every relation ("these two touch") is solved from the
+//! previous pass, so no visiting order exists that could change the result.
+//!
+//! The default solver sweeps grains one after another (Gauss-Seidel): a push
+//! can cross a whole pile in one sweep, and the answer depends on the order
+//! and on where regions are cut. Here a pass reads only the state the pass
+//! before it left, pushes are summed as integers, and ties go by [`Key`]. So
+//!
+//! * any order of entities, relations or threads gives the same bits, and
+//! * influence travels one neighbour per pass. A server that holds copies of
+//!   the entities `iterations` neighbours deep past its own computes exactly
+//!   what one server holding everything would, for every entity it owns.
+//!
+//! See `docs/order-free-solver.md`.
+//!
+//! [`Key`]: crate::scheduler::Key
+
+mod body;
+mod fixed;
+mod gather;
+mod pair_push;
+mod relations;
+mod solver;
+mod tick;
+mod wake;
+
+pub(crate) use tick::OrderFreeTick;
