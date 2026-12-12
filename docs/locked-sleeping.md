@@ -27,6 +27,21 @@ The cluster has no state of its own. Its velocity is stored in its grains (posit
 
 When every grain in the world is locked, `LockedCruise` skips the grid and the contact search: it checks that the stored state is what the last tick left, then adds the step to every position. The result is the same as the full tick's (`the_grains_alone_hold_the_state` compares them).
 
+## Measured
+
+Apple M1 Max, 10 threads, other jobs running (load about 15). Median ms per tick of the fall after the floor is removed; fall speed as a share of free fall at the end of it.
+
+| Pile | Today | Locked |
+|---|---|---|
+| 1,000,000 stacked, all asleep | 327 ms, 7% | **0.8 ms, 100%** |
+| the same plus one loose grain | not run | about 260 ms, 100% |
+| 1,000,000 disordered, 42% asleep | about 720 ms, 3% | about 590 ms, 97% (median grain) |
+| 36,000 disordered, 4 grains awake | 23 ms, 5% | 15 ms, 100% |
+
+With all of 1,000,000 grains asleep, two ticks miss the 16 ms budget: the one that finds the support gone (253 ms) and the landing (158 ms). The 30 ticks until it sleeps again cost about 390 ms each.
+
+A sleeping pile with a few awake grains costs more than without locking (36,000 grains: 10 ms instead of 1.6), because the groups are looked for again every tick.
+
 ## Not done yet
 
 - **One awake grain anywhere costs the full tick.** The grid is rebuilt and all grains are linked again. Keeping locked grains in a grid that moves with their cluster would fix it.

@@ -661,8 +661,8 @@ fn scene(
     let width = (2 * (pile.half_width / D + room)) as f32;
     let height = (pile.layers + drop) as f32;
     let camera = Camera {
-        target: [0.0, (pile.layers - drop) as f32 / 2.0 + height * 0.08, 0.0],
-        distance: (height * 1.75).max(width * 2.4) + width * 0.5,
+        target: [0.0, (pile.layers - drop) as f32 / 2.0 + height * 0.04, 0.0],
+        distance: (height * 2.15).max(width * 2.4) + width * 0.5,
         height: height * 0.35,
         yaw: 0.6,
         orbit: 0.0,
