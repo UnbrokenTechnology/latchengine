@@ -14,6 +14,8 @@ pub(crate) struct Mover {
     pub off: [f32; 3],
     /// Some swept contact was active.
     pub touched: bool,
+    /// Displacement of a moving locked grain touched this sweep (else zero).
+    pub carrier: [f32; 3],
     /// Largest correction a contact applied this sweep, in units.
     pub worst_push: f32,
 }
@@ -26,8 +28,9 @@ pub(crate) struct Neighbour {
     /// Neighbour's start shift and displacement.
     pub shift: [f32; 3],
     pub off: [f32; 3],
-    /// The neighbour does not move this tick (asleep): the mover takes the
-    /// whole correction instead of half.
+    /// The neighbour's motion this tick is settled (asleep: it stays, or
+    /// moves with its locked cluster): the mover takes the whole correction
+    /// instead of half.
     pub fixed: bool,
     /// The neighbour belongs to another region (its path here is a guess).
     pub halo: bool,
@@ -110,9 +113,10 @@ pub(crate) fn separate_starts(mover: &mut Mover, nb: &Neighbour, model: &Contact
 /// than resting may be stopped anywhere along its predicted path by grains
 /// this region does not see, so against it the mover keeps clear of the
 /// nearest point of that whole path (its capsule), not of its predicted end.
+/// A sleeping neighbour's path is known, not guessed.
 #[inline]
 fn guessed_end(nb: &Neighbour, s: [f32; 3], mover_off: [f32; 3], model: &ContactModel) -> [f32; 3] {
-    if !nb.halo || dot(nb.off, nb.off) <= model.resting_sq {
+    if !nb.halo || nb.fixed || dot(nb.off, nb.off) <= model.resting_sq {
         return nb.off;
     }
     // Mover's end relative to the neighbour's start, projected on its path.
@@ -139,6 +143,9 @@ pub(crate) fn respond(mover: &mut Mover, nb: &Neighbour, model: &ContactModel, l
         return 0.0;
     };
     mover.touched = true;
+    if nb.fixed && nb.off != [0.0; 3] {
+        mover.carrier = nb.off;
+    }
     let n = nb.unit(at);
     let share = model.share(nb, n, q, last);
     // Pairs still overlapping at the (shifted) start may not get closer;

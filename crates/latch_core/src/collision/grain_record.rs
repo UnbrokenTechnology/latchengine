@@ -16,7 +16,7 @@ pub(crate) struct GrainRecord {
     pub cell: [i32; 3],
     /// Row in the archetype storage.
     pub row: u32,
-    /// `ASLEEP` and `WAKE_SEED` bits.
+    /// `ASLEEP`, `WAKE_SEED`, `FALLING` and `LANDING` bits.
     pub flags: u8,
 }
 
@@ -24,3 +24,9 @@ pub(crate) struct GrainRecord {
 pub(crate) const ASLEEP: u8 = 1;
 /// The grain was woken for this tick; grains resting on it wake too.
 pub(crate) const WAKE_SEED: u8 = 2;
+/// The grain sleeps in a locked cluster that moves this tick: it moves by
+/// exactly `disp`, like every grain of its cluster, and is not solved.
+pub(crate) const FALLING: u8 = 4;
+/// Its cluster meets something solid this tick: it moves by `disp` (the way
+/// left) and ends the tick awake, with no velocity.
+pub(crate) const LANDING: u8 = 8;

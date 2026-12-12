@@ -19,6 +19,14 @@ pub struct ResolverStats {
     /// Sleeping grains woken at the start of this tick, including those
     /// resting on them.
     pub woken: usize,
+    /// Times a grain was moved by the solver, summed over its sweeps. A
+    /// sleeping or locked grain adds none.
+    pub grain_solves: u64,
+    /// Locked sleeping only: locked clusters, the sleeping grains in moving
+    /// ones, and the grains freed from one because it hit something.
+    pub clusters: usize,
+    pub falling: usize,
+    pub unlocked: usize,
 }
 
 impl AddAssign for ResolverStats {
@@ -31,5 +39,9 @@ impl AddAssign for ResolverStats {
         self.fast_grains += other.fast_grains;
         self.asleep += other.asleep;
         self.woken += other.woken;
+        self.grain_solves += other.grain_solves;
+        self.clusters += other.clusters;
+        self.falling += other.falling;
+        self.unlocked += other.unlocked;
     }
 }

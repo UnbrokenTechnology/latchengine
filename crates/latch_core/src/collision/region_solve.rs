@@ -81,7 +81,14 @@ impl RegionBuffer {
         for i in 0..self.own {
             let damping = if self.touched[i] { params.linear_damping } else { 1.0 };
             let moved = velocity_from_motion(add(self.shift[i], self.off[i]), self.off[i]);
-            self.vel[i] = add(moved, self.held_back[i]).map(|v| v * damping);
+            let vel = add(moved, self.held_back[i]);
+            let with = self.carrier[i];
+            self.vel[i] = if with == [0.0; 3] {
+                vel.map(|v| v * damping)
+            } else {
+                // Lying on a moving cluster: only motion relative to it is damped.
+                add(with, sub(vel, with).map(|v| v * damping))
+            };
         }
     }
 
@@ -113,6 +120,7 @@ impl RegionBuffer {
     }
 
     fn relax(&mut self, i: usize, model: &ContactModel, params: &SphereParams, envelope: f32, backward: bool, last: bool) {
+        self.grain_solves += 1;
         let mut mover = self.mover(i);
         let range = self.list(i);
         let mut visit = |n: usize| {
@@ -132,11 +140,12 @@ impl RegionBuffer {
         self.off[i] = sub(end, shift);
         if last {
             self.touched[i] = mover.touched;
+            self.carrier[i] = mover.carrier;
             self.held_back[i] = sub(wanted, kept);
         }
     }
 
     fn mover(&self, i: usize) -> Mover {
-        Mover { shift: self.shift[i], off: self.off[i], touched: false, worst_push: 0.0 }
+        Mover { shift: self.shift[i], off: self.off[i], touched: false, carrier: [0.0; 3], worst_push: 0.0 }
     }
 }
