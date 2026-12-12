@@ -1,14 +1,18 @@
 //! Which sleeping bodies wake next tick.
 
 use super::body::Body;
-use super::relations::Relations;
-use super::solver::Solved;
+use super::relations::{reach, Relations};
+use super::solver::{most_at_rest, Solved};
+use crate::collision::vec3::{dot, offset};
 use crate::collision::SphereParams;
 
 /// A sleeping body wakes next tick if
 /// * an awake body related to it moved more than `wake_speed`, or
 /// * it rests, through a chain of at most `hops` relations going up, on a
-///   body that was woken.
+///   body that was woken, or
+/// * it touches a body that is squeezed: one that began the tick pressed into
+///   another awake one. A sleeper does not give way to what leans on it, so
+///   the squeezed body could never get out.
 ///
 /// The default solver wakes a whole pile in the tick its support goes. That
 /// reaches any distance in one tick, which no fixed depth of border copies
@@ -41,5 +45,27 @@ pub(crate) fn find_woken(bodies: &[Body], relations: &Relations, solved: &Solved
             woken[j as usize] |= bodies[j as usize].asleep;
         }
     }
+    for i in (0..bodies.len()).filter(|&i| is_squeezed(i, bodies, relations, params)) {
+        for &j in relations.of(i) {
+            let other = &bodies[j as usize];
+            woken[j as usize] |= other.asleep && overlap(&bodies[i], other) > 0.0;
+        }
+    }
     woken
+}
+
+/// How far two bodies overlap at the start of the tick.
+fn overlap(a: &Body, b: &Body) -> f32 {
+    let apart = offset(a.motion.pos, b.motion.pos);
+    reach(a, b) - dot(apart, apart).sqrt()
+}
+
+/// An awake body that began the tick pressed into another awake one by more
+/// than a resting pair may be.
+fn is_squeezed(i: usize, bodies: &[Body], relations: &Relations, params: &SphereParams) -> bool {
+    let body = &bodies[i];
+    !body.asleep && relations.of(i).iter().any(|&j| {
+        let other = &bodies[j as usize];
+        !other.asleep && overlap(body, other) > most_at_rest(body, other, params)
+    })
 }

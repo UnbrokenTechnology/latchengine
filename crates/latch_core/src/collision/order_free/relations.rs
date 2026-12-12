@@ -13,12 +13,14 @@ use rayon::prelude::*;
 pub(crate) struct Relations {
     starts: Vec<u32>,
     others: Vec<u32>,
+    /// Where the other body of each entry lists this one.
+    mirror: Vec<u32>,
 }
 
 impl Relations {
     /// No pairs among `bodies` bodies.
     pub fn none(bodies: usize) -> Self {
-        Self { starts: vec![0; bodies + 1], others: Vec::new() }
+        Self { starts: vec![0; bodies + 1], others: Vec::new(), mirror: Vec::new() }
     }
 
     /// Find all pairs whose surfaces come within `margin`, except linked
@@ -36,20 +38,34 @@ impl Relations {
         }
         let mut next = starts.clone();
         let mut others = vec![0u32; 2 * pairs.len()];
+        let mut mirror = others.clone();
         for (a, b) in pairs {
-            for (me, other) in [(a, b), (b, a)] {
-                let slot = &mut next[me as usize];
-                others[*slot as usize] = other;
-                *slot += 1;
+            let slots = [next[a as usize], next[b as usize]];
+            for (me, (slot, (other, theirs))) in [(a, (slots[0], (b, slots[1]))), (b, (slots[1], (a, slots[0])))] {
+                others[slot as usize] = other;
+                mirror[slot as usize] = theirs;
+                next[me as usize] += 1;
             }
         }
-        Self { starts, others }
+        Self { starts, others, mirror }
     }
 
     /// Bodies related to body `i`, in no meaningful order.
     #[inline]
     pub fn of(&self, i: usize) -> &[u32] {
         &self.others[self.starts[i] as usize..self.starts[i + 1] as usize]
+    }
+
+    /// Index of body `i`'s first entry among those of all bodies.
+    #[inline]
+    pub fn first(&self, i: usize) -> usize {
+        self.starts[i] as usize
+    }
+
+    /// Index of the entry for the same pair in the other body's list.
+    #[inline]
+    pub fn mirror(&self, entry: usize) -> usize {
+        self.mirror[entry] as usize
     }
 
     pub fn pair_count(&self) -> u64 {
@@ -62,7 +78,14 @@ impl Relations {
         for w in self.starts.windows(2) {
             let list = &mut self.others[w[0] as usize..w[1] as usize];
             for i in (1..list.len()).rev() {
-                list.swap(i, next(i + 1));
+                let (a, b) = (i, next(i + 1));
+                list.swap(a, b);
+                let (a, b) = (w[0] as usize + a, w[0] as usize + b);
+                self.mirror.swap(a, b);
+                for entry in [a, b] {
+                    let theirs = self.mirror[entry] as usize;
+                    self.mirror[theirs] = entry as u32;
+                }
             }
         }
     }

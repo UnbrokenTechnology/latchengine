@@ -18,6 +18,7 @@
 mod body;
 mod fixed;
 mod gather;
+mod light_body;
 mod link_groups;
 mod link_solve;
 mod pair_push;

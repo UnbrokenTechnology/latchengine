@@ -19,8 +19,7 @@ pub(crate) struct Side {
     /// The body's place is held up more than its momentum: it presses on
     /// something that does not give way.
     pub stopped: bool,
-    /// Relations pushing the body's start, its end and its momentum.
-    pub start_pushes: f32,
+    /// Relations pushing the body's end and its momentum.
     pub end_pushes: f32,
     pub off_pushes: f32,
 }
@@ -40,41 +39,112 @@ pub(crate) struct PairState {
     pub off: [f32; 3],
 }
 
-/// The relation's push on this body. The other body, computing the same
-/// relation from its side, gets the complementary share, so the two changes
-/// of momentum are equal and opposite (except where the ground takes it).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct PairPush {
+/// Where one relation wants this body's place: `far` units along `normal`,
+/// its share of what is missing. Several such wishes are combined by
+/// [`together`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Wish {
+    pub normal: [f32; 3],
+    pub far: f32,
+}
+
+/// What a relation asks of this body's place.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct PlaceWishes {
     /// Moves the start out of an overlap.
-    pub start: Fixed3,
+    pub start: Option<Wish>,
     /// Moves the place where the body ends the tick.
-    pub end: Fixed3,
-    /// Changes the momentum it ends the tick with.
-    pub off: Fixed3,
-    pub pushes_start: bool,
-    pub pushes_end: bool,
-    pub pushes_off: bool,
+    pub end: Option<Wish>,
+    /// Friction on that place, in the final pass.
+    pub rub: Fixed3,
     /// The two bodies touch at some moment of the tick.
     pub touches: bool,
+}
+
+/// The relation's push on this body's momentum, as a displacement. The other
+/// body, computing the same relation from its side, gets the complementary
+/// share, so the two changes of momentum are equal and opposite (except
+/// where the ground takes it).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct MomentumPush {
+    pub off: Fixed3,
+    pub pushes: bool,
+    pub touches: bool,
+}
+
+/// How far all `wishes` together move a body. Wishes in the same direction
+/// must not add up (a grain resting on three others would be lifted three
+/// times too far), and those across or against each other have nothing to
+/// share. So each is divided by how many point its way, itself included.
+/// For a grain in the hollow of three others that is exact.
+pub(crate) fn together(wishes: &[Wish]) -> Fixed3 {
+    let mut sum = Fixed3::default();
+    for wish in wishes {
+        // Added up as integers: the order must not matter.
+        let same_way: i64 = wishes.iter().map(|w| (dot(wish.normal, w.normal).max(0.0) * 65_536.0).round() as i64).sum();
+        let by = to_fixed(scale(wish.normal, wish.far / (same_way as f32 / 65_536.0).max(1.0)));
+        sum = [sum[0] + by[0], sum[1] + by[1], sum[2] + by[2]];
+    }
+    sum
 }
 
 /// Places may be shared out as if no body weighed more than this many times
 /// another. With the true ratio, two trucks would need thousands of passes to
 /// find out that the pebble between them cannot get away. Momentum always
-/// goes by the true masses.
+/// goes by the true masses (and has `light_body` for the pebble).
 const MOST_UNEQUAL: f32 = 2.0;
 
-/// The correction of one of the three: the push on this body, whether there
-/// was any, and whether the two touch.
-type Correction = (Fixed3, bool, bool);
+/// Part of a missing distance that is made up in one pass. With all of it a
+/// pile settles with less overlap but trembles and does not fall asleep. With
+/// 0.4 even piles of equal masses and unequal sizes sleep, which can tremble
+/// for good with 0.6, but small spheres are pressed in deeper, and in one pile
+/// of nine some went through.
+const END_STEP: f32 = 0.6;
+
+/// How two bodies touch that move by a given motion.
+struct Touch {
+    normal: [f32; 3],
+    /// How much closer than touching they would end along the normal.
+    error: f32,
+    /// This body's share of a correction, and the number of relations to
+    /// split it over.
+    mine: f32,
+    split: f32,
+}
 
 impl PairState {
-    /// Solve the relation. `last`: the final pass, which adds friction.
+    /// Where the two bodies end up, and what momentum they keep
+    /// (`momentum`), are solved side by side from the same relation. In calm
+    /// scenes both give the same. They differ where a body cannot follow its
+    /// momentum within the tick: it stays near the path its relations were
+    /// searched for, or is stuck. `last`: the final pass, which adds friction.
     ///
-    /// Where bodies end up and what momentum they keep are solved side by
-    /// side from the same relation. In calm scenes both give the same. They
-    /// differ where a body cannot follow its momentum within the tick: it
-    /// stays near the path its relations were searched for, or is stuck.
+    /// Every body makes up its own share of what is missing, whatever else
+    /// pushes the other one. (When both waited for the one with the most
+    /// neighbours, a small sphere could not get out from under a big one.)
+    #[inline]
+    pub fn places(&self, model: &ContactModel, last: bool) -> PlaceWishes {
+        let mut out = PlaceWishes::default();
+        let weights = [capped(self.other.mass, self.me.mass), capped(self.me.mass, self.other.mass)];
+        let dist_sq = dot(self.start, self.start);
+        if dist_sq < self.reach * self.reach {
+            let normal = self.unit(self.start);
+            let (mine, _) = self.shares(weights, height(model, normal), (1.0, 1.0));
+            out.start = Some(Wish { normal, far: (self.reach - dist_sq.sqrt()) * mine });
+        }
+        if let Some(touch) = self.touch(self.end, weights, (self.me.end_pushes, self.other.end_pushes), model) {
+            out.touches = true;
+            if touch.error > 0.0 {
+                out.end = Some(Wish { normal: touch.normal, far: touch.error * touch.mine * END_STEP });
+            }
+            if last {
+                out.rub = to_fixed(touch.rub(self.end, model));
+            }
+        }
+        out
+    }
+
+    /// The push on this body's momentum.
     ///
     /// A body pushed by `n` relations at once would overshoot if each acted
     /// alone, so each relation corrects `1 / (w·n + w'·n')` of its error,
@@ -82,46 +152,52 @@ impl PairState {
     /// al. 2012). Both sides use the same number, so a push and its
     /// counter-push stay equal.
     #[inline]
-    pub fn solve(&self, model: &ContactModel, last: bool) -> PairPush {
-        let mut out = PairPush::default();
-        let places = [capped(self.other.mass, self.me.mass), capped(self.me.mass, self.other.mass)];
-        let masses = [self.other.mass, self.me.mass];
-        let dist_sq = dot(self.start, self.start);
-        if dist_sq < self.reach * self.reach {
-            let n = self.unit(self.start);
-            let (mine, split) = self.shares(places, height(model, n), (self.me.start_pushes, self.other.start_pushes));
-            out.start = to_fixed(scale(n, (self.reach - dist_sq.sqrt()) * mine / split));
-            out.pushes_start = true;
+    pub fn momentum(&self, model: &ContactModel, last: bool) -> MomentumPush {
+        let Some(touch) = self.touch_by_momentum(model) else { return MomentumPush::default() };
+        let mut push = if touch.error > 0.0 { scale(touch.normal, touch.error * touch.mine / touch.split) } else { [0.0; 3] };
+        if last {
+            push = add(push, touch.rub(self.off, model));
         }
-        let pushes = (self.me.end_pushes, self.other.end_pushes);
-        let (end, pushes_end, touches_end) = self.respond(self.end, places, pushes, model, last);
-        let pushes = (self.me.off_pushes, self.other.off_pushes);
-        let (off, pushes_off, touches_off) = self.respond(self.off, masses, pushes, model, last);
-        PairPush { end, off, pushes_end, pushes_off, touches: touches_end || touches_off, ..out }
+        MomentumPush { off: to_fixed(push), pushes: touch.error > 0.0, touches: true }
     }
 
-    /// Keep the two from meeting while they move by `motion` (this body's
-    /// minus the other's): no closer along the contact normal than touching.
+    /// Only the friction of `momentum`, for a relation whose push was worked
+    /// out by the lighter body (see `light_body`).
     #[inline]
-    fn respond(&self, motion: [f32; 3], weights: [f32; 2], pushes: (f32, f32), model: &ContactModel, last: bool) -> Correction {
-        let Some((_, at)) = first_touch(self.start, motion, self.reach) else {
-            return Correction::default();
-        };
-        let n = self.unit(at);
-        let up = height(model, n);
+    pub fn momentum_rub(&self, model: &ContactModel) -> Fixed3 {
+        self.touch_by_momentum(model).map_or_else(Fixed3::default, |touch| to_fixed(touch.rub(self.off, model)))
+    }
+
+    fn touch_by_momentum(&self, model: &ContactModel) -> Option<Touch> {
+        self.touch(self.off, [self.other.mass, self.me.mass], (self.me.off_pushes, self.other.off_pushes), model)
+    }
+
+    /// The contact of the two while they move by `motion` (this body's minus
+    /// the other's): they may come no closer along its normal than touching.
+    #[inline]
+    fn touch(&self, motion: [f32; 3], weights: [f32; 2], pushes: (f32, f32), model: &ContactModel) -> Option<Touch> {
+        let (_, at) = first_touch(self.start, motion, self.reach)?;
+        let normal = self.unit(at);
+        let (mine, split) = self.shares(weights, self.resting_height(motion, normal, model), pushes);
+        let error = self.target() - dot(add(self.start, motion), normal);
+        Some(Touch { normal, error, mine, split })
+    }
+
+    /// A pair overlapping at the start may not get closer; removing that
+    /// overlap is the job of `PlaceWishes::start`.
+    #[inline]
+    pub fn target(&self) -> f32 {
+        self.reach.min(dot(self.start, self.start).sqrt())
+    }
+
+    /// Height of this body above the other (see `shares`) if one of them
+    /// rests on the other, else 0.
+    #[inline]
+    pub fn resting_height(&self, motion: [f32; 3], normal: [f32; 3], model: &ContactModel) -> f32 {
+        let up = height(model, normal);
         let (below, above) = if up > 0.0 { (&self.other, &self.me) } else { (&self.me, &self.other) };
         let resting = below.held && (above.stopped || dot(motion, motion) <= model.resting_sq);
-        let (mine, split) = self.shares(weights, if resting { up } else { 0.0 }, pushes);
-        // A pair overlapping at the start may not get closer; removing that
-        // overlap is the start push's job.
-        let target = self.reach.min(dot(self.start, self.start).sqrt());
-        let error = target - dot(add(self.start, motion), n);
-        let mut push = if error > 0.0 { scale(n, error * mine / split) } else { [0.0; 3] };
-        if last {
-            let tangent = sub(motion, scale(n, dot(motion, n)));
-            push = sub(push, scale(tangent, mine * model.friction.min(1.0 / split)));
-        }
-        (to_fixed(push), error > 0.0, true)
+        if resting { up } else { 0.0 }
     }
 
     /// The two meet during the tick, faster than `speed`.
@@ -137,7 +213,7 @@ impl PairState {
     /// two bodies resting on each other, whatever they weigh: 1 or -1 leaves
     /// all of it to the upper one.
     #[inline]
-    fn shares(&self, weights: [f32; 2], height: f32, pushes: (f32, f32)) -> (f32, f32) {
+    pub fn shares(&self, weights: [f32; 2], height: f32, pushes: (f32, f32)) -> (f32, f32) {
         let both = weights[0] + weights[1];
         let share = |weight: f32, height: f32| {
             let part = weight / both;
@@ -152,9 +228,18 @@ impl PairState {
     }
 
     #[inline]
-    fn unit(&self, v: [f32; 3]) -> [f32; 3] {
+    pub fn unit(&self, v: [f32; 3]) -> [f32; 3] {
         let len = dot(v, v).sqrt();
         if len > 1e-3 { scale(v, 1.0 / len) } else { fallback_normal(self.me.key, self.other.key) }
+    }
+}
+
+impl Touch {
+    /// What friction takes from a displacement `motion` along the contact.
+    #[inline]
+    fn rub(&self, motion: [f32; 3], model: &ContactModel) -> [f32; 3] {
+        let tangent = sub(motion, scale(self.normal, dot(motion, self.normal)));
+        scale(tangent, -self.mine * model.friction.min(1.0 / self.split))
     }
 }
 
@@ -177,8 +262,8 @@ mod tests {
 
     /// Both sides of a relation, whatever its state, compute pushes that
     /// add up: the two changes of momentum are opposite, and together the
-    /// two bodies correct what one of them alone would have to. So any
-    /// server may solve it.
+    /// two bodies make up no more than what is missing between their places.
+    /// So any server may solve it.
     #[test]
     fn both_sides_agree() {
         let model = ContactModel { reach: 0.0, friction: 0.2, up: [0.0; 3], resting_sq: 40_000.0 };
@@ -197,7 +282,6 @@ mod tests {
                 fixed: false,
                 held,
                 stopped: false,
-                start_pushes: 1.0 + (n % 5) as f32,
                 end_pushes: 1.0 + (n % 3) as f32,
                 off_pushes: 1.0 + (n % 4) as f32,
             };
@@ -217,20 +301,52 @@ mod tests {
                 off: me.off.map(|v| -v),
                 ..me
             };
-            let (a, b) = (me.solve(&model, case % 2 == 0), other.solve(&model, case % 2 == 0));
-            assert_eq!((a.pushes_start, a.pushes_end, a.pushes_off, a.touches), (b.pushes_start, b.pushes_end, b.pushes_off, b.touches));
+            let last = case % 2 == 0;
+            let (a, b) = (me.momentum(&model, last), other.momentum(&model, last));
+            assert_eq!((a.pushes, a.touches), (b.pushes, b.touches));
             for k in 0..3 {
                 // Each push is rounded to 1/256 unit (half of it at most).
                 let (p, q) = (a.off[k] as f64 * f64::from(me.me.mass), b.off[k] as f64 * f64::from(me.other.mass));
                 let rounding = 0.6 * f64::from(me.me.mass + me.other.mass);
                 assert!((p + q).abs() <= rounding + 1e-5 * p.abs(), "case {case}: {p} and {q}");
             }
-            if me.me.mass == me.other.mass {
-                assert_eq!(a.end, b.end.map(|v| -v), "case {case}");
-                assert_eq!(a.start, b.start.map(|v| -v), "case {case}");
+            let (p, q) = (me.places(&model, last), other.places(&model, last));
+            assert_eq!(p.touches, q.touches);
+            let missing = [me.reach - dot(start, start).sqrt(), f32::MAX];
+            for ((p, q), missing) in [(p.start, q.start), (p.end, q.end)].into_iter().zip(missing) {
+                assert_eq!(p.is_some(), q.is_some());
+                if let (Some(p), Some(q)) = (p, q) {
+                    assert_eq!(p.normal, q.normal.map(|v| -v), "case {case}");
+                    assert!(p.far >= 0.0 && q.far >= 0.0 && p.far + q.far <= missing * 1.0001, "case {case}");
+                    if me.me.mass == me.other.mass {
+                        assert_eq!(p.far, q.far, "case {case}");
+                    }
+                }
             }
-            pushed += usize::from(a.pushes_off);
+            pushed += usize::from(a.pushes);
         }
         assert!(pushed > 1_000, "only {pushed} cases pushed");
+    }
+
+    /// In the hollow of three others each lifts as if it were alone; what
+    /// pushes from two sides does not hold the two sides back; and the order
+    /// makes no difference.
+    #[test]
+    fn wishes_in_one_direction_do_not_add_up() {
+        let one = Wish { normal: [0.0, 1.0, 0.0], far: 100.0 };
+        assert_eq!(together(&[one]), [0, 25_600, 0]);
+        assert_eq!(together(&[one, one, one]).map(|v| (v + 2) / 4 * 4), [0, 25_600, 0]);
+        let across = Wish { normal: [1.0, 0.0, 0.0], far: 10.0 };
+        let against = Wish { normal: [0.0, -1.0, 0.0], far: 40.0 };
+        assert_eq!(together(&[one, across, against]), [2_560, 15_360, 0]);
+        // Three contacts of a tetrahedron: normals 0.816 high.
+        let (high, wide) = ((2.0f32 / 3.0).sqrt(), (1.0f32 / 3.0).sqrt());
+        let hollow = [0.0f64, 2.0, 4.0].map(|turn| {
+            let angle = turn * std::f64::consts::PI / 3.0;
+            Wish { normal: [wide * angle.cos() as f32, high, wide * angle.sin() as f32], far: 100.0 * high }
+        });
+        let lifted = together(&hollow);
+        assert!((lifted[1] - 25_600).abs() < 30 && lifted[0].abs() < 30 && lifted[2].abs() < 30, "{lifted:?}");
+        assert_eq!(lifted, together(&[hollow[2], hollow[0], hollow[1]]));
     }
 }

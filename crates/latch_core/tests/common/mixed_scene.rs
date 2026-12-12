@@ -276,6 +276,32 @@ pub fn boxed(half_x: i32, half_z: i32) -> SphereParams {
 /// Spheres in `unequal_queue`, and the first one of the second server.
 pub const QUEUE: (u64, u64) = (26, 14);
 
+/// Spheres on each side of x = 0 in `in_turn`.
+pub const IN_TURN: i32 = 16;
+
+/// A row of touching spheres along x, heavy and light in turn (8,000 wide,
+/// mass 1,000; 2,000 wide, mass 1), `half` of them on each side of x = 0.
+pub fn in_turn(half: i32) -> MixedScene {
+    let ball = |n: i32| {
+        let heavy = n.rem_euclid(2) == 0;
+        let x = n.div_euclid(2) * 10_000 + if heavy { 4_000 } else { 9_000 };
+        Ball::new((n + half) as u64, [x, 0, 0], if heavy { 8_000 } else { 2_000 }, if heavy { 1_000 } else { 1 })
+    };
+    MixedScene::of((-half..half).map(ball).collect())
+}
+
+/// Some heavy sphere is pushed every 50 ticks, to and fro, hardest the one
+/// ten before the border.
+pub fn in_turn_inputs(tick: u64) -> latch_core::scheduler::TickInputs {
+    let mut inputs = latch_core::scheduler::TickInputs::new();
+    if tick % 50 == 0 {
+        let n = tick / 50;
+        let speed = if n % 2 == 0 { 3_000 } else { -3_000 };
+        inputs.set(Key((n * 6 + IN_TURN as u64 - 10) % (2 * IN_TURN as u64)), Vel { x: speed, ..Vel::ZERO });
+    }
+    inputs
+}
+
 /// What drives `unequal_queue`: at first the sphere ten before the border is
 /// pushed toward it, then every 40 ticks some sphere, to and fro.
 pub fn queue_inputs(tick: u64) -> latch_core::scheduler::TickInputs {

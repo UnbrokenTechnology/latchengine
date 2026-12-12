@@ -44,14 +44,36 @@ fn an_unequal_queue_fails_with_nine_spheres() {
     assert_eq!(queue_differs_at(Reach::Nearest(PASSES), 3_000), None);
 }
 
+/// Heavy and light spheres in turn, 1,000 : 1, so every push goes through
+/// light ones. Those solve both their contacts at once, but still tell their
+/// neighbours a pass later: ten spheres are enough, and nine are not.
+#[test]
+fn heavy_and_light_in_turn_need_ten_spheres_too() {
+    let scene = in_turn(IN_TURN);
+    let differs_at = |copied| {
+        let mut single = one_mixed_server(&scene, empty_space(), order_free(PASSES));
+        let mut pair = MixedPair::new(&scene, empty_space(), order_free(PASSES), 0, Reach::Nearest(copied));
+        first_mixed_difference(&mut pair, &mut single, 2_000, in_turn_inputs, |_, _| {})
+    };
+    assert_eq!(differs_at(PASSES), None);
+    for copied in [0, 3, 6, 9] {
+        let at = differs_at(copied);
+        println!("{copied} copied: differs from tick {at:?}");
+        assert!(at.is_some(), "{copied} should not be enough");
+    }
+}
+
 /// A block of mixed spheres collapses across the border and falls asleep.
 #[test]
 fn a_mixed_pile_agrees_at_the_distance_the_rule_gives() {
     let scene = mixed_pile(1_200, [-40_000, 0, -5_000], [40_000, 5_000], 1);
     let params = boxed(150_000, 5_000);
+    // Near one end of the block, where it runs out to the side: there many
+    // spheres change servers.
+    const BORDER: i32 = 34_000;
     let differs_at = |distance: f64| {
         let mut single = one_mixed_server(&scene, params, order_free(PASSES));
-        let mut pair = MixedPair::new(&scene, params, order_free(PASSES), 0, Reach::Groups(distance));
+        let mut pair = MixedPair::new(&scene, params, order_free(PASSES), BORDER, Reach::Groups(distance));
         let mut fastest = 0.0f64;
         let differs = first_mixed_difference(&mut pair, &mut single, 600, |_| TickInputs::new(), |_, pair| {
             for (_, v) in pair.states().values() {

@@ -91,6 +91,16 @@ mod tests {
     /// tick; nothing changes.
     #[test]
     fn relations_may_be_solved_in_any_order() {
+        solve_shuffled([1, 1, 1, 1]);
+    }
+
+    /// The same where light bodies work out the pushes of several heavy ones.
+    #[test]
+    fn relations_of_unequal_bodies_may_be_solved_in_any_order() {
+        solve_shuffled([1, 1_000, 3, 40]);
+    }
+
+    fn solve_shuffled(masses: [u32; 4]) {
         let params = SphereParams {
             diameter: 2_000,
             walls: BoxWalls { min: [0, 1_000, 0], max: [14_000, i32::MAX, 14_000] },
@@ -113,7 +123,7 @@ mod tests {
         let mut reordered = false;
         for tick in 0..200 {
             let bodies = |grains: &[GrainMotion]| -> Vec<Body> {
-                grains.iter().enumerate().map(|(i, &m)| Body::new(i as u64, m, SphereBody { diameter: 2_000, mass: 1 }, false, &params)).collect()
+                grains.iter().enumerate().map(|(i, &m)| Body::new(i as u64, m, SphereBody { diameter: 2_000, mass: masses[i % 4] }, false, &params)).collect()
             };
             let before = bodies(&plain);
             plain = solve_bodies(&before, &links, before.len(), &params, 10).0;
