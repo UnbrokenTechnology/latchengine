@@ -63,6 +63,8 @@ pub enum WorldError {
     EntityIndexOverflow { index: usize },
     #[error("entity slot missing for id {entity_id}")]
     UnknownEntityIndex { entity_id: EntityId },
+    #[error("expected {expected} component byte slices, got {got}")]
+    ComponentCountMismatch { expected: usize, got: usize },
     #[error("storage for archetype {archetype_id} missing")]
     MissingArchetype { archetype_id: ArchetypeId },
 }
@@ -138,6 +140,103 @@ impl World {
         )?;
         self.live_count += 1;
         Ok(entity)
+    }
+
+    /// Spawn one entity of `layout` from raw component bytes, one slice per
+    /// component in `layout.components()` order (for snapshots and network
+    /// records; no per-entity allocation besides storage growth).
+    pub fn spawn_raw(
+        &mut self,
+        layout: &ArchetypeLayout,
+        components: &[&[u8]],
+    ) -> Result<Entity, WorldError> {
+        if components.len() != layout.components().len() {
+            return Err(WorldError::ComponentCountMismatch {
+                expected: layout.components().len(),
+                got: components.len(),
+            });
+        }
+        let archetype_id = layout.id();
+        self.ensure_archetype_exists(layout)?;
+        let (entity, entity_id) = self.allocate_entity()?;
+        let row = {
+            let entry = self
+                .storages
+                .get_mut(&archetype_id)
+                .ok_or(WorldError::MissingArchetype { archetype_id })?;
+            let row = entry.storage.alloc_row(entity_id)?;
+            for (&component_id, bytes) in layout.components().iter().zip(components) {
+                entry
+                    .storage
+                    .write_component(component_id, row, bytes, None)?;
+            }
+            row
+        };
+        self.record_location(
+            entity_id,
+            SlotLocation {
+                archetype: archetype_id,
+                row,
+            },
+        )?;
+        self.live_count += 1;
+        Ok(entity)
+    }
+
+    /// Spawn `rows` entities of `layout` at once from whole columns: one
+    /// byte run of `rows * stride` per component, in `layout.components()`
+    /// order. Rows are appended in the given order (for snapshot restores).
+    pub fn spawn_raw_bulk(
+        &mut self,
+        layout: &ArchetypeLayout,
+        rows: usize,
+        columns: &[&[u8]],
+    ) -> Result<Vec<Entity>, WorldError> {
+        if columns.len() != layout.components().len() {
+            return Err(WorldError::ComponentCountMismatch {
+                expected: layout.components().len(),
+                got: columns.len(),
+            });
+        }
+        if rows == 0 {
+            return Ok(Vec::new());
+        }
+        let archetype_id = layout.id();
+        self.ensure_archetype_exists(layout)?;
+        let mut entities = Vec::with_capacity(rows);
+        let mut ids = Vec::with_capacity(rows);
+        for _ in 0..rows {
+            let (entity, entity_id) = self.allocate_entity()?;
+            entities.push(entity);
+            ids.push(entity_id);
+        }
+        let start = {
+            let entry = self
+                .storages
+                .get_mut(&archetype_id)
+                .ok_or(WorldError::MissingArchetype { archetype_id })?;
+            let start = entry.storage.entity_count();
+            entry.storage.alloc_bulk(rows, ids.iter().copied())?;
+            for (&component_id, bytes) in layout.components().iter().zip(columns) {
+                entry
+                    .storage
+                    .column_mut(component_id)?
+                    .write_rows_both(start, bytes)
+                    .map_err(StorageError::from)?;
+            }
+            start
+        };
+        for (i, &entity_id) in ids.iter().enumerate() {
+            self.record_location(
+                entity_id,
+                SlotLocation {
+                    archetype: archetype_id,
+                    row: start + i,
+                },
+            )?;
+        }
+        self.live_count += rows;
+        Ok(entities)
     }
 
     pub fn despawn(&mut self, entity: Entity) -> Result<(), WorldError> {
@@ -241,6 +340,13 @@ impl World {
         self.storages
             .get_mut(&archetype)
             .map(|entry| &mut entry.storage)
+    }
+
+    /// Every archetype storage, in ascending `ArchetypeId` order.
+    pub fn archetypes(&self) -> impl Iterator<Item = (ArchetypeId, &ArchetypeStorage)> {
+        self.storages
+            .iter()
+            .map(|(id, entry)| (*id, &entry.storage))
     }
 
     pub fn archetypes_with(&self, component_id: ComponentId) -> &[ArchetypeId] {

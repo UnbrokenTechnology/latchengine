@@ -8,5 +8,5 @@
 - [x] Build the runtime storage wrapper on top of the new planning API (columns + entity sidecar).
 - [ ] Replace the raw `ComponentColumn` byte pages with an adapter that leverages the typed `Column<T>` API once world integration clarifies the needs.
 - [x] Replace the legacy world/builder stack with a generational entity index and batched despawn queues wired to the new storage layer.
-- [ ] Integrate scheduler-facing archetype tiling and system plan generation on top of the new world/runtime plumbing.
+- [x] Integrate scheduler-facing archetype tiling and system plan generation on top of the new world/runtime plumbing (`scheduler`, see docs/system-scheduler.md).
 - [ ] Design tile iteration helpers (erosion/batching API) to satisfy L1/L2 cache goals and integrate with scheduler jobs.

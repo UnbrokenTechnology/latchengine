@@ -1,0 +1,161 @@
+//! Systems in order, grouped into stages that can run in parallel.
+
+use super::compiled_system::CompiledSystem;
+use super::system::SystemCode;
+use super::{Key, ScheduleError, System};
+use crate::ecs::{Component, ComponentId};
+
+/// Systems that run together: none writes a component another one in the
+/// stage reads or writes, and all read the state as of the stage's start.
+pub(crate) struct Stage {
+    /// World systems, run one after another before the row systems.
+    pub world_systems: Vec<usize>,
+    /// Row systems, whose tiles run in parallel.
+    pub row_systems: Vec<usize>,
+}
+
+/// An ordered list of systems, checked and grouped into stages.
+///
+/// The result of a tick is the same as running the systems one after
+/// another in the order given, each reading what the earlier ones wrote.
+/// The schedule finds which systems do not depend on each other and runs
+/// them in the same stage, in parallel:
+///
+/// * a system that reads or writes a component an earlier system writes
+///   goes to a later stage than that system;
+/// * a system that writes a component an earlier system reads goes to that
+///   stage or later (in one stage, reads see the stage's start: the
+///   double buffer keeps the old value until the stage ends);
+/// * otherwise it joins the earliest stage allowed.
+///
+/// So a component has one writer per stage, and the result depends only on
+/// the order of systems, never on threads or timing.
+pub struct Schedule {
+    pub(crate) systems: Vec<CompiledSystem>,
+    pub(crate) stages: Vec<Stage>,
+}
+
+impl Schedule {
+    pub fn build(systems: Vec<System>) -> Result<Self, ScheduleError> {
+        let mut compiled: Vec<CompiledSystem> = Vec::with_capacity(systems.len());
+        let mut stage_of: Vec<usize> = Vec::with_capacity(systems.len());
+        for system in systems {
+            let system = compile(system)?;
+            if compiled.iter().any(|s| s.name == system.name) {
+                return Err(ScheduleError::DuplicateName { name: system.name });
+            }
+            let mut stage = 0;
+            for (earlier, &earlier_stage) in compiled.iter().zip(&stage_of) {
+                if let Some(&component) = earlier.writes.iter().find(|c| system.lookups.contains(c))
+                {
+                    return Err(ScheduleError::LookupAfterWrite {
+                        system: system.name,
+                        component,
+                        writer: earlier.name.clone(),
+                    });
+                }
+                if overlaps(&earlier.writes, &system.filter) {
+                    stage = stage.max(earlier_stage + 1);
+                }
+                if overlaps(&earlier.reads, &system.writes)
+                    || overlaps(&earlier.lookups, &system.writes)
+                {
+                    stage = stage.max(earlier_stage);
+                }
+            }
+            stage_of.push(stage);
+            compiled.push(system);
+        }
+
+        let count = stage_of.iter().map(|s| s + 1).max().unwrap_or(0);
+        let mut stages: Vec<Stage> = (0..count)
+            .map(|_| Stage {
+                world_systems: Vec::new(),
+                row_systems: Vec::new(),
+            })
+            .collect();
+        for (index, (system, &stage)) in compiled.iter().zip(&stage_of).enumerate() {
+            match system.code {
+                SystemCode::World(_) => stages[stage].world_systems.push(index),
+                SystemCode::Rows(_) => stages[stage].row_systems.push(index),
+            }
+        }
+        Ok(Self {
+            systems: compiled,
+            stages,
+        })
+    }
+
+    /// Number of stages (parallel groups) per tick.
+    pub fn stage_count(&self) -> usize {
+        self.stages.len()
+    }
+
+    /// Names of the systems in each stage, in order.
+    pub fn stages(&self) -> Vec<Vec<&str>> {
+        self.stages
+            .iter()
+            .map(|stage| {
+                let mut names: Vec<usize> = stage
+                    .world_systems
+                    .iter()
+                    .chain(&stage.row_systems)
+                    .copied()
+                    .collect();
+                names.sort_unstable();
+                names
+                    .into_iter()
+                    .map(|i| self.systems[i].name.as_str())
+                    .collect()
+            })
+            .collect()
+    }
+}
+
+fn compile(system: System) -> Result<CompiledSystem, ScheduleError> {
+    let System {
+        name,
+        reads,
+        writes,
+        lookups,
+        code,
+    } = system;
+    let code = code.ok_or_else(|| ScheduleError::NoCode { name: name.clone() })?;
+    let writes = sorted(writes);
+    let reads: Vec<ComponentId> = sorted(reads)
+        .into_iter()
+        .filter(|c| !writes.contains(c))
+        .collect();
+    let lookups = sorted(lookups);
+    if reads.is_empty() && writes.is_empty() {
+        return Err(ScheduleError::EmptyAccess { name });
+    }
+    if writes.contains(&Key::id()) {
+        return Err(ScheduleError::WritesKey { name });
+    }
+    if writes.len() > 64 {
+        return Err(ScheduleError::TooManyWrites {
+            name,
+            count: writes.len(),
+        });
+    }
+    let filter = sorted(reads.iter().chain(&writes).copied().collect());
+    Ok(CompiledSystem {
+        name,
+        reads,
+        writes,
+        lookups,
+        filter,
+        code,
+    })
+}
+
+fn sorted(mut ids: Vec<ComponentId>) -> Vec<ComponentId> {
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+fn overlaps(a: &[ComponentId], b: &[ComponentId]) -> bool {
+    a.iter().any(|c| b.contains(c))
+}

@@ -34,6 +34,8 @@ let random = rand::random();  // Non-seeded
 
 No wall-clock, stable iteration order, platform-stable math.
 
+The scheduler (`latch_core::scheduler`, `docs/system-scheduler.md`) gives the net layer one seam, used only between ticks: `Simulation::save`/`restore` (rollback), `take`/`insert` with an `EntityRecord` (hand-over, the entity keeps its `Key`), `set_ghosts` (read-only border copies of what this server's systems look up), `TickInputs` (each server applies the inputs of the entities it owns), and `state_hash` (per-server hashes add up to the whole world's). A relation entity belongs to the owner of its smaller-key endpoint (`relation_owner`).
+
 ## Rollback Networking
 
 ### Defaults

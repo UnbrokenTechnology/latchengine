@@ -1,0 +1,350 @@
+//! A world of owned entities, border copies and a schedule: one server's
+//! share of the game, advanced one tick at a time.
+
+use super::command::Command;
+use super::key_index::{KeyIndex, KeyedWorld};
+use super::snapshot::Snapshot;
+use super::stage_runner::{apply_swaps, plan_tiles, prepare_world_system, run_tiles, StageShared};
+use super::state_hash::world_hash;
+use super::system::SystemCode;
+use super::{EntityRecord, Key, Schedule, SimError, TickInfo, TickInputs};
+use crate::ecs::{
+    ArchetypeId, ArchetypeLayout, Component, ComponentId, EntityBuilder, PageBudget, World,
+};
+use latch_env::memory::Memory;
+use std::sync::Mutex;
+
+/// One server's simulation.
+///
+/// * `tick(inputs)` computes the next state from the current state and the
+///   inputs, nothing else. Any thread count gives the same bits.
+/// * Systems run over the entities this simulation owns. Border copies
+///   (`set_ghosts`) can be looked up by key but never written.
+/// * Between ticks, the network layer may hand entities over (`take` on one
+///   server, `insert` on the other), replace the border copies, and save
+///   or restore the state.
+pub struct Simulation {
+    world: World,
+    keys: KeyIndex,
+    ghosts: World,
+    ghost_keys: KeyIndex,
+    schedule: Schedule,
+    tick: u64,
+    seed: u64,
+    tile_bytes: usize,
+    commands: Mutex<Vec<Command>>,
+    swaps: Vec<(ArchetypeId, ComponentId)>,
+}
+
+impl Simulation {
+    pub fn new(schedule: Schedule, seed: u64) -> Self {
+        Self::with_page_budget(schedule, seed, PageBudget::detect())
+    }
+
+    pub fn with_page_budget(schedule: Schedule, seed: u64, budget: PageBudget) -> Self {
+        Self {
+            world: World::with_page_budget(budget),
+            keys: KeyIndex::default(),
+            ghosts: World::with_page_budget(budget),
+            ghost_keys: KeyIndex::default(),
+            schedule,
+            tick: 0,
+            seed,
+            // A tile's working set: about one L1 data cache.
+            tile_bytes: Memory::detect().l1.max(16 * 1024),
+            commands: Mutex::new(Vec::new()),
+            swaps: Vec::new(),
+        }
+    }
+
+    /// Number of the next tick to compute.
+    pub fn tick_number(&self) -> u64 {
+        self.tick
+    }
+
+    pub fn seed(&self) -> u64 {
+        self.seed
+    }
+
+    pub fn schedule(&self) -> &Schedule {
+        &self.schedule
+    }
+
+    /// The owned entities (read only; change them through ticks).
+    pub fn world(&self) -> &World {
+        &self.world
+    }
+
+    pub fn entity_count(&self) -> usize {
+        self.keys.len()
+    }
+
+    pub fn contains(&self, key: Key) -> bool {
+        self.keys.contains_key(&key)
+    }
+
+    /// Current value of `T` on the owned entity `key`.
+    pub fn get<T: Component + Copy>(&self, key: Key) -> Option<T> {
+        self.owned().get::<T>(key).ok().flatten().copied()
+    }
+
+    /// Keys of all owned entities, sorted.
+    pub fn keys(&self) -> Vec<Key> {
+        let mut keys: Vec<Key> = self.keys.keys().copied().collect();
+        keys.sort_unstable();
+        keys
+    }
+
+    /// Add an owned entity (between ticks).
+    pub fn spawn(&mut self, key: Key, builder: EntityBuilder) -> Result<(), SimError> {
+        if self.keys.contains_key(&key) {
+            return Err(SimError::DuplicateKey { key });
+        }
+        let entity = self.world.spawn(builder.with(key))?;
+        self.keys.insert(key, entity);
+        Ok(())
+    }
+
+    /// Remove an owned entity now (between ticks).
+    pub fn despawn(&mut self, key: Key) -> Result<(), SimError> {
+        let entity = self.keys.remove(&key).ok_or(SimError::UnknownKey { key })?;
+        self.world.despawn(entity)?;
+        self.world.flush_despawns()?;
+        Ok(())
+    }
+
+    /// Compute one tick: set the inputs, run every stage, apply spawns and
+    /// despawns, advance the tick number.
+    pub fn tick(&mut self, inputs: &TickInputs) -> Result<(), SimError> {
+        self.apply_inputs(inputs)?;
+        let info = TickInfo {
+            tick: self.tick,
+            seed: self.seed,
+        };
+        for stage in 0..self.schedule.stages.len() {
+            self.run_stage(stage, &info)?;
+        }
+        self.apply_commands()?;
+        self.tick += 1;
+        Ok(())
+    }
+
+    /// Hash of every owned entity's state, independent of storage order;
+    /// the hashes of disjoint simulations add up (wrapping) to the hash of
+    /// one simulation holding all their entities.
+    pub fn state_hash(&self) -> u64 {
+        world_hash(&self.world)
+    }
+
+    pub fn save(&self) -> Snapshot {
+        Snapshot::capture(&self.world, self.tick, self.seed)
+    }
+
+    /// Replace the owned state by `snapshot` (border copies are cleared:
+    /// send them again for the snapshot's tick).
+    pub fn restore(&mut self, snapshot: &Snapshot) -> Result<(), SimError> {
+        let budget = self.world.page_budget();
+        let mut world = World::with_page_budget(budget);
+        let mut keys = KeyIndex::default();
+        keys.reserve(snapshot.entity_count());
+        for image in &snapshot.archetypes {
+            let columns: Vec<&[u8]> = image.columns.iter().map(Vec::as_slice).collect();
+            let entities = world.spawn_raw_bulk(&image.layout, image.rows, &columns)?;
+            let key_column = image
+                .layout
+                .components()
+                .iter()
+                .position(|&c| c == Key::id());
+            if let Some(k) = key_column {
+                let (raw, _) = image.columns[k].as_chunks::<8>();
+                for (bytes, entity) in raw.iter().zip(entities) {
+                    keys.insert(Key(u64::from_le_bytes(*bytes)), entity);
+                }
+            }
+        }
+        self.world = world;
+        self.keys = keys;
+        self.ghosts = World::with_page_budget(budget);
+        self.ghost_keys.clear();
+        self.tick = snapshot.tick;
+        self.seed = snapshot.seed;
+        Ok(())
+    }
+
+    /// Copy of the owned entity `key`, to send as a border copy.
+    pub fn record(&self, key: Key) -> Option<EntityRecord> {
+        let entity = *self.keys.get(&key)?;
+        let loc = self.world.locate(entity).ok()?;
+        let storage = self.world.storage(loc.archetype)?;
+        let mut components = Vec::with_capacity(storage.columns().len());
+        for column in storage.columns() {
+            let id = column.plan().component_id;
+            if id == Key::id() {
+                continue;
+            }
+            let bytes = column.slice_read(loc.index..loc.index + 1).ok()?;
+            components.push((id, bytes.to_vec()));
+        }
+        Some(EntityRecord { key, components })
+    }
+
+    /// Hand the owned entity `key` over: remove it and return its record
+    /// for the new owner's `insert`.
+    pub fn take(&mut self, key: Key) -> Result<EntityRecord, SimError> {
+        let record = self.record(key).ok_or(SimError::UnknownKey { key })?;
+        self.despawn(key)?;
+        Ok(record)
+    }
+
+    /// Take over an entity another server handed over.
+    pub fn insert(&mut self, record: &EntityRecord) -> Result<(), SimError> {
+        if self.keys.contains_key(&record.key) {
+            return Err(SimError::DuplicateKey { key: record.key });
+        }
+        let entity = spawn_record(&mut self.world, record)?;
+        self.keys.insert(record.key, entity);
+        Ok(())
+    }
+
+    /// Replace all border copies: entities other servers own that this
+    /// one's systems may look up, as of the start of the next tick.
+    pub fn set_ghosts(&mut self, records: &[EntityRecord]) -> Result<(), SimError> {
+        let mut ghosts = World::with_page_budget(self.world.page_budget());
+        let mut ghost_keys = KeyIndex::default();
+        for record in records {
+            if self.keys.contains_key(&record.key) {
+                return Err(SimError::GhostIsOwned { key: record.key });
+            }
+            if ghost_keys.contains_key(&record.key) {
+                return Err(SimError::DuplicateKey { key: record.key });
+            }
+            let entity = spawn_record(&mut ghosts, record)?;
+            ghost_keys.insert(record.key, entity);
+        }
+        self.ghosts = ghosts;
+        self.ghost_keys = ghost_keys;
+        Ok(())
+    }
+
+    pub fn ghost_count(&self) -> usize {
+        self.ghost_keys.len()
+    }
+
+    fn owned(&self) -> KeyedWorld<'_> {
+        KeyedWorld {
+            world: &self.world,
+            keys: &self.keys,
+        }
+    }
+
+    fn apply_inputs(&mut self, inputs: &TickInputs) -> Result<(), SimError> {
+        for (key, component, bytes) in inputs.iter() {
+            let Some(&entity) = self.keys.get(&key) else {
+                continue; // another server owns it
+            };
+            let loc = self.world.locate(entity)?;
+            let storage = self
+                .world
+                .storage_mut(loc.archetype)
+                .ok_or(SimError::UnknownKey { key })?;
+            let column = storage
+                .column_mut(component)
+                .map_err(|_| SimError::InputComponentMissing { key, component })?;
+            column.write_cur_at(loc.index, bytes)?;
+        }
+        Ok(())
+    }
+
+    fn run_stage(&mut self, stage: usize, info: &TickInfo) -> Result<(), SimError> {
+        let Self {
+            world,
+            keys,
+            ghosts,
+            ghost_keys,
+            schedule,
+            tile_bytes,
+            commands,
+            swaps,
+            ..
+        } = self;
+        let stage = &schedule.stages[stage];
+
+        for &index in &stage.world_systems {
+            let system = &mut schedule.systems[index];
+            prepare_world_system(world, system, swaps);
+            if let SystemCode::World(f) = &mut system.code {
+                f(world, info).map_err(|source| SimError::System {
+                    name: system.name.clone(),
+                    source,
+                })?;
+            }
+        }
+
+        if !stage.row_systems.is_empty() {
+            let items = plan_tiles(world, &schedule.systems, stage, *tile_bytes, swaps);
+            let shared = StageShared {
+                systems: &schedule.systems,
+                info,
+                owned: KeyedWorld { world, keys },
+                ghosts: KeyedWorld {
+                    world: ghosts,
+                    keys: ghost_keys,
+                },
+                commands,
+            };
+            run_tiles(&shared, &items)?;
+        }
+
+        apply_swaps(world, swaps);
+        Ok(())
+    }
+
+    /// Despawns, then spawns, each in key order: the order in which threads
+    /// recorded them cannot matter.
+    fn apply_commands(&mut self) -> Result<(), SimError> {
+        let mut commands =
+            std::mem::take(self.commands.get_mut().unwrap_or_else(|e| e.into_inner()));
+        if commands.is_empty() {
+            return Ok(());
+        }
+        commands.sort_by_key(Command::key);
+        let mut despawned = false;
+        for command in &commands {
+            if let Command::Despawn(key) = command {
+                if let Some(entity) = self.keys.remove(key) {
+                    self.world.despawn(entity)?;
+                    despawned = true;
+                }
+            }
+        }
+        if despawned {
+            self.world.flush_despawns()?;
+        }
+        for command in commands.drain(..) {
+            if let Command::Spawn(key, builder) = command {
+                if self.keys.contains_key(&key) {
+                    return Err(SimError::DuplicateKey { key });
+                }
+                let entity = self.world.spawn(builder)?;
+                self.keys.insert(key, entity);
+            }
+        }
+        // Give the (empty) buffer back to keep its capacity.
+        *self.commands.get_mut().unwrap_or_else(|e| e.into_inner()) = commands;
+        Ok(())
+    }
+}
+
+fn spawn_record(world: &mut World, record: &EntityRecord) -> Result<crate::ecs::Entity, SimError> {
+    let key_bytes = record.key.0.to_le_bytes();
+    let mut parts: Vec<(ComponentId, &[u8])> = record
+        .components
+        .iter()
+        .map(|(id, bytes)| (*id, bytes.as_slice()))
+        .collect();
+    parts.push((Key::id(), &key_bytes));
+    parts.sort_unstable_by_key(|(id, _)| *id);
+    let layout = ArchetypeLayout::new(parts.iter().map(|(id, _)| *id).collect());
+    let slices: Vec<&[u8]> = parts.iter().map(|(_, bytes)| *bytes).collect();
+    Ok(world.spawn_raw(&layout, &slices)?)
+}

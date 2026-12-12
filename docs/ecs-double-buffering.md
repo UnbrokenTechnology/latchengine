@@ -3,6 +3,8 @@
 **Date**: November 8, 2025  
 **Status**: ✅ Complete
 
+> **Update (Dec 2026):** the system scheduler (`docs/system-scheduler.md`) changed two rules here: a write view starts as the current value (read-modify-write, so partial writes are safe), and buffers are swapped per stage, only for the columns written in it, rather than all at the end of the tick. Between ticks only the current buffer holds state.
+
 ## Problem
 
 The ECS needed to support deterministic parallel physics updates. Without double-buffering, race conditions occur when entities interact:

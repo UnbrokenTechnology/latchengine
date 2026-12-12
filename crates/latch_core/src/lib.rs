@@ -11,6 +11,7 @@ pub mod ecs;
 pub mod math;
 pub mod memory;
 pub mod pool;
+pub mod scheduler;
 pub mod time;
 
 // Re-export metrics from latch_metrics for convenience
