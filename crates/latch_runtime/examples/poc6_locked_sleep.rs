@@ -7,10 +7,13 @@
 //
 // Run: cargo run --release -p latch_runtime --example poc6_locked_sleep -- --out DIR
 //      [--scenes silo,open,big] [--cols N] [--layers N] [--big N] [--measure]
+//      [--big-jitter UNITS] [--big-settle TICKS]
 //
 //   silo  a disordered pile in a silo; the silo's floor drops 60 diameters
 //   open  the same pile; the silo's walls vanish too, so it can spread
-//   big   a silo of N grains stacked in a cube, floor drops one silo height
+//   big   a silo of N grains stacked in a cube, floor drops one silo height;
+//         a perfect stack, so all of it sleeps after 30 ticks. With
+//         --big-jitter 300 it is disordered sand, part of which stays awake
 //
 // `silo` and `open` show the same tick on both sides, at half the game's
 // speed, so the motion can be compared. `big` shows each side at its true,
@@ -408,6 +411,9 @@ fn caption(side: &Side, at: Option<usize>) -> String {
             true => "landed, asleep and locked again".to_string(),
             false => "landed: unlocked, normal solver".to_string(),
         },
+        Some(i) if !locked && i > 30 && tick.speed < i32::from(-GRAVITY) => {
+            "most grains have landed".to_string()
+        }
         Some(i) => {
             let free = free_fall(i + 1);
             format!(
@@ -584,6 +590,10 @@ struct Options {
     cols: usize,
     layers: usize,
     big: usize,
+    /// Big silo: units each grain is moved off its place in the stack (0: a
+    /// perfect stack), and the most ticks it may take to settle.
+    big_jitter: usize,
+    big_settle: usize,
     measure: bool,
 }
 
@@ -609,6 +619,8 @@ impl Options {
             cols: number("--cols", 30),
             layers: number("--layers", 40),
             big: number("--big", 1_000_000),
+            big_jitter: number("--big-jitter", 0),
+            big_settle: number("--big-settle", 300),
             measure: args.iter().any(|a| a == "--measure"),
         }
     }
@@ -716,9 +728,16 @@ fn main() {
     }
     if wants("big") {
         let cols = (opts.big as f64).cbrt().round() as usize;
-        let pile = settled_pile(cols, cols, 0, 0, 300);
+        let pile = settled_pile(
+            cols,
+            cols,
+            opts.big_jitter as i32,
+            if opts.big_jitter > 0 { 2 } else { 0 },
+            opts.big_settle,
+        );
         let dropped = dropped_params(&pile, cols as i32, 0);
-        let title = "3. Silo floor removed.  Each side at its true measured speed".to_string();
+        let title = "3. Neatly stacked silo, floor removed.  Each side at its true measured speed"
+            .to_string();
         // Today runs as long as the locked side needs on screen.
         let locked = run_side(&pile, &dropped, &run(true, 400, f64::INFINITY, 60));
         let seconds = locked.ticks.iter().map(|t| t.ms.max(FRAME_MS)).sum::<f64>() / 1e3;

@@ -28,6 +28,11 @@ pub(crate) struct ClusterHits {
     rides: Vec<AtomicBool>,
 }
 
+/// An awake grain that touches a moving cluster's group belongs to the block
+/// if its velocity differs from the cluster's by at most the cluster's speed
+/// divided by this (or by `wake_speed`, if that is more).
+const RIDING_SHARE: i32 = 8;
+
 /// The groups the hits are looked for in, made before the sweep.
 #[derive(Clone, Copy)]
 pub(crate) struct Groups<'a> {
@@ -74,7 +79,7 @@ impl ClusterHits {
 
     /// Sweep every moving cluster along its path. `FALLING` grains move by
     /// their `disp`. Awake grains that touch the group and move
-    /// along with it (within `wake_speed`) count as part of it, so a block
+    /// along with it (see `RIDING_SHARE`) count as part of it, so a block
     /// riding on loose grains stops when they do. What stops a group: a wall,
     /// a sleeping grain at rest, or an awake grain of a group that is
     /// `grounded` (it cannot give way). Every result is a minimum or a set, so
@@ -118,7 +123,11 @@ impl ClusterHits {
             }
             let first = lead[touching.root(k as u32) as usize].load(Relaxed);
             let group = sorted.get(first as usize)?.disp;
-            near(r.disp, group).then_some(group)
+            let speed = group.iter().map(|d| d.abs()).max().unwrap_or(0);
+            let tolerance = wake.max(speed / RIDING_SHARE);
+            (0..3)
+                .all(|a| (r.disp[a] - group[a]).abs() <= tolerance)
+                .then_some(group)
         };
 
         // Walls, and the space the moving groups sweep.
