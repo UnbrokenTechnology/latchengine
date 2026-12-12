@@ -42,7 +42,8 @@ impl RegionBuffer {
     /// contacts on end points. Each grain moves only itself, then is kept in
     /// its envelope and inside the walls. Velocity comes from the motion (see
     /// `velocity_from_motion`), plus any momentum the envelope held back;
-    /// friction acts in the last sweep; grains that touched are damped.
+    /// friction acts in the last sweep; grains that touched are damped, unless
+    /// their whole group is in flight (there is no ground to brake them).
     /// Halo grains keep their predicted paths.
     ///
     /// Sweeps alternate direction (symmetric Gauss-Seidel; the last one runs
@@ -79,16 +80,9 @@ impl RegionBuffer {
             }
         }
         for i in 0..self.own {
-            let damping = if self.touched[i] { params.linear_damping } else { 1.0 };
+            let damping = if self.touched[i] && !self.airborne[i] { params.linear_damping } else { 1.0 };
             let moved = velocity_from_motion(add(self.shift[i], self.off[i]), self.off[i]);
-            let vel = add(moved, self.held_back[i]);
-            let with = self.carrier[i];
-            self.vel[i] = if with == [0.0; 3] {
-                vel.map(|v| v * damping)
-            } else {
-                // Lying on a moving cluster: only motion relative to it is damped.
-                add(with, sub(vel, with).map(|v| v * damping))
-            };
+            self.vel[i] = add(moved, self.held_back[i]).map(|v| v * damping);
         }
     }
 
@@ -99,6 +93,7 @@ impl RegionBuffer {
             off: self.off[j],
             fixed: self.asleep[j],
             halo: j >= self.own,
+            airborne: self.airborne[i] && self.airborne[j],
             faster: (self.speed[j], self.rows[j]) > (self.speed[i], self.rows[i]),
             rows: (self.rows[i], self.rows[j]),
         }
@@ -140,12 +135,11 @@ impl RegionBuffer {
         self.off[i] = sub(end, shift);
         if last {
             self.touched[i] = mover.touched;
-            self.carrier[i] = mover.carrier;
             self.held_back[i] = sub(wanted, kept);
         }
     }
 
     fn mover(&self, i: usize) -> Mover {
-        Mover { shift: self.shift[i], off: self.off[i], touched: false, carrier: [0.0; 3], worst_push: 0.0 }
+        Mover { shift: self.shift[i], off: self.off[i], touched: false, worst_push: 0.0 }
     }
 }

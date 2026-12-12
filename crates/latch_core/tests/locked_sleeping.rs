@@ -38,16 +38,17 @@ fn it_is_off_by_default() {
 #[test]
 fn a_pile_without_floor_falls_as_one_body_in_free_fall() {
     let (mut world, mut resolver) = sleeping_pile(COLS, LAYERS, locked_config(), LIMIT);
-    assert_eq!(resolver.locked_clusters().len(), 1);
-    let cluster = resolver.locked_clusters()[0];
-    let lowest_id = states_by_entity(&world)[0].0;
-    assert_eq!(
-        (cluster.key, cluster.grains),
-        (u64::from(lowest_id), GRAINS as u32)
-    );
-    assert_eq!(cluster.velocity, [0; 3]);
-
     let start = states_by_entity(&world);
+    let clusters = resolver.locked_clusters();
+    assert_eq!(
+        clusters.iter().map(|c| c.grains as usize).sum::<usize>(),
+        GRAINS
+    );
+    assert!(clusters.iter().any(|c| c.grains as usize > GRAINS * 9 / 10));
+    assert!(clusters.iter().all(|c| c.velocity == [0; 3]));
+    // Named by its smallest key, and listed in that order.
+    assert_eq!(clusters[0].key, u64::from(start[0].0));
+
     lower_floor(&mut resolver, 60);
     for tick in 1..=60i32 {
         let stats = run_tick(&mut world, &mut resolver);
@@ -228,7 +229,7 @@ fn a_grain_hitting_a_falling_block_frees_only_the_grains_around_it() {
 }
 
 #[test]
-fn loose_grains_on_a_block_do_not_hold_it_back() {
+fn loose_grains_fall_and_stop_with_the_block() {
     let (mut world, mut resolver) = sleeping_pile(COLS, LAYERS, locked_config(), LIMIT);
     let top = states_by_entity(&world)
         .iter()
@@ -265,14 +266,27 @@ fn loose_grains_on_a_block_do_not_hold_it_back() {
             stats.falling
         );
     }
-    // The loose grains themselves still crawl when they touch each other: the
-    // ordinary solver damps them in world space. The block is not held back.
-    let block = resolver
-        .locked_clusters()
+    // Loose grains fall at the same speed: in flight nothing brakes them.
+    let free_fall = 80 * i32::from(GRAVITY);
+    let slowest = states_by_entity(&world)
         .iter()
-        .max_by_key(|c| c.grains)
+        .map(|g| i32::from(g.2.y))
+        .max()
         .unwrap();
-    assert_eq!(block.velocity, [0, 80 * GRAVITY, 0]);
+    assert!(
+        slowest <= free_fall * 9 / 10,
+        "slowest grain {slowest}, free fall {free_fall}"
+    );
+
+    // They also stop with the block instead of being crushed under it.
+    let mut overlap = 0.0f64;
+    while run_tick(&mut world, &mut resolver).falling > 0 {}
+    for _ in 0..20 {
+        overlap = overlap.max(worst_overlap(&world));
+        run_tick(&mut world, &mut resolver);
+    }
+    println!("worst overlap in the 20 ticks after landing {overlap:.1}%");
+    assert!(overlap < 33.0);
 }
 
 #[test]
@@ -326,6 +340,39 @@ fn separate_piles_are_separate_clusters_and_one_lands_on_the_other() {
         highest <= 7 * DIAMETER,
         "it stands on the lower pile, top at {highest}"
     );
+}
+
+#[test]
+fn a_small_cluster_does_not_break_up_a_large_one_in_the_air() {
+    // A block of sleeping grains already falling, right above a single
+    // sleeping grain that has only just lost its support.
+    let params = params_for(DIAMETER, 20 * DIAMETER);
+    let rest = params.sleep.ticks;
+    let mut world = World::new();
+    for k in 0..1_000 {
+        let pos = Pos {
+            x: (k % 10) * DIAMETER,
+            y: (500 + k / 100) * DIAMETER,
+            z: (k / 10 % 10) * DIAMETER,
+        };
+        let falling = Vel {
+            x: 0,
+            y: -1_000,
+            z: 0,
+            rest,
+        };
+        latch_core::spawn!(world, pos, falling);
+    }
+    let below = Pos {
+        x: 4 * DIAMETER,
+        y: 499 * DIAMETER - 500,
+        z: 4 * DIAMETER,
+    };
+    latch_core::spawn!(world, below, Vel { rest, ..Vel::ZERO });
+    let mut resolver = RegionResolver::new(params, locked_config());
+    let first = run_tick(&mut world, &mut resolver);
+    assert!(first.unlocked > 1 && first.unlocked < 50, "{first:?}");
+    assert!(first.falling > 950, "{first:?}");
 }
 
 #[test]

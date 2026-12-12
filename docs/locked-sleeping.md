@@ -15,9 +15,9 @@ Without it, a sleeping grain is an obstacle fixed in the world. Take the floor a
 | **Lock** | A grain sleeps as before (`SleepParams`: 30 ticks in a row of moving at most 1/50 diameter and overlapping at most 1/20). Sleeping grains whose centres are within 1 1/20 diameters, with the same velocity, form one cluster. |
 | **Support** | A cluster is held while a chain of touching grains, asleep or awake, leads from it to a wall face that gravity pushes against (the floor). Side walls hold nothing: they have no friction here. |
 | **Fall** | Without support, or once it moves, every grain of the cluster gets gravity and moves by the same whole number of units. No distance inside changes, and nothing inside is solved. |
-| **Stop** | If a grain of the block would meet something solid during the tick (a wall, or a grain that stands on one), the whole block moves up to it, loses its velocity (contacts here never bounce), and **all its grains wake**. |
-| **Bump** | A loose grain in flight that hits the block frees the members within two diameters of the one it hits. The rest stays locked and is not slowed. |
-| **Meet** | Two moving clusters that meet both unlock completely and keep their velocities. |
+| **Stop** | If a grain of the block would meet something solid during the tick (a wall, or a grain that stands on one), the whole block moves up to it, loses its velocity (contacts here never bounce), and **all its grains wake**. Awake grains that touch the block and move along with it stop too. |
+| **Bump** | A loose grain in flight, or a smaller cluster, that hits the block frees the members within two diameters of the one it hits. The rest stays locked and is not slowed. |
+| **Meet** | When two moving clusters meet, the smaller one unlocks completely and keeps its velocity (both do, if they are equally large). |
 
 Why the block stops before it unlocks: if the grains wake with their fall speed and the solver has to stop them, 10 sweeps are far too few for a deep pile, and grains end up almost inside each other.
 
@@ -34,4 +34,4 @@ When every grain in the world is locked, `LockedCruise` skips the grid and the c
 - **No tearing under load.** A held cluster comes apart only where the existing wake rules wake grains. Any chain to the floor holds a whole cluster, so part of it can overhang.
 - **Clusters do not rotate**, and they never form in mid-air: grains must be at rest in the world to fall asleep.
 - A bump does not slow the block, so momentum is not conserved there.
-- Freed grains still use the ordinary solver, which damps touching grains in world space: they fall slower than the block and may bump it again.
+- Awake grains in flight only keep pace with a block while they are in the air together (the solver does not brake a group that touches no ground). A falling group with no locked grain in it is still stopped by the solver alone, with deep overlap when it is fast.

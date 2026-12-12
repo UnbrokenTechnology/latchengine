@@ -2,7 +2,7 @@
 
 use super::block_grid::BlockGrid;
 use super::cell_bins::CellBins;
-use super::grain_record::{GrainRecord, ASLEEP, FALLING, LANDING};
+use super::grain_record::{GrainRecord, AIRBORNE, ASLEEP, FALLING, LANDING};
 use super::locked_sleep::locked_motion;
 use super::rest_state::next_rest;
 use super::motion_bounds::MotionBounds;
@@ -45,14 +45,14 @@ pub(crate) struct RegionBuffer {
     /// also `falling`, one that moves by exactly its `disp`.
     pub(super) asleep: Vec<bool>,
     pub(super) falling: Vec<bool>,
+    /// Its group of touching grains is in flight (known only with locked
+    /// sleeping on).
+    pub(super) airborne: Vec<bool>,
     /// Owned grains: rest counter read, and whether the tick ended still.
     pub(super) rest: Vec<u16>,
     pub(super) still: Vec<bool>,
     /// Owned grains with an active contact in the last sweep.
     pub(super) touched: Vec<bool>,
-    /// Owned grains: velocity of the moving locked cluster touched in the
-    /// last sweep (zero if none); damping is relative to it.
-    pub(super) carrier: Vec<[f32; 3]>,
     /// Grains moved by the solver, summed over sweeps.
     pub(super) grain_solves: u64,
     pub(super) window: RegionWindow,
@@ -110,7 +110,6 @@ impl RegionBuffer {
         self.fast_items.extend((0..self.start.len() as u32).filter(|&i| self.speed[i as usize] > fast_speed));
         self.touched.resize(self.own, false);
         self.still.resize(self.own, false);
-        self.carrier.resize(self.own, [0.0; 3]);
         self.held_back.resize(self.own, [0.0; 3]);
         self.vel.resize(self.own, [0.0; 3]);
         self.start.len() - self.own
@@ -162,7 +161,7 @@ impl RegionBuffer {
         self.rows.clear();
         self.asleep.clear();
         self.falling.clear();
-        self.carrier.clear();
+        self.airborne.clear();
         self.grain_solves = 0;
         self.rest.clear();
         self.still.clear();
@@ -191,6 +190,7 @@ impl RegionBuffer {
         self.rows.push(record.row);
         self.asleep.push(record.flags & ASLEEP != 0);
         self.falling.push(record.flags & FALLING != 0);
+        self.airborne.push(record.flags & AIRBORNE != 0);
         self.rest.push(record.motion.rest);
     }
 

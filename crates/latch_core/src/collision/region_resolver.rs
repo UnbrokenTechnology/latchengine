@@ -150,8 +150,7 @@ impl RegionResolver {
         snapshot_grains::<G>(storage, &self.params, &mut self.records)?;
         let (motion, boxed) = if lock {
             self.partition.rebuild(&self.records, &self.config);
-            let sleepers = self.records.par_iter().any(|r| r.flags & ASLEEP != 0);
-            let motion = if sleepers { self.locked.plan(&mut self.partition, &self.params) } else { LockedMotion::default() };
+            let motion = self.locked.plan(&mut self.partition, &self.params);
             // After the plan: what falls as a block is not woken by a changed floor.
             let boxed = wake_in_boxes(self.partition.sorted_mut(), &self.wake_boxes, self.params.gravity);
             (motion, boxed)

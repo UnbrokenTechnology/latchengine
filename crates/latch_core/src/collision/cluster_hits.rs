@@ -11,17 +11,35 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
 const NEVER: u32 = f32::INFINITY.to_bits();
 
-/// Hits per group of touching grains, indexed by the group's root.
+/// What the moving clusters hit, as one flag or number per group or grain.
 #[derive(Default)]
 pub(crate) struct ClusterHits {
-    /// Earliest time (0..=1 of the tick, as f32 bits: these order like the
+    /// Per group of touching grains (by its root): earliest time (0..=1 of the tick, as f32 bits: these order like the
     /// numbers) the group meets something that does not give way.
     stopped_at: Vec<AtomicU32>,
-    /// The group meets another moving cluster.
+    /// Per locked cluster (by its root): it meets another moving cluster at
+    /// least as large.
     jolted: Vec<AtomicBool>,
     /// By sorted position: the grain, in a moving cluster, is hit by a loose
-    /// grain, or lies within `LOOSENED_DIAMETERS` of one that is.
+    /// grain or a smaller cluster, or lies within `LOOSENED_DIAMETERS` of one that is.
     loosened: Vec<AtomicBool>,
+    /// By sorted position: the grain is awake but moves along with the
+    /// clusters of its group, so it stops when they do.
+    rides: Vec<AtomicBool>,
+}
+
+/// The groups the hits are looked for in, made before the sweep.
+#[derive(Clone, Copy)]
+pub(crate) struct Groups<'a> {
+    /// Touching grains, awake ones included.
+    pub touching: &'a JoinSets,
+    /// Per touching group: some grain of it stands on a wall.
+    pub grounded: &'a [AtomicBool],
+    /// Per touching group: the first falling grain, or `u32::MAX`.
+    pub lead: &'a [AtomicU32],
+    /// Locked clusters, and the number of falling grains in each.
+    pub locked: &'a JoinSets,
+    pub sizes: &'a [AtomicU32],
 }
 
 /// A loose grain that hits a moving cluster frees the members within this
@@ -42,6 +60,10 @@ impl ClusterHits {
         self.loosened[k].load(Relaxed)
     }
 
+    pub fn rides(&self, k: usize) -> bool {
+        self.rides[k].load(Relaxed)
+    }
+
     fn stop(&self, root: u32, t: f32) {
         self.stopped_at[root as usize].fetch_min(t.max(0.0).to_bits(), Relaxed);
     }
@@ -51,21 +73,20 @@ impl ClusterHits {
     }
 
     /// Sweep every moving cluster along its path. `FALLING` grains move by
-    /// their `disp`; `lead` gives each group's falling velocity (a sorted
-    /// position, or `u32::MAX`). Awake grains that touch the group and move
+    /// their `disp`. Awake grains that touch the group and move
     /// along with it (within `wake_speed`) count as part of it, so a block
     /// riding on loose grains stops when they do. What stops a group: a wall,
     /// a sleeping grain at rest, or an awake grain of a group that is
     /// `grounded` (it cannot give way). Every result is a minimum or a set, so
     /// it does not depend on threads.
-    pub fn find(
-        &mut self,
-        partition: &RegionPartition,
-        touching: &JoinSets,
-        grounded: &[AtomicBool],
-        lead: &[AtomicU32],
-        params: &SphereParams,
-    ) {
+    pub fn find(&mut self, partition: &RegionPartition, groups: Groups, params: &SphereParams) {
+        let Groups {
+            touching,
+            grounded,
+            lead,
+            locked,
+            sizes,
+        } = groups;
         let sorted = partition.sorted();
         self.stopped_at
             .resize_with(sorted.len(), AtomicU32::default);
@@ -80,6 +101,9 @@ impl ClusterHits {
         self.loosened
             .par_iter_mut()
             .for_each(|t| *t.get_mut() = false);
+
+        self.rides.resize_with(sorted.len(), AtomicBool::default);
+        self.rides.par_iter_mut().for_each(|t| *t.get_mut() = false);
 
         let wake = params.sleep.wake_speed;
         let near = |a: [i32; 3], b: [i32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() <= wake);
@@ -104,6 +128,9 @@ impl ClusterHits {
             .filter_map(|k| {
                 let group = carried(k)?;
                 let r = &sorted[k];
+                if r.flags & ASLEEP == 0 {
+                    self.rides[k].store(true, Relaxed);
+                }
                 for a in 0..3 {
                     if group[a] == 0 {
                         continue;
@@ -179,7 +206,15 @@ impl ClusterHits {
                             if solid {
                                 self.stop(root, t);
                             } else if asleep {
-                                self.jolt(root);
+                                let (a, b) = (locked.root(i as u32), locked.root(j as u32));
+                                let size = |root: u32| sizes[root as usize].load(Relaxed);
+                                // The smaller one comes apart. `j`'s cluster is judged
+                                // when the pair is seen from the other side.
+                                if size(a) <= size(b) {
+                                    self.jolt(a);
+                                } else {
+                                    self.loosen_around(partition, i, i64::from(params.diameter));
+                                }
                             } else {
                                 self.loosen_around(partition, i, size);
                             }

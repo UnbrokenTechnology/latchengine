@@ -1,8 +1,8 @@
 //! Locked sleeping: sleeping grains that touch move as one body.
 
-use super::cluster_hits::ClusterHits;
+use super::cluster_hits::{ClusterHits, Groups};
 use super::floor_contact::stands_on_wall;
-use super::grain_record::{GrainRecord, ASLEEP, FALLING, LANDING};
+use super::grain_record::{GrainRecord, AIRBORNE, ASLEEP, FALLING, LANDING};
 use super::join_sets::JoinSets;
 use super::locked_cluster::LockedCluster;
 use super::region_partition::RegionPartition;
@@ -21,10 +21,15 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 /// - **Unlock**: when a moving cluster meets something solid (a wall, or a
 ///   grain that stands on one, directly or through others), it moves up to it
 ///   as one body, loses its velocity (contacts here have no bounce) and all
-///   its grains wake. When it meets another moving cluster, all grains of
-///   both wake with the velocity they have. A loose grain in flight that hits
-///   it wakes the members within two diameters of the one it hits; the rest
-///   stays locked and is not slowed. The solver takes over from there.
+///   its grains wake. Awake grains that touch it and move along with it are
+///   part of the block and stop too. When two moving clusters meet, all grains of the smaller
+///   one (of both, if equal) wake with the velocity they have. A loose grain
+///   in flight or a smaller cluster that hits a cluster wakes the members
+///   within two diameters of the one it hits; the rest stays locked and is
+///   not slowed. The solver takes over from there.
+///
+/// Awake grains of a group in flight are marked `AIRBORNE`: the solver does
+/// not brake them, so they keep pace with the clusters they touch.
 ///
 /// Everything is a function of the grains' stored state and the parameters,
 /// so a saved tick replays. Scratch is kept only to reuse its memory.
@@ -58,8 +63,8 @@ impl LockedSleep {
             .saturating_add(params.sleep.rest_overlap.max(0))
     }
 
-    /// Mark the sleeping grains that move this tick (`FALLING`, with their
-    /// displacement) and unlock the clusters that hit something.
+    /// Mark the grains in flight, and the sleeping ones that move this tick
+    /// (`FALLING`, with their displacement), and unlock the clusters that hit something.
     pub fn plan(&mut self, partition: &mut RegionPartition, params: &SphereParams) -> LockedMotion {
         let grains = partition.sorted().len();
         link_touching(
@@ -75,45 +80,69 @@ impl LockedSleep {
             .par_iter_mut()
             .for_each(|v| *v.get_mut() = u32::MAX);
 
-        let (touching, grounded, lead) = (&self.touching, &self.grounded, &self.lead);
+        self.cluster_grains.resize_with(grains, AtomicU32::default);
+        self.cluster_grains
+            .par_iter_mut()
+            .for_each(|v| *v.get_mut() = 0);
+
+        let groups = Groups {
+            touching: &self.touching,
+            grounded: &self.grounded,
+            lead: &self.lead,
+            locked: &self.locked,
+            sizes: &self.cluster_grains,
+        };
+        let touching = groups.touching;
         let falling = partition
             .sorted_mut()
             .par_iter_mut()
             .enumerate()
-            .filter(|(k, r)| {
-                let root = touching.root(*k as u32);
-                let moves = r.motion.vel != [0; 3] || !grounded[root as usize].load(Relaxed);
-                r.flags & ASLEEP != 0 && moves && params.gravity != [0; 3]
-            })
-            .map(|(k, r)| {
+            .filter_map(|(k, r)| {
+                let root = touching.root(k as u32) as usize;
+                let held = params.gravity == [0; 3] || groups.grounded[root].load(Relaxed);
+                if !held {
+                    r.flags |= AIRBORNE;
+                }
+                if r.flags & ASLEEP == 0
+                    || params.gravity == [0; 3]
+                    || (held && r.motion.vel == [0; 3])
+                {
+                    return None;
+                }
                 r.flags |= FALLING;
                 set_disp(r, fall_step(r.motion.vel, params.gravity).map(i32::from));
-                lead[touching.root(k as u32) as usize].fetch_min(k as u32, Relaxed);
+                groups.lead[root].fetch_min(k as u32, Relaxed);
+                groups.sizes[groups.locked.root(k as u32) as usize].fetch_add(1, Relaxed);
+                Some(())
             })
             .count();
         if falling == 0 {
             return LockedMotion::default();
         }
 
-        self.hits.find(partition, touching, grounded, lead, params);
+        self.hits.find(partition, groups, params);
         let hits = &self.hits;
         let unlocked = partition
             .sorted_mut()
             .par_iter_mut()
             .enumerate()
-            .filter(|(_, r)| r.flags & FALLING != 0)
             .filter_map(|(k, r)| {
-                let root = touching.root(k as u32);
-                if let Some(t) = hits.stopped_at(root) {
-                    r.flags |= LANDING;
+                let was_locked = r.flags & FALLING != 0;
+                if !was_locked && !hits.rides(k) {
+                    return None;
+                }
+                if let Some(t) = hits.stopped_at(touching.root(k as u32)) {
+                    r.flags = ASLEEP | FALLING | LANDING;
                     set_disp(r, r.disp.map(|d| (d as f32 * t) as i32));
-                } else if hits.jolted(root) || hits.loosened(k) {
-                    r.flags = 0;
+                } else if was_locked
+                    && (hits.jolted(groups.locked.root(k as u32)) || hits.loosened(k))
+                {
+                    r.flags = AIRBORNE;
                     r.motion.rest = 0;
                 } else {
                     return None;
                 }
-                Some(())
+                was_locked.then_some(())
             })
             .count();
         LockedMotion {
