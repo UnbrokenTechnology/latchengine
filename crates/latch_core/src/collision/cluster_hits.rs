@@ -58,14 +58,28 @@ impl ClusterHits {
     /// a sleeping grain at rest, or an awake grain of a group that is
     /// `grounded` (it cannot give way). Every result is a minimum or a set, so
     /// it does not depend on threads.
-    pub fn find(&mut self, partition: &RegionPartition, touching: &JoinSets, grounded: &[AtomicBool], lead: &[AtomicU32], params: &SphereParams) {
+    pub fn find(
+        &mut self,
+        partition: &RegionPartition,
+        touching: &JoinSets,
+        grounded: &[AtomicBool],
+        lead: &[AtomicU32],
+        params: &SphereParams,
+    ) {
         let sorted = partition.sorted();
-        self.stopped_at.resize_with(sorted.len(), AtomicU32::default);
-        self.stopped_at.par_iter_mut().for_each(|t| *t.get_mut() = NEVER);
+        self.stopped_at
+            .resize_with(sorted.len(), AtomicU32::default);
+        self.stopped_at
+            .par_iter_mut()
+            .for_each(|t| *t.get_mut() = NEVER);
         self.jolted.resize_with(sorted.len(), AtomicBool::default);
-        self.jolted.par_iter_mut().for_each(|t| *t.get_mut() = false);
+        self.jolted
+            .par_iter_mut()
+            .for_each(|t| *t.get_mut() = false);
         self.loosened.resize_with(sorted.len(), AtomicBool::default);
-        self.loosened.par_iter_mut().for_each(|t| *t.get_mut() = false);
+        self.loosened
+            .par_iter_mut()
+            .for_each(|t| *t.get_mut() = false);
 
         let wake = params.sleep.wake_speed;
         let near = |a: [i32; 3], b: [i32; 3]| (0..3).all(|k| (a[k] - b[k]).abs() <= wake);
@@ -95,8 +109,17 @@ impl ClusterHits {
                         continue;
                     }
                     let (p, d) = (i64::from(r.motion.pos[a]), i64::from(r.disp[a]));
-                    let (lo, hi) = (i64::from(params.walls.min[a]), i64::from(params.walls.max[a]));
-                    let gap = if d < 0 && p + d < lo { p - lo } else if d > 0 && p + d > hi { hi - p } else { continue };
+                    let (lo, hi) = (
+                        i64::from(params.walls.min[a]),
+                        i64::from(params.walls.max[a]),
+                    );
+                    let gap = if d < 0 && p + d < lo {
+                        p - lo
+                    } else if d > 0 && p + d > hi {
+                        hi - p
+                    } else {
+                        continue;
+                    };
                     self.stop(touching.root(k as u32), gap.max(0) as f32 / d.abs() as f32);
                 }
                 Some(Sweep::of(r))
@@ -105,54 +128,65 @@ impl ClusterHits {
         let Some(sweep) = sweep else { return };
 
         let reach = params.diameter;
-        sorted.par_iter().enumerate().with_min_len(256).for_each(|(j, other)| {
-            // Displacement of the moving groups as seen from `other`.
-            let rel_lo = [0, 1, 2].map(|a| sweep.slowest[a] - other.disp[a]);
-            let rel_hi = [0, 1, 2].map(|a| sweep.fastest[a] - other.disp[a]);
-            let asleep = other.flags & ASLEEP != 0;
-            let tolerance = if asleep { 0 } else { wake };
-            let with_all = (0..3).all(|a| rel_lo[a] >= -tolerance && rel_hi[a] <= tolerance);
-            if with_all || !sweep.reaches(other, reach) {
-                return;
-            }
-            let solid = if asleep {
-                other.flags & FALLING == 0
-            } else {
-                grounded[touching.root(j as u32) as usize].load(Relaxed)
-            };
-            // Start points from which a grain moving by `rel_lo..=rel_hi` can come within reach.
-            let size = i64::from(params.diameter);
-            let cell = |a: usize, v: i64| {
-                partition.grid().relative_axis((i64::from(other.motion.pos[a]) + v).div_euclid(size), a)
-            };
-            let lo = [0, 1, 2].map(|a| cell(a, -i64::from(rel_hi[a].max(0)) - size));
-            let hi = [0, 1, 2].map(|a| cell(a, -i64::from(rel_lo[a].min(0)) + size));
-            for y in lo[1]..=hi[1] {
-                for z in lo[2]..=hi[2] {
-                    partition.for_each_in_row([y, z], lo[0], hi[0], |i| {
-                        let mover = &sorted[i];
-                        if i == j || (!solid && mover.flags & FALLING == 0) || carried(i).is_none() {
-                            return;
-                        }
-                        let r = offset(mover.motion.pos, other.motion.pos);
-                        let rel = [0, 1, 2].map(|a| mover.disp[a] - other.disp[a]);
-                        let q = rel.map(|v| v as f32);
-                        if dot(r, q) >= 0.0 || (!asleep && near(mover.disp, other.disp)) {
-                            return;
-                        }
-                        let Some((t, _)) = first_touch(r, q, reach as f32) else { return };
-                        let root = touching.root(i as u32);
-                        if solid {
-                            self.stop(root, t);
-                        } else if asleep {
-                            self.jolt(root);
-                        } else {
-                            self.loosen_around(partition, i, size);
-                        }
-                    });
+        sorted
+            .par_iter()
+            .enumerate()
+            .with_min_len(256)
+            .for_each(|(j, other)| {
+                // Displacement of the moving groups as seen from `other`.
+                let rel_lo = [0, 1, 2].map(|a| sweep.slowest[a] - other.disp[a]);
+                let rel_hi = [0, 1, 2].map(|a| sweep.fastest[a] - other.disp[a]);
+                let asleep = other.flags & ASLEEP != 0;
+                let tolerance = if asleep { 0 } else { wake };
+                let with_all = (0..3).all(|a| rel_lo[a] >= -tolerance && rel_hi[a] <= tolerance);
+                if with_all || !sweep.reaches(other, reach) {
+                    return;
                 }
-            }
-        });
+                let solid = if asleep {
+                    other.flags & FALLING == 0
+                } else {
+                    grounded[touching.root(j as u32) as usize].load(Relaxed)
+                };
+                // Start points from which a grain moving by `rel_lo..=rel_hi` can come within reach.
+                let size = i64::from(params.diameter);
+                let cell = |a: usize, v: i64| {
+                    partition
+                        .grid()
+                        .relative_axis((i64::from(other.motion.pos[a]) + v).div_euclid(size), a)
+                };
+                let lo = [0, 1, 2].map(|a| cell(a, -i64::from(rel_hi[a].max(0)) - size));
+                let hi = [0, 1, 2].map(|a| cell(a, -i64::from(rel_lo[a].min(0)) + size));
+                for y in lo[1]..=hi[1] {
+                    for z in lo[2]..=hi[2] {
+                        partition.for_each_in_row([y, z], lo[0], hi[0], |i| {
+                            let mover = &sorted[i];
+                            if i == j
+                                || (!solid && mover.flags & FALLING == 0)
+                                || carried(i).is_none()
+                            {
+                                return;
+                            }
+                            let r = offset(mover.motion.pos, other.motion.pos);
+                            let rel = [0, 1, 2].map(|a| mover.disp[a] - other.disp[a]);
+                            let q = rel.map(|v| v as f32);
+                            if dot(r, q) >= 0.0 || (!asleep && near(mover.disp, other.disp)) {
+                                return;
+                            }
+                            let Some((t, _)) = first_touch(r, q, reach as f32) else {
+                                return;
+                            };
+                            let root = touching.root(i as u32);
+                            if solid {
+                                self.stop(root, t);
+                            } else if asleep {
+                                self.jolt(root);
+                            } else {
+                                self.loosen_around(partition, i, size);
+                            }
+                        });
+                    }
+                }
+            });
     }
 
     /// Mark the falling grains within `LOOSENED_DIAMETERS` of sorted grain `hit`.
@@ -164,7 +198,8 @@ impl ClusterHits {
         for y in base[1] - reach..=base[1] + reach {
             for z in base[2] - reach..=base[2] + reach {
                 partition.for_each_in_row([y, z], base[0] - reach, base[0] + reach, |k| {
-                    let apart = [0, 1, 2].map(|a| i64::from(sorted[k].motion.pos[a]) - i64::from(me.motion.pos[a]));
+                    let apart = [0, 1, 2]
+                        .map(|a| i64::from(sorted[k].motion.pos[a]) - i64::from(me.motion.pos[a]));
                     let dist_sq: i64 = apart.iter().map(|v| v * v).sum();
                     if sorted[k].flags & FALLING != 0 && dist_sq <= (reach * diameter).pow(2) {
                         self.loosened[k].store(true, Relaxed);

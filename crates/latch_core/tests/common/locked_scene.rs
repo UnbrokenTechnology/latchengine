@@ -1,7 +1,9 @@
 //! Piles that sleep as one locked body, and measurements on them.
 
 use super::limits_scene::params_for;
-use super::sand_scene::{spawn_jittered, states_by_entity, world_with_rows_per_page, Pos, Sand, Vel, DIAMETER};
+use super::sand_scene::{
+    spawn_jittered, states_by_entity, world_with_rows_per_page, Pos, Sand, Vel, DIAMETER,
+};
 use super::sim_tick::run_tick;
 use latch_core::collision::{measure_penetration, RegionResolver, ResolverConfig};
 use latch_core::ecs::World;
@@ -24,7 +26,12 @@ pub fn locked_small_regions() -> ResolverConfig {
 }
 
 /// A jittered pile, run until every grain sleeps (at most `limit` ticks).
-pub fn sleeping_pile(cols: usize, layers: usize, config: ResolverConfig, limit: usize) -> (World, RegionResolver) {
+pub fn sleeping_pile(
+    cols: usize,
+    layers: usize,
+    config: ResolverConfig,
+    limit: usize,
+) -> (World, RegionResolver) {
     let grains = cols * cols * layers;
     let mut world = world_with_rows_per_page(1 << 9);
     let half_width = spawn_jittered(&mut world, grains, cols, 300);

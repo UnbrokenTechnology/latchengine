@@ -53,17 +53,27 @@ pub(crate) struct LockedMotion {
 impl LockedSleep {
     /// Centre distance up to which two grains count as touching.
     pub fn touch(params: &SphereParams) -> i32 {
-        params.diameter.saturating_add(params.sleep.rest_overlap.max(0))
+        params
+            .diameter
+            .saturating_add(params.sleep.rest_overlap.max(0))
     }
 
     /// Mark the sleeping grains that move this tick (`FALLING`, with their
     /// displacement) and unlock the clusters that hit something.
     pub fn plan(&mut self, partition: &mut RegionPartition, params: &SphereParams) -> LockedMotion {
         let grains = partition.sorted().len();
-        link_touching(partition, i64::from(Self::touch(params)), params.diameter, &mut self.touching, &mut self.locked);
+        link_touching(
+            partition,
+            i64::from(Self::touch(params)),
+            params.diameter,
+            &mut self.touching,
+            &mut self.locked,
+        );
         self.find_grounded(partition.sorted(), params);
         self.lead.resize_with(grains, AtomicU32::default);
-        self.lead.par_iter_mut().for_each(|v| *v.get_mut() = u32::MAX);
+        self.lead
+            .par_iter_mut()
+            .for_each(|v| *v.get_mut() = u32::MAX);
 
         let (touching, grounded, lead) = (&self.touching, &self.grounded, &self.lead);
         let falling = partition
@@ -106,12 +116,17 @@ impl LockedSleep {
                 Some(())
             })
             .count();
-        LockedMotion { falling: falling - unlocked, unlocked }
+        LockedMotion {
+            falling: falling - unlocked,
+            unlocked,
+        }
     }
 
     fn find_grounded(&mut self, sorted: &[GrainRecord], params: &SphereParams) {
         self.grounded.resize_with(sorted.len(), AtomicBool::default);
-        self.grounded.par_iter_mut().for_each(|g| *g.get_mut() = false);
+        self.grounded
+            .par_iter_mut()
+            .for_each(|g| *g.get_mut() = false);
         let slack = params.sleep.rest_overlap.max(0);
         let (touching, grounded) = (&self.touching, &self.grounded);
         sorted.par_iter().enumerate().for_each(|(k, r)| {
@@ -124,18 +139,32 @@ impl LockedSleep {
     /// The clusters that stay locked through this tick, by ascending key,
     /// and the touching group (root) of each. `key_of` names the grain in a
     /// storage row. Call after [`plan`](Self::plan) and after waking grains.
-    pub fn clusters(&mut self, partition: &RegionPartition, key_of: impl Fn(u32) -> u64 + Sync) -> Vec<(LockedCluster, u32)> {
+    pub fn clusters(
+        &mut self,
+        partition: &RegionPartition,
+        key_of: impl Fn(u32) -> u64 + Sync,
+    ) -> Vec<(LockedCluster, u32)> {
         let sorted = partition.sorted();
-        self.cluster_grains.resize_with(sorted.len(), AtomicU32::default);
-        self.cluster_grains.par_iter_mut().for_each(|v| *v.get_mut() = 0);
-        self.cluster_key.resize_with(sorted.len(), AtomicU64::default);
-        self.cluster_key.par_iter_mut().for_each(|v| *v.get_mut() = u64::MAX);
+        self.cluster_grains
+            .resize_with(sorted.len(), AtomicU32::default);
+        self.cluster_grains
+            .par_iter_mut()
+            .for_each(|v| *v.get_mut() = 0);
+        self.cluster_key
+            .resize_with(sorted.len(), AtomicU64::default);
+        self.cluster_key
+            .par_iter_mut()
+            .for_each(|v| *v.get_mut() = u64::MAX);
         let (grains, keys, locked) = (&self.cluster_grains, &self.cluster_key, &self.locked);
-        sorted.par_iter().enumerate().filter(|(_, r)| stays_locked(r)).for_each(|(k, r)| {
-            let root = locked.root(k as u32) as usize;
-            grains[root].fetch_add(1, Relaxed);
-            keys[root].fetch_min(key_of(r.row), Relaxed);
-        });
+        sorted
+            .par_iter()
+            .enumerate()
+            .filter(|(_, r)| stays_locked(r))
+            .for_each(|(k, r)| {
+                let root = locked.root(k as u32) as usize;
+                grains[root].fetch_add(1, Relaxed);
+                keys[root].fetch_min(key_of(r.row), Relaxed);
+            });
         let mut out: Vec<(LockedCluster, u32)> = (0..sorted.len())
             .into_par_iter()
             .filter(|&root| grains[root].load(Relaxed) > 0)
@@ -177,22 +206,37 @@ fn stays_locked(record: &GrainRecord) -> bool {
 /// Velocity of the cluster whose root is `root` (the root itself may have
 /// been woken, but only in a cluster at rest).
 fn shared_velocity(root: &GrainRecord) -> [i16; 3] {
-    if root.flags & FALLING != 0 { root.disp.map(|d| d as i16) } else { [0; 3] }
+    if root.flags & FALLING != 0 {
+        root.disp.map(|d| d as i16)
+    } else {
+        [0; 3]
+    }
 }
 
 /// End of the tick for a grain that slept through it: moved with its
 /// cluster, or where it was.
 pub(crate) fn locked_motion(record: &GrainRecord, walls: &super::BoxWalls) -> super::GrainMotion {
     if record.flags & FALLING == 0 {
-        return super::GrainMotion { vel: [0; 3], ..record.motion };
+        return super::GrainMotion {
+            vel: [0; 3],
+            ..record.motion
+        };
     }
     let pos = [0, 1, 2].map(|a| {
         let end = i64::from(record.motion.pos[a]) + i64::from(record.disp[a]);
         end.clamp(i64::from(walls.min[a]), i64::from(walls.max[a])) as i32
     });
     if record.flags & LANDING != 0 {
-        super::GrainMotion { pos, vel: [0; 3], rest: 0 }
+        super::GrainMotion {
+            pos,
+            vel: [0; 3],
+            rest: 0,
+        }
     } else {
-        super::GrainMotion { pos, vel: record.disp.map(|d| d as i16), rest: record.motion.rest }
+        super::GrainMotion {
+            pos,
+            vel: record.disp.map(|d| d as i16),
+            rest: record.motion.rest,
+        }
     }
 }
