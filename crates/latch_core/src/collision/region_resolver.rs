@@ -12,8 +12,12 @@ use super::wake_boxes::{changed_wall_boxes, wake_in_boxes};
 use super::wake_marks::WakeMarks;
 use super::wake_propagation::propagate_wake;
 use super::grain_record::ASLEEP;
-use super::{BoxWalls, GrainComponents, GrainMotion, ResolverConfig, ResolverError, ResolverStats, SphereParams};
-use crate::ecs::{ArchetypeStorage, Component, World};
+use super::grain_record::LANDING;
+use super::locked_cruise::LockedCruise;
+use super::locked_sleep::{locked_motion, LockedMotion, LockedSleep};
+use super::{BoxWalls, GrainComponents, GrainMotion, LockedCluster, ResolverConfig, ResolverError, ResolverStats, SphereParams};
+use crate::ecs::{ArchetypeStorage, Component, EntityId, PagedSlices, World};
+use crate::scheduler::Key;
 use rayon::prelude::*;
 use std::sync::Mutex;
 
@@ -39,6 +43,10 @@ pub struct RegionResolver {
     marks: WakeMarks,
     /// Boxes in which sleeping grains wake next tick.
     wake_boxes: Vec<BoxWalls>,
+    locked: LockedSleep,
+    cruise: LockedCruise,
+    /// Locked clusters after the last tick (last archetype), by ascending key.
+    clusters: Vec<LockedCluster>,
 }
 
 impl RegionResolver {
@@ -53,6 +61,9 @@ impl RegionResolver {
             buffers: Vec::new(),
             marks: WakeMarks::default(),
             wake_boxes: Vec::new(),
+            locked: LockedSleep::default(),
+            cruise: LockedCruise::default(),
+            clusters: Vec::new(),
         }
     }
 
@@ -62,12 +73,25 @@ impl RegionResolver {
     pub fn set_params(&mut self, params: SphereParams) {
         let reach = self.params.diameter.saturating_add(self.params.contact_margin.max(0));
         self.wake_boxes.extend(changed_wall_boxes(&self.params.walls, &params.walls, reach));
+        if params != self.params {
+            self.cruise.forget();
+        }
         self.params = params;
+    }
+
+    /// The locked clusters after the last tick, by ascending key (of the last
+    /// archetype solved, if there are several). Empty unless
+    /// `ResolverConfig::lock_sleeping` is on. A cluster some of whose grains
+    /// were woken during the tick may already be in pieces; they are told
+    /// apart next tick.
+    pub fn locked_clusters(&self) -> &[LockedCluster] {
+        &self.clusters
     }
 
     /// Wake every sleeping grain whose centre is in `area` next tick, and the
     /// grains resting on them. Call it when something the resolver does not
-    /// see changes there (a grain despawned, a body moved).
+    /// see changes there (a grain despawned, a body moved). Grains of a moving
+    /// locked cluster are not woken: they rest on nothing.
     pub fn wake_box(&mut self, area: BoxWalls) {
         self.wake_boxes.push(area);
     }
@@ -114,17 +138,66 @@ impl RegionResolver {
         if rows == 0 {
             return Ok(ResolverStats::default());
         }
+        let lock = self.config.lock_sleeping && self.params.sleep.ticks > 0;
+        if lock && self.wake_boxes.is_empty() {
+            let tile_rows = self.config.writeback_tile_rows;
+            if let Some(falling) = self.cruise.run::<G>(storage, &self.params, tile_rows, &mut self.clusters)? {
+                let clusters = self.clusters.len();
+                return Ok(ResolverStats { grains: rows, asleep: rows, clusters, falling, ..ResolverStats::default() });
+            }
+        }
+        self.cruise.forget();
         snapshot_grains::<G>(storage, &self.params, &mut self.records)?;
-        let boxed = wake_in_boxes(&mut self.records, &self.wake_boxes, self.params.gravity);
-        self.partition.rebuild(&self.records, &self.config);
+        let (motion, boxed) = if lock {
+            self.partition.rebuild(&self.records, &self.config);
+            let motion = self.locked.plan(&mut self.partition, &self.params);
+            // After the plan: what falls as a block is not woken by a changed floor.
+            let boxed = wake_in_boxes(self.partition.sorted_mut(), &self.wake_boxes, self.params.gravity);
+            (motion, boxed)
+        } else {
+            let boxed = wake_in_boxes(&mut self.records, &self.wake_boxes, self.params.gravity);
+            self.partition.rebuild(&self.records, &self.config);
+            (LockedMotion::default(), boxed)
+        };
         let contact = i64::from(self.contact());
         let spread = propagate_wake(&mut self.partition, contact, self.params.gravity, self.params.diameter);
         self.bounds.rebuild(&self.partition, self.fast_speed());
         self.marks.reset(rows);
-        let mut stats = self.solve_regions();
-        stats.woken = boxed + spread + self.apply_wake_marks();
+        let mut stats = self.solve_regions(lock);
+        let marked = self.apply_wake_marks();
+        stats.woken = boxed + spread + marked;
+        if lock {
+            (stats.falling, stats.unlocked) = (motion.falling, motion.unlocked);
+            let undisturbed = stats.asleep == rows && stats.woken == 0 && stats.grain_solves == 0;
+            stats.clusters = self.find_clusters(storage, undisturbed)?;
+        }
         write_back::<G>(storage, &self.solved, self.partition.slot_of_row(), self.config.writeback_tile_rows)?;
         Ok(stats)
+    }
+
+    /// List the clusters that are locked after this tick; returns how many.
+    /// `undisturbed`: every grain slept through it, so the next tick may be
+    /// a cheap one.
+    fn find_clusters(&mut self, storage: &ArchetypeStorage, undisturbed: bool) -> Result<usize, ResolverError> {
+        self.clusters.clear();
+        if !self.partition.sorted().par_iter().any(|r| r.flags & ASLEEP != 0) {
+            return Ok(0);
+        }
+        let ids: PagedSlices<EntityId> = storage.entity_id_pages()?;
+        let keys = match storage.column(<Key as Component>::id()) {
+            Ok(column) => Some(column.pages_read_typed::<Key>()?),
+            Err(_) => None,
+        };
+        let key_of = |row: u32| match &keys {
+            Some(keys) => keys.get(row as usize).map_or(u64::MAX, |k| k.0),
+            None => ids.get(row as usize).map_or(u64::MAX, |&id| u64::from(id)),
+        };
+        let found = self.locked.clusters(&self.partition, key_of);
+        self.clusters.extend(found.iter().map(|(c, _)| *c));
+        if undisturbed {
+            self.cruise.learn(&self.partition, &self.locked, &found, &self.params);
+        }
+        Ok(found.len())
     }
 
     /// Speed above which a grain is handled as fast: the configured number
@@ -149,8 +222,9 @@ impl RegionResolver {
     }
 
     /// Solve every region into its own slice of `solved` (regions own
-    /// disjoint, consecutive runs of the sorted grains).
-    fn solve_regions(&mut self) -> ResolverStats {
+    /// disjoint, consecutive runs of the sorted grains). With `skip_asleep`, a
+    /// region whose grains all sleep is written without being loaded.
+    fn solve_regions(&mut self, skip_asleep: bool) -> ResolverStats {
         let workers = rayon::current_num_threads();
         self.buffers.resize_with(workers.max(self.buffers.len()), Default::default);
         let (contact, fast_speed, resting_speed) = (self.contact(), self.fast_speed(), self.resting_speed());
@@ -172,6 +246,16 @@ impl RegionResolver {
         let mut stats = jobs
             .into_par_iter()
             .map(|(region, out)| {
+                let records = &partition.sorted()[region.start..region.end];
+                if skip_asleep && records.iter().all(|r| r.flags & ASLEEP != 0) {
+                    let mut asleep = 0;
+                    for (slot, record) in out.iter_mut().zip(records) {
+                        *slot = locked_motion(record, &params.walls);
+                        asleep += usize::from(record.flags & LANDING == 0);
+                    }
+                    let largest_region = region.len();
+                    return ResolverStats { grains: region.len(), regions: 1, largest_region, asleep, ..ResolverStats::default() };
+                }
                 // Scratch only (cleared per region), so which worker's buffer
                 // is used cannot change the result.
                 let worker = rayon::current_thread_index().unwrap_or(0) % buffers.len();
@@ -180,7 +264,7 @@ impl RegionResolver {
                 let contacts = buffer.build_contacts(contact, params.diameter, fast_speed);
                 buffer.solve(params, iterations);
                 buffer.check_rest(params, marks);
-                let asleep = buffer.store(out, &params.walls, &params.sleep);
+                let asleep = buffer.store(records, out, &params.walls, &params.sleep);
                 ResolverStats {
                     grains: region.len(),
                     regions: 1,
@@ -188,6 +272,7 @@ impl RegionResolver {
                     halo_grains: halo,
                     largest_region: region.len(),
                     asleep,
+                    grain_solves: buffer.grain_solves,
                     ..ResolverStats::default()
                 }
             })

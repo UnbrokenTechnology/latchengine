@@ -1,0 +1,260 @@
+//! The cheap tick of a world in which every grain is locked.
+
+use super::floor_contact::stands_on_wall;
+use super::locked_cluster::LockedCluster;
+use super::locked_sleep::{fall_step, locked_motion, LockedSleep};
+use super::region_partition::RegionPartition;
+use super::{GrainComponents, GrainMotion, ResolverError, SphereParams};
+use crate::ecs::{ArchetypeStorage, Component};
+use rayon::prelude::*;
+use std::collections::HashMap;
+
+/// More groups than this are not worth comparing pair by pair.
+const MAX_GROUPS: usize = 64;
+
+/// Grains that touch, as one box with one velocity.
+#[derive(Clone, Copy, Debug)]
+struct Group {
+    lo: [i32; 3],
+    hi: [i32; 3],
+    velocity: [i16; 3],
+}
+
+/// What the last tick left, when it left every grain locked and no two
+/// groups near each other: then the next tick needs no grid and no contact
+/// search. It only speeds up what the full tick would compute: the grains'
+/// stored state is compared with it first, and any difference (a rollback, a
+/// spawn, a grain moved by the game) falls back to the full tick.
+#[derive(Default)]
+pub(crate) struct LockedCruise {
+    valid: bool,
+    groups: Vec<Group>,
+    /// By storage row: position, and index into `groups`.
+    rows: Vec<([i32; 3], u32)>,
+    /// Group of each cluster in the resolver's list.
+    cluster_group: Vec<u32>,
+}
+
+impl LockedCruise {
+    pub fn forget(&mut self) {
+        self.valid = false;
+    }
+
+    /// Remember the state a full tick left: every grain slept through it.
+    pub fn learn(
+        &mut self,
+        partition: &RegionPartition,
+        locked: &LockedSleep,
+        clusters: &[(LockedCluster, u32)],
+        params: &SphereParams,
+    ) {
+        self.valid = false;
+        self.groups.clear();
+        self.cluster_group.clear();
+        let mut group_of_root = HashMap::new();
+        for (cluster, root) in clusters {
+            let next = self.groups.len() as u32;
+            let group = *group_of_root.entry(*root).or_insert(next);
+            if group == next {
+                if self.groups.len() == MAX_GROUPS {
+                    return;
+                }
+                self.groups.push(Group {
+                    lo: [i32::MAX; 3],
+                    hi: [i32::MIN; 3],
+                    velocity: cluster.velocity,
+                });
+            } else if self.groups[group as usize].velocity != cluster.velocity {
+                return;
+            }
+            self.cluster_group.push(group);
+        }
+        let sorted = partition.sorted();
+        if sorted.iter().any(|r| r.motion.rest != params.sleep.ticks) {
+            return;
+        }
+        self.rows.resize(sorted.len(), ([0; 3], 0));
+        self.rows
+            .par_iter_mut()
+            .zip(partition.slot_of_row())
+            .for_each(|(row, &slot)| {
+                let pos = locked_motion(&sorted[slot as usize], &params.walls).pos;
+                *row = (pos, group_of_root[&locked.group_of(slot as usize)]);
+            });
+        let empty = || vec![([i32::MAX; 3], [i32::MIN; 3]); self.groups.len()];
+        let boxes = self
+            .rows
+            .par_chunks(16_384)
+            .fold(empty, |mut boxes, rows| {
+                for (pos, group) in rows {
+                    let b = &mut boxes[*group as usize];
+                    *b = grow(*b, (*pos, *pos));
+                }
+                boxes
+            })
+            .reduce(empty, |a, b| {
+                a.into_iter().zip(b).map(|(a, b)| grow(a, b)).collect()
+            });
+        for (group, (lo, hi)) in self.groups.iter_mut().zip(boxes) {
+            (group.lo, group.hi) = (lo, hi);
+        }
+        self.valid = true;
+    }
+
+    /// Run the tick if every grain stays locked through it. Returns the
+    /// number of grains in moving clusters, or `None` (nothing written that
+    /// the full tick does not overwrite) if the full tick has to run.
+    pub fn run<G: GrainComponents>(
+        &mut self,
+        storage: &mut ArchetypeStorage,
+        params: &SphereParams,
+        tile_rows: usize,
+        clusters: &mut [LockedCluster],
+    ) -> Result<Option<usize>, ResolverError> {
+        if !self.valid || self.rows.len() != storage.entity_count() {
+            return Ok(None);
+        }
+        let Some(steps) = self.steps(params) else {
+            return Ok(None);
+        };
+        if !self.matches::<G>(storage, params)? {
+            return Ok(None);
+        }
+        let rest = params.sleep.ticks;
+        let (pos_col, vel_col) = storage.columns_mut_pair(
+            <G::Position as Component>::id(),
+            <G::Velocity as Component>::id(),
+        )?;
+        let pos_tiles = pos_col
+            .pages_write_typed::<G::Position>()?
+            .into_tiles(tile_rows);
+        let vel_tiles = vel_col
+            .pages_write_typed::<G::Velocity>()?
+            .into_tiles(tile_rows);
+        let mut tail = self.rows.as_mut_slice();
+        let mut tiles = Vec::with_capacity(pos_tiles.len());
+        for (pos, vel) in pos_tiles.into_iter().zip(vel_tiles) {
+            let (rows, after) = tail.split_at_mut(pos.rows.len());
+            tiles.push((rows, pos, vel));
+            tail = after;
+        }
+        let falling = tiles
+            .into_par_iter()
+            .map(|(rows, pos_tile, vel_tile)| {
+                let mut falling = 0;
+                for (((at, group), pos), vel) in rows
+                    .iter_mut()
+                    .zip(pos_tile.rows.iter_mut())
+                    .zip(vel_tile.rows.iter_mut())
+                {
+                    let step = steps[*group as usize];
+                    *at = [0, 1, 2].map(|a| at[a] + i32::from(step[a]));
+                    falling += usize::from(step != [0; 3]);
+                    (*pos, *vel) = G::store(GrainMotion {
+                        pos: *at,
+                        vel: step,
+                        rest,
+                    });
+                }
+                falling
+            })
+            .sum();
+        for (group, step) in self.groups.iter_mut().zip(&steps) {
+            group.velocity = *step;
+            (group.lo, group.hi) = moved(group, *step);
+        }
+        for (cluster, group) in clusters.iter_mut().zip(&self.cluster_group) {
+            cluster.velocity = steps[*group as usize];
+        }
+        Ok(Some(falling))
+    }
+
+    /// Each group's step this tick, or `None` if one of them may hit
+    /// something: a wall, or another group's box.
+    fn steps(&self, params: &SphereParams) -> Option<Vec<[i16; 3]>> {
+        let slack = params.sleep.rest_overlap.max(0);
+        let mut steps = Vec::with_capacity(self.groups.len());
+        for g in &self.groups {
+            let held = g.velocity == [0; 3] && stands_on_wall(g.lo, g.hi, params, slack);
+            if held || params.gravity == [0; 3] {
+                steps.push([0; 3]);
+                continue;
+            }
+            let step = fall_step(g.velocity, params.gravity);
+            let clear = (0..3).all(|a| {
+                let d = i64::from(step[a]);
+                d == 0
+                    || (i64::from(g.lo[a]) + d >= i64::from(params.walls.min[a])
+                        && i64::from(g.hi[a]) + d <= i64::from(params.walls.max[a]))
+            });
+            if !clear {
+                return None;
+            }
+            steps.push(step);
+        }
+        let reach = i64::from(LockedSleep::touch(params));
+        for (i, a) in self.groups.iter().enumerate() {
+            for (j, b) in self.groups.iter().enumerate().skip(i + 1) {
+                if steps[i] == steps[j] {
+                    continue;
+                }
+                let (a, b) = (swept(a, steps[i]), swept(b, steps[j]));
+                if (0..3).all(|k| {
+                    i64::from(a.0[k]) <= i64::from(b.1[k]) + reach
+                        && i64::from(b.0[k]) <= i64::from(a.1[k]) + reach
+                }) {
+                    return None;
+                }
+            }
+        }
+        Some(steps)
+    }
+
+    /// The current buffer holds exactly the state remembered.
+    fn matches<G: GrainComponents>(
+        &self,
+        storage: &ArchetypeStorage,
+        params: &SphereParams,
+    ) -> Result<bool, ResolverError> {
+        let positions = storage
+            .column(<G::Position as Component>::id())?
+            .pages_read_typed::<G::Position>()?;
+        let velocities = storage
+            .column(<G::Velocity as Component>::id())?
+            .pages_read_typed::<G::Velocity>()?;
+        Ok(self
+            .rows
+            .par_chunks(storage.rows_per_page())
+            .enumerate()
+            .all(|(page, rows)| {
+                let state = positions.pages()[page].iter().zip(velocities.pages()[page]);
+                rows.iter().zip(state).all(|((pos, group), (p, v))| {
+                    let vel = self.groups[*group as usize].velocity;
+                    G::load(*p, *v)
+                        == GrainMotion {
+                            pos: *pos,
+                            vel,
+                            rest: params.sleep.ticks,
+                        }
+                })
+            }))
+    }
+}
+
+type Corners = ([i32; 3], [i32; 3]);
+
+fn grow(a: Corners, b: Corners) -> Corners {
+    (
+        [0, 1, 2].map(|k| a.0[k].min(b.0[k])),
+        [0, 1, 2].map(|k| a.1[k].max(b.1[k])),
+    )
+}
+
+fn moved(g: &Group, step: [i16; 3]) -> Corners {
+    let by = |v: [i32; 3]| [0, 1, 2].map(|a| v[a] + i32::from(step[a]));
+    (by(g.lo), by(g.hi))
+}
+
+fn swept(g: &Group, step: [i16; 3]) -> Corners {
+    grow((g.lo, g.hi), moved(g, step))
+}

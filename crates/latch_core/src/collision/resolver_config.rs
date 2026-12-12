@@ -20,6 +20,10 @@ pub struct ResolverConfig {
     /// every region its path crosses, instead of deepening every halo
     /// around it. Capped so slow contacts stay within adjacent blocks.
     pub fast_cells: u32,
+    /// Locked sleeping (off by default): sleeping grains that touch form one
+    /// body that falls together when it loses its support, instead of each
+    /// grain waking and being solved. See `docs/locked-sleeping.md`.
+    pub lock_sleeping: bool,
 }
 
 impl Default for ResolverConfig {
@@ -31,6 +35,7 @@ impl Default for ResolverConfig {
             max_region_blocks: 4,
             writeback_tile_rows: 4_096,
             fast_cells: 2,
+            lock_sleeping: false,
         }
     }
 }

@@ -99,6 +99,24 @@ impl RegionPartition {
         base + lo..base + hi
     }
 
+    /// Visit the sorted positions of the grains in grid-relative cells
+    /// `x0..=x1` of the cell row at `[y, z]`, in ascending order.
+    pub fn for_each_in_row(&self, [y, z]: [i64; 2], x0: i64, x1: i64, mut visit: impl FnMut(usize)) {
+        let shift = self.grid.side().trailing_zeros();
+        let mask = (1i64 << shift) - 1;
+        let end = (self.grid.blocks()[0] as i64) << shift;
+        let (mut x, last) = (x0.max(0), x1.min(end - 1));
+        if y < 0 || z < 0 {
+            return;
+        }
+        while x <= last {
+            let stop = (x | mask).min(last);
+            let rank = |x: i64| self.grid.rank_in_block([x & mask, y & mask, z & mask].map(|v| v as usize));
+            self.cell_run([x >> shift, y >> shift, z >> shift], rank(x), rank(stop) + 1).for_each(&mut visit);
+            x = stop + 1;
+        }
+    }
+
     fn fit_grid(records: &[GrainRecord], block_shift: u32) -> BlockGrid {
         let (min_cell, max_cell) = records
             .par_iter()

@@ -42,7 +42,8 @@ impl RegionBuffer {
     /// contacts on end points. Each grain moves only itself, then is kept in
     /// its envelope and inside the walls. Velocity comes from the motion (see
     /// `velocity_from_motion`), plus any momentum the envelope held back;
-    /// friction acts in the last sweep; grains that touched are damped.
+    /// friction acts in the last sweep; grains that touched are damped, unless
+    /// their whole group is in flight (there is no ground to brake them).
     /// Halo grains keep their predicted paths.
     ///
     /// Sweeps alternate direction (symmetric Gauss-Seidel; the last one runs
@@ -79,7 +80,7 @@ impl RegionBuffer {
             }
         }
         for i in 0..self.own {
-            let damping = if self.touched[i] { params.linear_damping } else { 1.0 };
+            let damping = if self.touched[i] && !self.airborne[i] { params.linear_damping } else { 1.0 };
             let moved = velocity_from_motion(add(self.shift[i], self.off[i]), self.off[i]);
             self.vel[i] = add(moved, self.held_back[i]).map(|v| v * damping);
         }
@@ -92,6 +93,7 @@ impl RegionBuffer {
             off: self.off[j],
             fixed: self.asleep[j],
             halo: j >= self.own,
+            airborne: self.airborne[i] && self.airborne[j],
             faster: (self.speed[j], self.rows[j]) > (self.speed[i], self.rows[i]),
             rows: (self.rows[i], self.rows[j]),
         }
@@ -113,6 +115,7 @@ impl RegionBuffer {
     }
 
     fn relax(&mut self, i: usize, model: &ContactModel, params: &SphereParams, envelope: f32, backward: bool, last: bool) {
+        self.grain_solves += 1;
         let mut mover = self.mover(i);
         let range = self.list(i);
         let mut visit = |n: usize| {

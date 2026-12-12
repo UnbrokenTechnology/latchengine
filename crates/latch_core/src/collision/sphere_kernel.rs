@@ -26,11 +26,14 @@ pub(crate) struct Neighbour {
     /// Neighbour's start shift and displacement.
     pub shift: [f32; 3],
     pub off: [f32; 3],
-    /// The neighbour does not move this tick (asleep): the mover takes the
-    /// whole correction instead of half.
+    /// The neighbour's motion this tick is settled (asleep: it stays, or
+    /// moves with its locked cluster): the mover takes the whole correction
+    /// instead of half.
     pub fixed: bool,
     /// The neighbour belongs to another region (its path here is a guess).
     pub halo: bool,
+    /// Mover and neighbour are both in flight: nothing holds either of them.
+    pub airborne: bool,
     /// The neighbour moves faster than the mover this tick (ties broken by row).
     pub faster: bool,
     /// Storage rows of the mover and the neighbour, which pick the normal
@@ -110,10 +113,18 @@ pub(crate) fn separate_starts(mover: &mut Mover, nb: &Neighbour, model: &Contact
 /// than resting may be stopped anywhere along its predicted path by grains
 /// this region does not see, so against it the mover keeps clear of the
 /// nearest point of that whole path (its capsule), not of its predicted end.
+/// A sleeping neighbour's path is known, not guessed. Two grains in flight
+/// that move nearly alike keep doing so: the mover may follow the neighbour.
 #[inline]
 fn guessed_end(nb: &Neighbour, s: [f32; 3], mover_off: [f32; 3], model: &ContactModel) -> [f32; 3] {
-    if !nb.halo || dot(nb.off, nb.off) <= model.resting_sq {
+    if !nb.halo || nb.fixed || dot(nb.off, nb.off) <= model.resting_sq {
         return nb.off;
+    }
+    if nb.airborne {
+        let apart = sub(mover_off, nb.off);
+        if dot(apart, apart) <= model.resting_sq {
+            return nb.off;
+        }
     }
     // Mover's end relative to the neighbour's start, projected on its path.
     let end = add(s, mover_off);
