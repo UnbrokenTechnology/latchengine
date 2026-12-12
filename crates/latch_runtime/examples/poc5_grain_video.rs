@@ -5,11 +5,18 @@
 //   2. a fast grain fired into the settled pile, then into a grain wall
 //   3. the floor under the pile lowered: the pile wakes and falls
 //   4. a jittered pile, awake (it jiggles), then going to sleep
-//   5. (with --big N) a silo of N grains, floor removed, at its true speed
+//   5. (with --big N) a silo of N grains: settles, asleep, floor removed,
+//      falls and comes to rest again, at its true speed
 //
 // Run: cargo run --release -p latch_runtime --example poc5_grain_video -- --out DIR
 //      [--pour N] [--silo-cols N] [--jitter-cols N] [--jitter-layers N]
 //      [--wall-wide N] [--wall-tall N] [--big N] [--measure]
+//      [--big-hold-s S] [--big-drop H] [--big-max-s S] [--big-tail-s S]
+//      [--realtime-max-s S] [--speedup F[,F...]] [--scenes 1,2a,...]
+//
+// `--speedup 8` also writes DIR/take<k>_<scene>_8x.mp4, the same take with
+// the video clock 8 times faster. `--realtime-max-s` cuts the true-speed
+// video (the sped-up ones show the whole take).
 //
 // `--measure` only simulates and prints ms per tick (no drawing, no video).
 // Otherwise every scene becomes DIR/take<k>.mp4 (1920x1080, 60 fps, H.264
@@ -157,14 +164,68 @@ struct Take {
     /// Box edges in diameters.
     lines: Vec<[f32; 3]>,
     ticks: Vec<TickRecord>,
+    /// Snapshots in memory, or (with `spill`) only the tick being written.
     grains: Vec<[i16; 4]>,
+    /// Grains stored so far (in memory or in the spill file).
+    stored: usize,
+    /// Long takes keep their snapshots in this file instead of memory
+    /// (1M grains are 8 MB per tick).
+    spill: Option<(std::fs::File, PathBuf)>,
     /// Machine load average (1 min) when the take started.
     load: String,
 }
 
 impl Take {
     fn new(label: &str, camera: Camera, lines: Vec<[f32; 3]>) -> Self {
-        Self { label: label.to_string(), camera, lines, ticks: Vec::new(), grains: Vec::new(), load: load_average() }
+        Self {
+            label: label.to_string(),
+            camera,
+            lines,
+            ticks: Vec::new(),
+            grains: Vec::new(),
+            stored: 0,
+            spill: None,
+            load: load_average(),
+        }
+    }
+
+    /// Keep this take's snapshots in `path` (removed when the take is dropped).
+    fn spill_to(&mut self, path: PathBuf) {
+        let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&path).expect("cannot create snapshot file");
+        self.spill = Some((file, path));
+    }
+
+    /// Stores the snapshot appended to `grains` since `before`; returns its range.
+    fn commit(&mut self, before: usize) -> (usize, usize) {
+        let n = self.grains.len() - before;
+        let start = self.stored;
+        self.stored += n;
+        if let Some((file, _)) = self.spill.as_mut() {
+            file.write_all(bytemuck::cast_slice(&self.grains[before..])).expect("cannot write snapshot file");
+            self.grains.truncate(before);
+        }
+        (start, start + n)
+    }
+
+    /// The grains of `tick`, read into `buf` when spilled.
+    fn tick_grains<'a>(&'a self, tick: &TickRecord, buf: &'a mut Vec<[i16; 4]>) -> &'a [[i16; 4]] {
+        match &self.spill {
+            None => &self.grains[tick.start..tick.end],
+            Some((file, _)) => {
+                use std::os::unix::fs::FileExt;
+                buf.resize(tick.end - tick.start, [0; 4]);
+                file.read_exact_at(bytemuck::cast_slice_mut(buf), tick.start as u64 * 8).expect("cannot read snapshot file");
+                buf
+            }
+        }
+    }
+}
+
+impl Drop for Take {
+    fn drop(&mut self) {
+        if let Some((_, path)) = self.spill.take() {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
@@ -191,16 +252,10 @@ impl Sim {
         let ms = started.elapsed().as_secs_f64() * 1e3;
         self.tick += 1;
         if let Some(take) = take {
-            let start = take.grains.len();
+            let before = take.grains.len();
             self.snapshot(&mut take.grains);
-            take.ticks.push(TickRecord {
-                tick: self.tick,
-                ms,
-                grains: stats.grains,
-                asleep: stats.asleep,
-                start,
-                end: take.grains.len(),
-            });
+            let (start, end) = take.commit(before);
+            take.ticks.push(TickRecord { tick: self.tick, ms, grains: stats.grains, asleep: stats.asleep, start, end });
         }
         stats
     }
@@ -293,6 +348,18 @@ struct Options {
     emit_cols: usize,
     emit_height: i32,
     big: usize,
+    /// Big silo: video seconds shown asleep before the floor drops.
+    big_hold_s: f64,
+    /// Big silo: how far the floor drops, in silo heights.
+    big_drop: f64,
+    /// Big silo: stop after this many seconds of measured (true-speed) time.
+    big_max_s: f64,
+    /// Big silo: stop this many seconds after 90% are asleep again.
+    big_tail_s: f64,
+    /// Cut the true-speed video after this many seconds (0: no cut).
+    realtime_max_s: f64,
+    /// Extra sped-up videos of each take, e.g. 8 (video time = true time / 8).
+    speedups: Vec<f64>,
     measure: bool,
     /// Takes to measure or record ("1,2a,2b,3,4,5"); the silo of take 1 is
     /// simulated for 2a and 3 either way.
@@ -304,6 +371,7 @@ impl Options {
         let args: Vec<String> = std::env::args().collect();
         let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned();
         let number = |name: &str, default: usize| value(name).and_then(|v| v.parse().ok()).unwrap_or(default);
+        let float = |name: &str, default: f64| value(name).and_then(|v| v.parse().ok()).unwrap_or(default);
         Self {
             out: PathBuf::from(value("--out").unwrap_or_else(|| "poc5_video".into())),
             pour: number("--pour", 6_000),
@@ -315,6 +383,12 @@ impl Options {
             emit_cols: number("--emit-cols", 8),
             emit_height: number("--emit-height", 24) as i32,
             big: number("--big", 0),
+            big_hold_s: float("--big-hold-s", 5.0),
+            big_drop: float("--big-drop", 1.0),
+            big_max_s: float("--big-max-s", 180.0),
+            big_tail_s: float("--big-tail-s", 4.0),
+            realtime_max_s: float("--realtime-max-s", 0.0),
+            speedups: value("--speedup").map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect()).unwrap_or_default(),
             measure: args.iter().any(|a| a == "--measure"),
             scenes: value("--scenes").unwrap_or_else(|| "1,2a,2b,3,4,5".into()).split(',').map(str::to_string).collect(),
         }
@@ -471,10 +545,12 @@ fn jittered(opts: &Options) -> Take {
     take
 }
 
-/// Scene 5: a silo of touching grains (`grains`, a cube) left to fall
-/// asleep off camera, shown asleep for 12 ticks, then its floor drops
-/// (16 more ticks).
-fn big_silo(grains: usize) -> Take {
+/// Scene 5: a silo of touching grains (`grains`, a cube), recorded from its
+/// first tick: it settles and falls asleep, is shown asleep for
+/// `--big-hold-s`, then its floor drops `--big-drop` x its height. The take runs on
+/// until 90% are asleep again (plus `--big-tail-s`) or `--big-max-s` of
+/// measured time, whichever comes first. Snapshots go to `spill`.
+fn big_silo(grains: usize, opts: &Options, spill: PathBuf) -> Take {
     let cols = (grains as f64).cbrt().round() as usize;
     let layers = grains.div_ceil(cols * cols);
     let half_width = cols as i32 * D / 2;
@@ -488,26 +564,60 @@ fn big_silo(grains: usize) -> Take {
         }
     }
     let mut sim = Sim::new(world, sand_params(half_width));
-    let pre_roll = 40;
-    for _ in 0..pre_roll {
-        sim.step(None, |_| {});
-    }
-    let drop = 2 * layers as i32 * D;
+    let drop = (opts.big_drop * (layers as i32 * D) as f64) as i32;
     let n = cols * cols * layers;
-    let label = format!("5  Big silo ({}M grains): floor removed, true speed", n as f64 / 1e6);
+    let label = format!("5  Big silo ({} grains): settle, asleep, floor removed, fall, rest", thousands(n));
     let h = layers as f32;
-    let camera = Camera { target: [0.0, h * 0.35, 0.0], distance: h * 3.3, height: h * 0.3, yaw: 0.7, orbit: 0.04 };
+    // Frame the whole box, from the lowered floor to the silo top.
+    let f = opts.big_drop as f32;
+    let camera = Camera { target: [0.0, h * (1.0 - f) / 2.0, 0.0], distance: h * 2.1 * (1.0 + f), height: h * 0.3, yaw: 0.7, orbit: 0.04 };
     let mut take = Take::new(&label, camera, box_lines(half_width, -drop, layers as i32 * D));
-    for k in 0..28 {
-        sim.step(Some(&mut take), |sim| {
-            if k == 12 {
-                let mut params = *sim.resolver.params();
-                params.walls.min[1] -= drop;
-                sim.resolver.set_params(params);
-            }
-        });
+    take.spill_to(spill);
+    let budget = 1_000.0 / f64::from(TICK_RATE_HZ);
+    // Video seconds so far (each tick shows for max(1/60 s, its time)).
+    let video_s = |take: &Take| take.ticks.iter().map(|t| t.ms.max(budget)).sum::<f64>() / 1e3;
+    let report = |take: &Take, phase: &str| {
+        let t = take.ticks.last().unwrap();
+        println!("big silo {phase}: tick {} {:.1} ms asleep {} video {:.1} s load {}", t.tick, t.ms, t.asleep, video_s(take), load_average());
+    };
+    // Settle until 95% asleep (or 300 ticks), then hold.
+    let mut asleep_at = None;
+    loop {
+        let stats = sim.step(Some(&mut take), |_| {});
+        if take.ticks.len() % 10 == 0 {
+            report(&take, "settle");
+        }
+        if asleep_at.is_none() && (share(&stats) >= 0.95 || take.ticks.len() >= 300) {
+            asleep_at = Some(video_s(&take));
+            report(&take, "asleep");
+        }
+        if asleep_at.is_some_and(|a| video_s(&take) >= a + opts.big_hold_s) {
+            break;
+        }
     }
-    println!("big silo: {pre_roll} ticks before the take were not recorded (falling asleep)");
+    // Floor removed.
+    sim.step(Some(&mut take), |sim| {
+        let mut params = *sim.resolver.params();
+        params.walls.min[1] -= drop;
+        sim.resolver.set_params(params);
+    });
+    report(&take, "floor removed");
+    let (mut woke, mut rested_at) = (false, None);
+    while video_s(&take) < opts.big_max_s {
+        let stats = sim.step(Some(&mut take), |_| {});
+        if take.ticks.len() % 10 == 0 {
+            report(&take, "fall");
+        }
+        woke |= share(&stats) < 0.5;
+        if woke && rested_at.is_none() && share(&stats) >= 0.9 {
+            rested_at = Some(video_s(&take));
+            report(&take, "90% asleep again");
+        }
+        if rested_at.is_some_and(|r| video_s(&take) >= r + opts.big_tail_s) {
+            break;
+        }
+    }
+    report(&take, "end");
     take
 }
 
@@ -732,12 +842,15 @@ impl Renderer {
 /// sum over j <= i of max(1/60 s, ms_j); frame k (time k/60 s) shows the
 /// last tick ended by the end of that frame. All ticks within budget give
 /// exactly one frame per tick.
-fn frame_ticks(ticks: &[TickRecord]) -> Vec<usize> {
+///
+/// With `speed` > 1 the video clock runs that many times faster (a tick
+/// takes max(1/60 s, ms) / speed of video), so frames may skip ticks.
+fn frame_ticks(ticks: &[TickRecord], speed: f64) -> Vec<usize> {
     let budget = 1_000.0 / f64::from(TICK_RATE_HZ);
     let mut ends = Vec::with_capacity(ticks.len());
     let mut clock = 0.0;
     for t in ticks {
-        clock += (t.ms / budget).max(1.0);
+        clock += (t.ms / budget).max(1.0) / speed;
         ends.push(clock);
     }
     let frames = (clock - 1e-9).ceil() as usize;
@@ -773,7 +886,7 @@ fn thousands(n: usize) -> String {
 /// The overlay as ASS subtitles, one event per video frame. Frame k shows
 /// at k/60 s; its event runs from floor(100k/60) to floor(100(k+1)/60)
 /// centiseconds, so each frame falls inside exactly its own event.
-fn write_overlay(path: &Path, take: &Take, frames: &[usize], threads: usize) {
+fn write_overlay(path: &Path, take: &Take, frames: &[usize], threads: usize, speed: f64) {
     let mut s = String::new();
     s.push_str("[Script Info]\nScriptType: v4.00+\nPlayResX: 1920\nPlayResY: 1080\nWrapStyle: 2\n\n");
     s.push_str("[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n");
@@ -791,20 +904,27 @@ fn write_overlay(path: &Path, take: &Take, frames: &[usize], threads: usize) {
         let t = &take.ticks[i];
         let window = &take.ticks[i.saturating_sub(MS_WINDOW - 1)..=i];
         let ms = window.iter().map(|t| t.ms).sum::<f64>() / window.len() as f64;
-        let pace = if ms <= budget {
+        let pace = if speed != 1.0 {
+            format!("SPED UP {speed}x: video runs {speed} times faster than the measured ticks")
+        } else if ms <= budget {
             "real time: 1 tick per frame at 60 Hz".to_string()
         } else {
-            format!("SLOWER than real time: shown at true speed, {:.1} ticks/s", 1_000.0 / ms)
+            "SLOWER than real time: shown at true speed".to_string()
         };
+        let elapsed = take.ticks[..=i].iter().map(|t| t.ms.max(budget)).sum::<f64>() / 1e3;
         let text = format!(
-            "{}\\Ngrains {}   tick {}   {:.1} ms/tick (mean of last {})   {} threads   asleep {:.1}%\\N{}",
+            "{}\\Ngrains {}   tick {}   {:.1} ms/tick   {:.1} ticks/s (mean of last {})   {} threads\\Nawake {}   asleep {} ({:.1}%)   true time {:.1} s   {}",
             take.label,
             thousands(t.grains),
             t.tick,
             ms,
+            1_000.0 / ms,
             window.len(),
             threads,
+            thousands(t.grains - t.asleep),
+            thousands(t.asleep),
             100.0 * t.asleep as f64 / t.grains.max(1) as f64,
+            elapsed,
             pace
         );
         let start = k as u64 * 100 / u64::from(FPS);
@@ -834,20 +954,24 @@ fn encode(renderer: &mut Renderer, take: &Take, video: &Path, overlay: &Path, fr
         contents: bytemuck::cast_slice(&take.lines),
         usage: wgpu::BufferUsages::VERTEX,
     });
+    // Keep the file under ~88 MB (7 Mbit/s at most).
+    let seconds = frames.len() as f64 / f64::from(FPS);
+    let kbps = (88.0 * 8_000.0 / seconds.max(1.0)).min(7_000.0) as u32;
     let mut ffmpeg = Command::new("ffmpeg")
         .args(["-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", &format!("{WIDTH}x{HEIGHT}"), "-framerate", &FPS.to_string(), "-i", "-"])
         .args(["-vf", &format!("ass={}", overlay.display())])
-        .args(["-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", "7M", "-bufsize", "14M", "-pix_fmt", "yuv420p", "-r", &FPS.to_string()])
+        .args(["-c:v", "libx264", "-preset", "medium", "-crf", "22", "-maxrate", &format!("{kbps}k"), "-bufsize", &format!("{}k", 2 * kbps), "-pix_fmt", "yuv420p", "-r", &FPS.to_string()])
         .arg(video)
         .stdin(Stdio::piped())
         .spawn()
         .expect("cannot start ffmpeg");
     let mut stdin = ffmpeg.stdin.take().unwrap();
     let mut pixels = Vec::new();
+    let mut buf = Vec::new();
     let (mut sum, mut worst) = (0.0, 0.0f64);
     for (k, &i) in frames.iter().enumerate() {
         let t = &take.ticks[i];
-        let ms = renderer.draw(&take.grains[t.start..t.end], &lines, take.lines.len() as u32, &take.camera, k as f32 / FPS as f32);
+        let ms = renderer.draw(take.tick_grains(t, &mut buf), &lines, take.lines.len() as u32, &take.camera, k as f32 / FPS as f32);
         sum += ms;
         worst = worst.max(ms);
         renderer.read_frame(&mut pixels);
@@ -897,17 +1021,32 @@ fn main() {
         if !opts.wants(scene) {
             return;
         }
-        let frames = frame_ticks(&take.ticks);
+        let mut frames = frame_ticks(&take.ticks, 1.0);
         let summary = summarize(&take, &frames);
+        if opts.realtime_max_s > 0.0 {
+            let cut = (opts.realtime_max_s * f64::from(FPS)) as usize;
+            if frames.len() > cut {
+                println!("true-speed video cut at {} s of {:.1} s (tick {})", opts.realtime_max_s, frames.len() as f64 / f64::from(FPS), take.ticks[frames[cut - 1]].tick);
+                frames.truncate(cut);
+            }
+        }
         let csv = opts.out.join(format!("take{index}_{scene}.csv"));
         write_csv(&csv, &take, &frames);
         if let Some(renderer) = renderer.as_mut() {
             let overlay = opts.out.join(format!("take{index}_{scene}.ass"));
             let video = opts.out.join(format!("take{index}_{scene}.mp4"));
-            write_overlay(&overlay, &take, &frames, threads);
+            write_overlay(&overlay, &take, &frames, threads, 1.0);
             let (mean, worst) = encode(renderer, &take, &video, &overlay, &frames);
             println!("{summary}, draw ms mean {mean:.2} worst {worst:.2}");
             list.push_str(&format!("file 'take{index}_{scene}.mp4'\n"));
+            for &speed in &opts.speedups {
+                let frames = frame_ticks(&take.ticks, speed);
+                let overlay = opts.out.join(format!("take{index}_{scene}_{speed}x.ass"));
+                let video = opts.out.join(format!("take{index}_{scene}_{speed}x.mp4"));
+                write_overlay(&overlay, &take, &frames, threads, speed);
+                encode(renderer, &take, &video, &overlay, &frames);
+                println!("{speed}x: {} frames ({:.1} s)", frames.len(), frames.len() as f64 / f64::from(FPS));
+            }
         } else {
             println!("{summary}");
         }
@@ -935,7 +1074,8 @@ fn main() {
         finish(jittered(&opts), "4");
     }
     if opts.big > 0 && opts.wants("5") {
-        finish(big_silo(opts.big), "5");
+        let spill = opts.out.join("big_silo_snapshots.bin");
+        finish(big_silo(opts.big, &opts, spill), "5");
     }
     drop(finish);
     if !opts.measure {
