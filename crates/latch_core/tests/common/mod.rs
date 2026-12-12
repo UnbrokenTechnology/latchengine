@@ -5,6 +5,7 @@
 pub mod brute_force;
 pub mod crowd_push;
 pub mod limits_scene;
+pub mod logic_game;
 pub mod pile_overlap;
 pub mod sand_scene;
 pub mod sim_tick;

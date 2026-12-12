@@ -1,0 +1,120 @@
+//! A system: declared access plus the code that runs.
+
+use super::{AccessError, Chunk, TickInfo};
+use crate::ecs::{Component, ComponentId, World};
+use std::error::Error;
+
+/// Error type a world system may return.
+pub type SystemError = Box<dyn Error + Send + Sync>;
+
+pub(crate) type RowFn = Box<dyn Fn(&Chunk<'_>) -> Result<(), AccessError> + Send + Sync>;
+pub(crate) type WorldFn =
+    Box<dyn FnMut(&mut World, &TickInfo) -> Result<(), SystemError> + Send + Sync>;
+
+pub(crate) enum SystemCode {
+    /// Called once per tile of owned rows, in parallel.
+    Rows(RowFn),
+    /// Called once per tick with the owned world.
+    World(WorldFn),
+}
+
+/// One system: a name, what it reads and writes, and its code.
+///
+/// ```ignore
+/// let movement = System::new("movement")
+///     .reads::<Velocity>()
+///     .writes::<Position>()
+///     .each(|chunk| {
+///         let vel = chunk.read::<Velocity>()?;
+///         for (p, v) in chunk.write::<Position>()?.iter_mut().zip(vel) {
+///             p.x += v.x;
+///         }
+///         Ok(())
+///     });
+/// ```
+///
+/// * `reads::<T>()`: the system reads `T` of the rows it runs over. It runs
+///   over every owned entity that has all its read and written components.
+/// * `writes::<T>()`: the system changes `T` of those rows. A write view
+///   starts as the current value (read-modify-write).
+/// * `looks_up::<T>()`: the system reads `T` of other entities by
+///   [`Key`](super::Key), which may be border copies owned by another server.
+///   It does not narrow the rows the system runs over.
+pub struct System {
+    pub(crate) name: String,
+    pub(crate) reads: Vec<ComponentId>,
+    pub(crate) writes: Vec<ComponentId>,
+    pub(crate) lookups: Vec<ComponentId>,
+    pub(crate) code: Option<SystemCode>,
+}
+
+impl System {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            reads: Vec::new(),
+            writes: Vec::new(),
+            lookups: Vec::new(),
+            code: None,
+        }
+    }
+
+    pub fn reads<T: Component>(mut self) -> Self {
+        self.reads.push(T::id());
+        self
+    }
+
+    pub fn writes<T: Component>(mut self) -> Self {
+        self.writes.push(T::id());
+        self
+    }
+
+    pub fn looks_up<T: Component>(mut self) -> Self {
+        self.lookups.push(T::id());
+        self
+    }
+
+    /// Declare access by component id (for script and external components).
+    pub fn access(
+        mut self,
+        reads: &[ComponentId],
+        writes: &[ComponentId],
+        lookups: &[ComponentId],
+    ) -> Self {
+        self.reads.extend_from_slice(reads);
+        self.writes.extend_from_slice(writes);
+        self.lookups.extend_from_slice(lookups);
+        self
+    }
+
+    /// Run `f` on every tile of matching owned rows. Tiles of one tick run
+    /// in parallel and in any order, so `f` must not keep state between
+    /// calls: it is `Fn`, and the result must depend only on the chunk.
+    pub fn each<F>(mut self, f: F) -> Self
+    where
+        F: Fn(&Chunk<'_>) -> Result<(), AccessError> + Send + Sync + 'static,
+    {
+        self.code = Some(SystemCode::Rows(Box::new(f)));
+        self
+    }
+
+    /// Run `f` once per tick with the owned world, for code that needs whole
+    /// archetypes at once, such as the collision resolver.
+    ///
+    /// The scheduler cannot check what `f` touches. It must read only the
+    /// current buffer of its declared components and write only the next
+    /// buffer of its declared writes (which start as the current values),
+    /// must not swap buffers, spawn or despawn, and may keep only scratch
+    /// state that cannot change a result. It sees no border copies.
+    pub fn run_world<F>(mut self, f: F) -> Self
+    where
+        F: FnMut(&mut World, &TickInfo) -> Result<(), SystemError> + Send + Sync + 'static,
+    {
+        self.code = Some(SystemCode::World(Box::new(f)));
+        self
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}

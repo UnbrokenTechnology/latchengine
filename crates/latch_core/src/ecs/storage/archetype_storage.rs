@@ -189,6 +189,13 @@ impl BytePage {
     }
 }
 
+// SAFETY: a `BytePage` owns its allocation alone, like a `Box<[u8]>`; it
+// has no shared state and no interior mutability through `&self`. The
+// scheduler writes through `ComponentColumn::page_ptrs` only to rows no
+// other thread touches (see `scheduler::stage_runner`).
+unsafe impl Send for BytePage {}
+unsafe impl Sync for BytePage {}
+
 impl Drop for BytePage {
     fn drop(&mut self) {
         let layout = Layout::from_size_align(self.alloc_size, self.align).expect("invalid layout");
@@ -348,6 +355,16 @@ impl ComponentColumn {
         start..end
     }
 
+    /// Raw start of page `page_idx` in the current and the next buffer,
+    /// with its row count. For the scheduler, which hands out disjoint
+    /// tiles of one page to several threads; see `scheduler::stage_runner`.
+    pub(crate) fn page_ptrs(&self, page_idx: usize) -> Option<(NonNull<u8>, NonNull<u8>, usize)> {
+        let cur = self.cur_pages.get(page_idx)?;
+        let nxt = self.nxt_pages.get(page_idx)?;
+        debug_assert_eq!(cur.len(), nxt.len());
+        Some((cur.ptr, nxt.ptr, cur.len()))
+    }
+
     pub fn alloc_one(&mut self) -> usize {
         let page_idx = self.ensure_page_with_space();
         let local = self.cur_pages[page_idx].alloc_one();
@@ -391,6 +408,41 @@ impl ComponentColumn {
     pub fn write_both_at(&mut self, gidx: usize, bytes: &[u8]) -> Result<(), ColumnError> {
         self.write_cur_at(gidx, bytes)?;
         self.write_next_at(gidx, bytes)?;
+        Ok(())
+    }
+
+    /// Write whole rows from `start` on into both buffers (rows must
+    /// exist). For bulk restores: one copy per page, not per row.
+    pub fn write_rows_both(&mut self, start: usize, bytes: &[u8]) -> Result<(), ColumnError> {
+        if !bytes.len().is_multiple_of(self.stride) {
+            return Err(ColumnError::StrideMismatch {
+                expected: self.stride,
+                got: bytes.len() % self.stride,
+            });
+        }
+        let rows = bytes.len() / self.stride;
+        if start + rows > self.len {
+            return Err(ColumnError::RangeOutOfBounds {
+                start,
+                end: start + rows,
+                len: self.len,
+            });
+        }
+        let mut row = start;
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            let (page_idx, local) = self.global_to_local(row)?;
+            let n = (self.rows_per_page - local).min(rest.len() / self.stride);
+            let (head, tail) = rest.split_at(n * self.stride);
+            self.cur_pages[page_idx]
+                .slice_bytes_mut(local, n)
+                .copy_from_slice(head);
+            self.nxt_pages[page_idx]
+                .slice_bytes_mut(local, n)
+                .copy_from_slice(head);
+            row += n;
+            rest = tail;
+        }
         Ok(())
     }
 

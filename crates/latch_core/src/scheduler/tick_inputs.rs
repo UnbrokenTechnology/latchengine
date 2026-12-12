@@ -1,0 +1,58 @@
+//! The inputs of one tick.
+
+use super::Key;
+use crate::ecs::{Component, ComponentId};
+use std::collections::BTreeMap;
+use std::{mem, ptr, slice};
+
+/// Component values to set on entities at the start of a tick, before any
+/// system runs: player commands and anything else from outside the
+/// simulation. With the previous state, they are all a tick depends on.
+///
+/// Kept sorted by (key, component), so the order in which they arrived does
+/// not matter; setting the same pair twice keeps the last value. A
+/// simulation applies the inputs of the entities it owns and ignores the
+/// rest, so every server can be given the same inputs.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TickInputs {
+    values: BTreeMap<(Key, ComponentId), Box<[u8]>>,
+}
+
+impl TickInputs {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set component `T` of entity `key` to `value` (a plain-data type).
+    pub fn set<T: Component + Copy>(&mut self, key: Key, value: T) {
+        let bytes = {
+            // SAFETY: `value` is a live `T`; components are plain data, so
+            // viewing its bytes is valid. Padding bytes of `T` would be
+            // copied as they are, so input types should have none.
+            unsafe {
+                slice::from_raw_parts(ptr::from_ref(&value).cast::<u8>(), mem::size_of::<T>())
+            }
+        };
+        self.values.insert((key, T::id()), bytes.into());
+    }
+
+    /// Set a component by id from raw bytes (scripts, network).
+    pub fn set_raw(&mut self, key: Key, component: ComponentId, bytes: &[u8]) {
+        self.values.insert((key, component), bytes.into());
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.values.len()
+    }
+
+    /// Every input in (key, component) order.
+    pub fn iter(&self) -> impl Iterator<Item = (Key, ComponentId, &[u8])> {
+        self.values
+            .iter()
+            .map(|(&(key, component), bytes)| (key, component, &bytes[..]))
+    }
+}
