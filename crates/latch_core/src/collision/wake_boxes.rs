@@ -1,19 +1,19 @@
 //! Boxes in which sleeping grains are woken at the start of a tick.
 
-use super::grain_record::{GrainRecord, ASLEEP, WAKE_SEED};
+use super::grain_record::{GrainRecord, ASLEEP, FALLING, WAKE_SEED};
 use super::BoxWalls;
 use rayon::prelude::*;
 
 /// Make every sleeping grain whose centre lies in one of `boxes` a wake
 /// seed: awake this tick, with gravity as its displacement. Returns the
-/// number woken.
+/// number woken. Grains of a moving locked cluster rest on nothing and stay.
 pub(crate) fn wake_in_boxes(records: &mut [GrainRecord], boxes: &[BoxWalls], gravity: [i16; 3]) -> usize {
     if boxes.is_empty() {
         return 0;
     }
     records
         .par_iter_mut()
-        .filter(|r| r.flags & ASLEEP != 0 && boxes.iter().any(|b| b.contains(r.motion.pos)))
+        .filter(|r| r.flags & (ASLEEP | FALLING) == ASLEEP && boxes.iter().any(|b| b.contains(r.motion.pos)))
         .map(|r| {
             r.flags = WAKE_SEED;
             r.motion.rest = 0;
