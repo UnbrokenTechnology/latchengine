@@ -1,5 +1,6 @@
 // 3D grains as shaded sphere impostors (one camera-facing quad per grain),
-// plus plain lines for the box edges. Used by poc5_grain_video.
+// plus plain lines for the box edges. Used by poc5_grain_video and
+// poc6_locked_sleep.
 
 struct Uniforms {
     view : mat4x4<f32>,
@@ -20,13 +21,17 @@ struct GrainOut {
 const SNAPSHOT_TO_DIAMETERS : f32 = 8.0 / 2000.0;
 const RADIUS : f32 = 0.5;
 
-// 0 = asleep, 255 = fired grain, 1..254 = awake, by speed.
+// 0 = asleep, 255 = fired grain, 1..254 = awake, by speed, 256 = locked in a
+// moving cluster.
 fn grain_color(code : i32) -> vec3<f32> {
     if code == 0 {
         return vec3<f32>(0.22, 0.42, 0.85);
     }
     if code == 255 {
         return vec3<f32>(1.0, 0.12, 0.10);
+    }
+    if code == 256 {
+        return vec3<f32>(0.16, 0.80, 0.42);
     }
     let t = f32(code - 1) / 253.0;
     return mix(vec3<f32>(0.70, 0.40, 0.16), vec3<f32>(1.0, 0.93, 0.45), t);

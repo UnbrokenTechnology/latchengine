@@ -11,7 +11,8 @@ impl RegionBuffer {
     /// `rest_speed` units per axis and ends overlapping no listed grain by
     /// more than `rest_overlap`. An awake grain that moved more than
     /// `wake_speed` per axis marks every sleeping grain on its contact list
-    /// (it may have supported it, or hit it) to wake next tick.
+    /// (it may have supported it, or hit it) to wake next tick. Grains of a
+    /// moving locked cluster are left out: their cluster looks for hits itself.
     pub fn check_rest(&mut self, params: &SphereParams, marks: &WakeMarks) {
         let sleep = params.sleep;
         if sleep.ticks == 0 {
@@ -27,7 +28,7 @@ impl RegionBuffer {
             let mut worst = 0.0f32;
             for n in self.nbr_start[i] as usize..self.nbr_start[i + 1] as usize {
                 let j = self.nbrs[n] as usize;
-                if step > sleep.wake_speed as f32 && self.asleep[j] {
+                if step > sleep.wake_speed as f32 && self.asleep[j] && !self.falling[j] {
                     marks.mark(self.rows[j]);
                 }
                 let gap = add(offset(self.start[i], self.start[j]), sub(moved, add(self.shift[j], self.off[j])));

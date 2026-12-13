@@ -3,7 +3,7 @@
 use super::{BoxWalls, SleepParams};
 
 /// Motion and contact model for equal spheres. All lengths are in engine units.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SphereParams {
     /// Centre distance below which two spheres overlap (the diameter).
     pub diameter: i32,
