@@ -4,6 +4,7 @@ use super::grain_record::GrainRecord;
 use super::grain_snapshot::snapshot_grains;
 use super::grain_writeback::write_back;
 use super::motion_bounds::MotionBounds;
+use super::order_free::OrderFreeTick;
 use super::region_buffer::RegionBuffer;
 use super::region_partition::RegionPartition;
 use super::region_solve::RESTING_GRAVITY_STEPS;
@@ -111,6 +112,9 @@ impl RegionResolver {
         if self.params.diameter <= 0 {
             return Err(ResolverError::BadDiameter(self.params.diameter));
         }
+        if self.config.order_free {
+            return self.run_order_free::<G>(world, None);
+        }
         let components = [<G::Position as Component>::id(), <G::Velocity as Component>::id()];
         let mut total = ResolverStats::default();
         let mut failure = None;
@@ -125,6 +129,37 @@ impl RegionResolver {
         });
         self.wake_boxes.clear();
         failure.map_or(Ok(total), Err)
+    }
+
+    /// One tick over the world next to `copies`: grains other servers own,
+    /// as of the start of this tick. They push and are pushed like any
+    /// other, but only `world` is written. With every grain up to
+    /// [`copy_distance`](Self::copy_distance) from `world`'s grains copied,
+    /// `world` ends up with the same bits as if one server held everything.
+    /// Needs `ResolverConfig::order_free`.
+    pub fn run_with_copies<G: GrainComponents>(&mut self, world: &mut World, copies: &World) -> Result<ResolverStats, ResolverError> {
+        if self.params.diameter <= 0 {
+            return Err(ResolverError::BadDiameter(self.params.diameter));
+        }
+        if !self.config.order_free {
+            return Err(ResolverError::CopiesNeedOrderFree);
+        }
+        self.run_order_free::<G>(world, Some(copies))
+    }
+
+    /// How far (centre to centre, in units) from its own grains a server
+    /// needs border copies in `order_free` mode, if no grain moves farther
+    /// than `max_step` in a tick: each pass reaches one neighbour, and two
+    /// neighbours start at most a contact distance plus both steps apart.
+    pub fn copy_distance(&self, max_step: u32) -> u64 {
+        self.config.iterations as u64 * (u64::from(self.contact()) + 2 * u64::from(max_step))
+    }
+
+    fn run_order_free<G: GrainComponents>(&mut self, world: &mut World, copies: Option<&World>) -> Result<ResolverStats, ResolverError> {
+        let tick = OrderFreeTick { params: &self.params, config: &self.config, wake_boxes: &self.wake_boxes };
+        let stats = tick.run::<G>(world, copies);
+        self.wake_boxes.clear();
+        stats
     }
 
     fn run_archetype<G: GrainComponents>(

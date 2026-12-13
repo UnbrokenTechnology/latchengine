@@ -89,7 +89,7 @@ impl Neighbour {
     #[inline]
     fn unit(&self, v: [f32; 3]) -> [f32; 3] {
         let len = dot(v, v).sqrt();
-        if len > 1e-3 { scale(v, 1.0 / len) } else { fallback_normal(self.rows.0, self.rows.1) }
+        if len > 1e-3 { scale(v, 1.0 / len) } else { fallback_normal(u64::from(self.rows.0), u64::from(self.rows.1)) }
     }
 }
 

@@ -13,4 +13,8 @@ pub enum ResolverError {
     TooManyRows { rows: usize },
     #[error("diameter must be positive, got {0}")]
     BadDiameter(i32),
+    #[error("order_free needs a Key on every grain")]
+    MissingKey,
+    #[error("border copies need ResolverConfig::order_free")]
+    CopiesNeedOrderFree,
 }

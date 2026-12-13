@@ -2,9 +2,9 @@
 
 /// Fixed unit vector chosen by a hash of the pair, pointing from `b` to `a`
 /// (so the two grains get opposite normals and move apart).
-pub(crate) fn fallback_normal(a: u32, b: u32) -> [f32; 3] {
+pub(crate) fn fallback_normal(a: u64, b: u64) -> [f32; 3] {
     let (lo, hi) = (a.min(b), a.max(b));
-    let mut h = (u64::from(lo) << 32 | u64::from(hi)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    let mut h = (lo.rotate_left(32) ^ hi).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     h ^= h >> 29;
     let component = |shift: u32| ((h >> shift) & 0xFFFF) as f32 / 32_767.5 - 1.0;
     let v = [component(0), component(16), component(32)];

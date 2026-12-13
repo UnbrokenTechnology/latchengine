@@ -237,14 +237,19 @@ impl Simulation {
         }
     }
 
+    /// Inputs also go to border copies: what another server's systems see on
+    /// an entity this tick, this server's systems must see on its copy.
     fn apply_inputs(&mut self, inputs: &TickInputs) -> Result<(), SimError> {
         for (key, component, bytes) in inputs.iter() {
-            let Some(&entity) = self.keys.get(&key) else {
-                continue; // another server owns it
+            let (world, entity) = if let Some(&entity) = self.keys.get(&key) {
+                (&mut self.world, entity)
+            } else if let Some(&entity) = self.ghost_keys.get(&key) {
+                (&mut self.ghosts, entity)
+            } else {
+                continue; // another server owns it, too far away to matter here
             };
-            let loc = self.world.locate(entity)?;
-            let storage = self
-                .world
+            let loc = world.locate(entity)?;
+            let storage = world
                 .storage_mut(loc.archetype)
                 .ok_or(SimError::UnknownKey { key })?;
             let column = storage
@@ -273,7 +278,7 @@ impl Simulation {
             let system = &mut schedule.systems[index];
             prepare_world_system(world, system, swaps);
             if let SystemCode::World(f) = &mut system.code {
-                f(world, info).map_err(|source| SimError::System {
+                f(world, ghosts, info).map_err(|source| SimError::System {
                     name: system.name.clone(),
                     source,
                 })?;
