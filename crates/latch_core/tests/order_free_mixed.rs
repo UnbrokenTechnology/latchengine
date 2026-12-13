@@ -107,7 +107,7 @@ fn a_heavy_ball_rests_on_light_grains() {
                 run.ticks(10);
                 worst = worst.max(run.overlap().0);
             }
-            assert!(worst < 15.0, "{name}: overlap {worst:.1}% of a grain");
+            assert!(worst < 8.0, "{name}: overlap {worst:.1}% of a grain");
             let height = run.state(BALL).0.y - diameter / 2;
             assert!(height > 5 * DIAMETER, "{name}: sank to {height}");
             assert_eq!(run.state(BALL).1.rest, 30, "{name}: the ball does not sleep");
@@ -148,8 +148,8 @@ fn a_mixed_pile_settles_and_sleeps() {
         run.ticks(1_000);
         let (worst, mean) = run.overlap();
         println!("seed {seed}: overlap worst {worst:.1}%, mean {mean:.2}% of the smaller, {} of {} asleep", run.stats.asleep, run.stats.grains);
-        assert!(worst < 20.0 && mean < 1.0, "seed {seed}: overlap {worst}%, mean {mean}%");
-        assert!(run.stats.asleep * 100 >= 98 * run.stats.grains, "seed {seed}: {} asleep", run.stats.asleep);
+        assert!(worst < 5.0 && mean < 0.4, "seed {seed}: overlap {worst}%, mean {mean}%");
+        assert!(run.stats.asleep * 100 >= 99 * run.stats.grains, "seed {seed}: {} asleep", run.stats.asleep);
         for (key, (pos, _)) in run.states() {
             let r = run.scene.diameters()[&key] / 2;
             assert!(pos.y >= r && pos.x.abs() <= 14_000 - r + 1 && pos.z.abs() <= 14_000 - r + 1, "{key:?} is in a wall");

@@ -2,8 +2,9 @@
 
 use super::body::Body;
 use super::fixed::{add, from_units, round_to_units, sub, to_f32, to_fixed, Fixed3};
+use super::light_body::{is_light_for, Heavier, Light, Press};
 use super::link_groups::LinkGroups;
-use super::pair_push::{PairState, Side};
+use super::pair_push::{together, PairState, Side, Wish};
 use super::relations::{reach, Relations};
 use crate::collision::grain_envelope::keep_in_envelope;
 use crate::collision::region_solve::contact_model;
@@ -14,9 +15,7 @@ use crate::collision::{GrainMotion, SphereParams, REST_WOKEN};
 use rayon::prelude::*;
 
 /// How many relations are assumed to push a body in the first pass, when
-/// none has been counted yet, if its neighbours are as big as itself. With
-/// 1, a grain resting on three others is pushed up three times too far;
-/// pushes are never taken back, so it rattles and does not fall asleep. 2 is
+/// none has been counted yet, if its neighbours are as big as itself. 2 is
 /// exact for a queue and settles piles.
 const FIRST_GUESS: f32 = 2.0;
 
@@ -34,8 +33,14 @@ pub(crate) struct PassState {
     /// Displacement over the tick from the shifted start as its momentum
     /// wants it: this becomes its velocity.
     pub off: Fixed3,
-    /// Most contacts that pushed each of the three above in one pass so far.
-    pub start_pushes: u32,
+    /// The part of `off` that comes from contacts between light and heavy
+    /// bodies. It is worked out anew in every pass (see `light_body`).
+    pressed: Fixed3,
+    /// The part of `pressed` that comes from heavier bodies.
+    by_heavier: Fixed3,
+    /// A contact moved the start.
+    lifted: bool,
+    /// Most contacts that pushed the end and the momentum in one pass so far.
     pub end_pushes: u32,
     pub off_pushes: u32,
     /// Touched something in some pass.
@@ -72,12 +77,27 @@ pub(crate) fn solve(scene: Scene, passes: usize) -> Solved {
     let mut before: Vec<PassState> =
         bodies.par_iter().map(|b| PassState { end: from_units(b.disp), off: b.off, ..PassState::default() }).collect();
     let mut after = before.clone();
+    // One entry per body and relation, if any pair is unequal enough.
+    let unequal = |i: usize| scene.relations.of(i).iter().any(|&j| is_light_for(&bodies[i], &bodies[j as usize]));
+    let entries = if (0..bodies.len()).into_par_iter().any(unequal) { scene.relations.first(bodies.len()) } else { 0 };
+    let mut presses_before = vec![Press::default(); entries];
+    let mut presses = presses_before.clone();
     for pass in 0..passes {
         let which = Pass { first: pass == 0, last: pass + 1 == passes };
-        let read = &before;
-        after.par_iter_mut().enumerate().with_min_len(TASK).for_each(|(i, state)| {
-            *state = relax(i, scene, read, &model, which);
-        });
+        let read = Before { states: &before, presses: &presses_before };
+        let relax_all = |(task, (states, presses)): (usize, (&mut [PassState], &mut [Press]))| {
+            let first = task * TASK;
+            let mut rest = presses;
+            let mut wishes = Wishes::default();
+            for (i, state) in (first..).zip(states) {
+                let count = if entries > 0 { scene.relations.of(i).len() } else { 0 };
+                let (own, tail) = std::mem::take(&mut rest).split_at_mut(count);
+                rest = tail;
+                *state = relax(i, scene, read, &model, which, own, &mut wishes);
+            }
+        };
+        tasks(&mut after, &mut presses, scene.relations).into_par_iter().enumerate().for_each(relax_all);
+        std::mem::swap(&mut presses_before, &mut presses);
         // Links come last, so contacts never leave a chain stretched. A
         // group is solved as if it were one body: its members' neighbours
         // were read before this pass, so nothing travels farther.
@@ -96,6 +116,37 @@ pub(crate) fn solve(scene: Scene, passes: usize) -> Solved {
     Solved { last: before, before_last: after }
 }
 
+/// The bodies in groups of `TASK`, each with the entries of its relations
+/// (none if there are none at all).
+fn tasks<'a>(states: &'a mut [PassState], presses: &'a mut [Press], relations: &Relations) -> Vec<(&'a mut [PassState], &'a mut [Press])> {
+    let (mut rest, mut first) = (presses, 0);
+    states
+        .chunks_mut(TASK)
+        .map(|states| {
+            let end = first + states.len();
+            let count = if rest.is_empty() { 0 } else { relations.first(end) - relations.first(first) };
+            let (own, tail) = std::mem::take(&mut rest).split_at_mut(count);
+            (rest, first) = (tail, end);
+            (states, own)
+        })
+        .collect()
+}
+
+/// Where a body's relations want its start and its end; kept only to spare
+/// the allocations.
+#[derive(Default)]
+struct Wishes {
+    starts: Vec<Wish>,
+    ends: Vec<Wish>,
+}
+
+/// What the previous pass left behind.
+#[derive(Clone, Copy)]
+struct Before<'a> {
+    states: &'a [PassState],
+    presses: &'a [Press],
+}
+
 #[derive(Clone, Copy)]
 struct Pass {
     first: bool,
@@ -104,19 +155,27 @@ struct Pass {
 
 /// Body `i` after this pass: every push on it, computed from the previous
 /// pass and summed as integers, then kept near its path and in the walls.
-fn relax(i: usize, scene: Scene, before: &[PassState], model: &ContactModel, pass: Pass) -> PassState {
+/// `press`: what it leaves for its heavier neighbours.
+fn relax(i: usize, scene: Scene, before: Before, model: &ContactModel, pass: Pass, press: &mut [Press], wishes: &mut Wishes) -> PassState {
     let Scene { bodies, relations, params, .. } = scene;
-    let (body, me) = (&bodies[i], before[i]);
+    let (body, me) = (&bodies[i], before.states[i]);
     let related = relations.of(i);
+    press.fill(Press::default());
     if body.immovable || related.is_empty() {
         return me;
     }
+    let entry = relations.first(i);
     let mut struck = me.struck;
     let sleeps = body.asleep && !me.struck;
-    let (mut shift, mut end, mut off) = (me.shift, me.end, me.off);
-    let (mut start_pushes, mut end_pushes, mut off_pushes, mut touched) = (0, 0, 0, me.touched);
-    for &j in related {
-        let (other, it) = (&bodies[j as usize], &before[j as usize]);
+    let (mut end, mut off, mut pressed) = (me.end, sub(me.off, me.pressed), Fixed3::default());
+    let mut by_heavier = Fixed3::default();
+    let (mut end_pushes, mut off_pushes, mut touched) = (0, 0, me.touched);
+    let Wishes { starts, ends } = wishes;
+    starts.clear();
+    ends.clear();
+    let mut heavier: Vec<Heavier> = Vec::new();
+    for (k, &j) in related.iter().enumerate() {
+        let (other, it) = (&bodies[j as usize], &before.states[j as usize]);
         let other_sleeps = other.asleep && !it.struck;
         if sleeps && (other_sleeps || other.is_still()) {
             continue;
@@ -140,23 +199,59 @@ fn relax(i: usize, scene: Scene, before: &[PassState], model: &ContactModel, pas
             pair.other.fixed = other.immovable || (other_sleeps && !strikes);
             struck |= sleeps;
         }
-        let push = pair.solve(model, pass.last);
-        shift = add(shift, push.start);
-        end = add(end, add(push.start, push.end));
+        let place = pair.places(model, pass.last);
+        starts.extend(place.start);
+        ends.extend(place.end);
+        end = add(end, place.rub);
+        end_pushes += u32::from(place.end.is_some());
+        touched |= place.touches;
+        let light = is_light_for(body, other);
+        if light || (is_light_for(other, body) && !pair.other.fixed) {
+            // The lighter one works out the push, the heavier one takes it a
+            // pass later. (One that sleeps works out nothing.)
+            if light {
+                heavier.push(Heavier { entry: k, body: other, state: it, pair });
+            } else {
+                let theirs = before.presses[relations.mirror(entry + k)];
+                pressed = add(pressed, theirs.push);
+                off_pushes += u32::from(theirs.pushes());
+                touched |= theirs.pushes();
+            }
+            if pass.last {
+                off = add(off, pair.momentum_rub(model));
+            }
+            continue;
+        }
+        let push = pair.momentum(model, pass.last);
         off = add(off, push.off);
-        start_pushes += u32::from(push.pushes_start);
-        end_pushes += u32::from(push.pushes_end);
-        off_pushes += u32::from(push.pushes_off);
+        off_pushes += u32::from(push.pushes);
         touched |= push.touches;
     }
     if sleeps && !struck {
         return me;
     }
+    if !heavier.is_empty() {
+        let pressed_before = &before.presses[entry..entry + related.len()];
+        if pass.last {
+            // No pass is left in which the heavier ones could take a new
+            // push, so the last one stays.
+            heavier.iter().for_each(|h| press[h.entry] = pressed_before[h.entry]);
+            by_heavier = me.by_heavier;
+        } else {
+            let light = Light { body, state: &me, free: add(off, pressed), pressed: pressed_before };
+            by_heavier = light.press(&mut heavier, press, model);
+        }
+        off_pushes += u32::from(by_heavier != Fixed3::default());
+        pressed = add(pressed, by_heavier);
+    }
+    let by = together(starts);
     let moved = PassState {
-        shift,
-        end,
-        off,
-        start_pushes: start_pushes.max(me.start_pushes),
+        shift: add(me.shift, by),
+        end: add(end, add(by, together(ends))),
+        off: add(off, pressed),
+        pressed,
+        by_heavier,
+        lifted: me.lifted || !starts.is_empty(),
         end_pushes: end_pushes.max(me.end_pushes),
         off_pushes: off_pushes.max(me.off_pushes),
         touched,
@@ -172,13 +267,16 @@ fn confine(body: &Body, state: PassState, params: &SphereParams, model: &Contact
     let shift = inside_walls(body, near_path(state.shift, [0.0; 3], envelope));
     let end = inside_walls(body, near_path(state.end, body.disp.map(|v| v as f32), envelope));
     // Walls stop the momentum too; the envelope does not.
-    let off = sub(inside_walls(body, add(shift, state.off)), shift);
+    let stop = |off: Fixed3| sub(inside_walls(body, add(shift, off)), shift);
+    let own = stop(sub(state.off, state.pressed));
+    let off = stop(add(own, state.pressed));
     let half_fall = -0.5 * dot(params.gravity.map(f32::from), model.up);
     let lifted = |from: Fixed3| dot(to_f32(sub(end, from)), model.up);
     PassState {
         shift,
         end,
         off,
+        pressed: sub(off, own),
         held: half_fall > 0.0 && lifted(from_units(body.disp)) >= half_fall,
         stopped: half_fall > 0.0 && lifted(add(shift, off)) >= half_fall,
         ..state
@@ -198,7 +296,6 @@ fn side(body: &Body, state: &PassState, other: &Body, pass: Pass) -> Side {
         fixed: body.immovable || (body.asleep && !state.struck),
         held: state.held || body.supported || body.is_still(),
         stopped: state.stopped,
-        start_pushes: pushes(state.start_pushes),
         end_pushes: pushes(state.end_pushes),
         off_pushes: pushes(state.off_pushes),
     }
@@ -253,7 +350,7 @@ impl Solved {
         }
         let damping = if state.touched { params.linear_damping } else { 1.0 };
         // Only contacts lift a body out of something it stands on.
-        let shift = if state.start_pushes > 0 { to_f32(state.shift) } else { [0.0; 3] };
+        let shift = if state.lifted { to_f32(state.shift) } else { [0.0; 3] };
         let carried = carried_velocity(shift, to_f32(state.off), params);
         let vel = carried.map(|v| (v * damping).round().clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16);
         GrainMotion { pos, vel, rest }
@@ -272,9 +369,7 @@ impl Solved {
             let (other, it) = (&bodies[j as usize], &self.before_last[j as usize]);
             let end = add(start_offset(body, other), moved);
             let gap = to_f32(sub(end, it.end));
-            // `rest_overlap` is meant for spheres of `params.diameter`.
-            let smaller = body.diameter.min(other.diameter).min(params.diameter) as f32 / params.diameter as f32;
-            reach(body, other) - dot(gap, gap).sqrt() <= sleep.rest_overlap as f32 * smaller
+            reach(body, other) - dot(gap, gap).sqrt() <= most_at_rest(body, other, params)
         })
     }
 
@@ -284,6 +379,13 @@ impl Solved {
         let state = &self.before_last[i];
         (!body.asleep || state.struck) && largest(state.end) > i64::from(params.sleep.wake_speed) << 8
     }
+}
+
+/// How far two bodies may overlap and still count as at rest.
+pub(crate) fn most_at_rest(a: &Body, b: &Body, params: &SphereParams) -> f32 {
+    // `rest_overlap` is meant for spheres of `params.diameter`.
+    let smaller = a.diameter.min(b.diameter).min(params.diameter) as f32 / params.diameter as f32;
+    params.sleep.rest_overlap as f32 * smaller
 }
 
 /// The velocity a body keeps: its displacement, without the moving out of
