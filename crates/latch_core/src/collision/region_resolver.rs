@@ -16,7 +16,7 @@ use super::grain_record::ASLEEP;
 use super::grain_record::LANDING;
 use super::locked_cruise::LockedCruise;
 use super::locked_sleep::{locked_motion, LockedMotion, LockedSleep};
-use super::{BoxWalls, GrainComponents, GrainMotion, LockedCluster, ResolverConfig, ResolverError, ResolverStats, SphereParams};
+use super::{BoxWalls, DistanceLink, GrainComponents, GrainMotion, LockedCluster, ResolverConfig, ResolverError, ResolverStats, SphereBody, SphereParams};
 use crate::ecs::{ArchetypeStorage, Component, EntityId, PagedSlices, World};
 use crate::scheduler::Key;
 use rayon::prelude::*;
@@ -115,6 +115,12 @@ impl RegionResolver {
         if self.config.order_free {
             return self.run_order_free::<G>(world, None);
         }
+        for extra in [SphereBody::id(), DistanceLink::id()] {
+            let holds_any = |&archetype: &_| world.storage(archetype).is_some_and(|s| !s.is_empty());
+            if world.archetypes_with(extra).iter().any(holds_any) {
+                return Err(ResolverError::BodiesNeedOrderFree);
+            }
+        }
         let components = [<G::Position as Component>::id(), <G::Velocity as Component>::id()];
         let mut total = ResolverStats::default();
         let mut failure = None;
@@ -147,12 +153,18 @@ impl RegionResolver {
         self.run_order_free::<G>(world, Some(copies))
     }
 
-    /// How far (centre to centre, in units) from its own grains a server
-    /// needs border copies in `order_free` mode, if no grain moves farther
-    /// than `max_step` in a tick: each pass reaches one neighbour, and two
-    /// neighbours start at most a contact distance plus both steps apart.
-    pub fn copy_distance(&self, max_step: u32) -> u64 {
-        self.config.iterations as u64 * (u64::from(self.contact()) + 2 * u64::from(max_step))
+    /// How far (centre to centre, in units) from its own spheres a server
+    /// needs border copies in `order_free` mode, if no sphere is wider than
+    /// `largest` and none moves farther than `max_step` in a tick: each pass
+    /// reaches one neighbour, and two neighbours start at most their two
+    /// radii, the margin and both steps apart.
+    ///
+    /// Spheres joined by links count as one body: if one of them is that
+    /// near, copy all of them, the links, and whatever is within the rest of
+    /// the distance of any of them.
+    pub fn copy_distance(&self, largest: u32, max_step: u32) -> u64 {
+        let touching = u64::from(largest) + self.params.contact_margin.max(0) as u64;
+        self.config.iterations as u64 * (touching + 2 * u64::from(max_step))
     }
 
     fn run_order_free<G: GrainComponents>(&mut self, world: &mut World, copies: Option<&World>) -> Result<ResolverStats, ResolverError> {

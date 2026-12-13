@@ -1,6 +1,7 @@
 //! Which pairs of grains may touch this tick.
 
 use super::body::Body;
+use super::link_groups::LinkGroups;
 use crate::collision::capsule_distance::segment_distance_sq;
 use crate::collision::vec3::offset;
 use rayon::prelude::*;
@@ -20,10 +21,11 @@ impl Relations {
         Self { starts: vec![0; bodies + 1], others: Vec::new() }
     }
 
-    /// Find all pairs within `contact`. Pairs of two sleeping bodies (which
-    /// do nothing to each other) are listed only if `sleeping_pairs`.
-    pub fn find(bodies: &[Body], contact: u32, sleeping_pairs: bool) -> Self {
-        let pairs = close_pairs(bodies, contact, sleeping_pairs);
+    /// Find all pairs whose surfaces come within `margin`, except linked
+    /// ones. Two sleeping bodies are a pair too: one may be struck and hit
+    /// the other within the tick.
+    pub fn find(bodies: &[Body], links: &LinkGroups, margin: u32) -> Self {
+        let pairs = close_pairs(bodies, links, margin);
         let mut starts = vec![0u32; bodies.len() + 1];
         for &(a, b) in &pairs {
             starts[a as usize + 1] += 1;
@@ -66,8 +68,19 @@ impl Relations {
     }
 }
 
-/// A body's path box grown by half the contact distance (rounded up), so
-/// two paths within the contact distance always have overlapping boxes.
+/// Centre distance up to which two bodies are related.
+fn contact(a: &Body, b: &Body, margin: u32) -> f32 {
+    reach(a, b) + margin as f32
+}
+
+/// Centre distance at which two spheres touch.
+#[inline]
+pub(crate) fn reach(a: &Body, b: &Body) -> f32 {
+    (a.diameter as f32 + b.diameter as f32) * 0.5
+}
+
+/// A body's path box grown by its radius and half the margin (rounded up),
+/// so two related bodies always have overlapping boxes.
 #[derive(Clone, Copy)]
 struct PathBox {
     lo: [i64; 3],
@@ -75,17 +88,33 @@ struct PathBox {
 }
 
 impl PathBox {
-    fn new(body: &Body, contact: u32) -> Self {
-        let grow = i64::from(contact.div_ceil(2));
+    fn new(body: &Body, margin: u32) -> Self {
+        let grow = (i64::from(body.diameter) + i64::from(margin) + 1) / 2;
         let end = |a: usize| i64::from(body.motion.pos[a]) + i64::from(body.disp[a]);
         Self {
             lo: [0, 1, 2].map(|a| i64::from(body.motion.pos[a]).min(end(a)) - grow),
             hi: [0, 1, 2].map(|a| i64::from(body.motion.pos[a]).max(end(a)) + grow),
         }
     }
+
+    fn longest_side(&self) -> i64 {
+        (0..3).map(|a| self.hi[a] - self.lo[a]).max().unwrap_or(0)
+    }
 }
 
 type Cell = [i32; 3];
+
+/// No body is entered in more than about this many grid cells along an axis.
+const MOST_CELLS: i64 = 64;
+
+/// Side of the grid's cells: twice the average body, so that most bodies are
+/// in few cells and most cells hold few bodies, whatever the mix of sizes.
+fn cell_size(bodies: &[Body], boxes: &[PathBox], margin: u32) -> i64 {
+    let total: i64 = bodies.iter().map(|b| i64::from(b.diameter) + i64::from(margin)).sum();
+    let average = total / bodies.len().max(1) as i64;
+    let longest = boxes.iter().map(PathBox::longest_side).max().unwrap_or(0);
+    (average * 2).max(longest / MOST_CELLS).max(1)
+}
 
 fn cell_of(point: [i64; 3], cell_size: i64) -> Cell {
     point.map(|v| v.div_euclid(cell_size) as i32)
@@ -93,11 +122,11 @@ fn cell_of(point: [i64; 3], cell_size: i64) -> Cell {
 
 /// Every body is entered in each grid cell its path box overlaps; a pair is
 /// tested in the one cell holding the low corner of the two boxes' overlap.
-/// So each pair is found exactly once, fast bodies need no special case, and
-/// the grid cannot change which pairs are found.
-fn close_pairs(bodies: &[Body], contact: u32, sleeping_pairs: bool) -> Vec<(u32, u32)> {
-    let cell_size = i64::from(contact) * 2;
-    let boxes: Vec<PathBox> = bodies.par_iter().map(|b| PathBox::new(b, contact)).collect();
+/// So each pair is found exactly once, big and fast bodies need no special
+/// case, and the grid cannot change which pairs are found.
+fn close_pairs(bodies: &[Body], links: &LinkGroups, margin: u32) -> Vec<(u32, u32)> {
+    let boxes: Vec<PathBox> = bodies.par_iter().map(|b| PathBox::new(b, margin)).collect();
+    let cell_size = cell_size(bodies, &boxes, margin);
     let mut entries: Vec<(Cell, u32)> = boxes
         .par_iter()
         .enumerate()
@@ -123,8 +152,7 @@ fn close_pairs(bodies: &[Body], contact: u32, sleeping_pairs: bool) -> Vec<(u32,
                         return None;
                     }
                     let (a, b) = (&bodies[i as usize], &bodies[j as usize]);
-                    let wanted = sleeping_pairs || !(a.asleep && b.asleep);
-                    (wanted && paths_come_close(a, b, contact)).then_some((i, j))
+                    (!(a.immovable && b.immovable) && paths_come_close(a, b, contact(a, b, margin)) && !links.joins(i, j)).then_some((i, j))
                 })
             })
         })
@@ -133,9 +161,8 @@ fn close_pairs(bodies: &[Body], contact: u32, sleeping_pairs: bool) -> Vec<(u32,
 
 /// The two paths come within `contact` of each other. Always computed from
 /// the smaller key's side, so rounding cannot make the two sides disagree.
-fn paths_come_close(a: &Body, b: &Body, contact: u32) -> bool {
+fn paths_come_close(a: &Body, b: &Body, contact: f32) -> bool {
     let (a, b) = if a.key <= b.key { (a, b) } else { (b, a) };
-    let contact = contact as f32;
     let start = offset(a.motion.pos, b.motion.pos);
     segment_distance_sq(start, a.disp.map(|v| v as f32), b.disp.map(|v| v as f32)) <= contact * contact
 }

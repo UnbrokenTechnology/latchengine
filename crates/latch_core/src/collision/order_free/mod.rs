@@ -18,6 +18,8 @@
 mod body;
 mod fixed;
 mod gather;
+mod link_groups;
+mod link_solve;
 mod pair_push;
 mod relations;
 mod solver;

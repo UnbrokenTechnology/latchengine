@@ -427,7 +427,7 @@ fn main() {
     println!("cars: first wrong tick by copied cars {first_wrong:?}; with 9 the last tick has {} wrong cars, furthest off {}", short.moments.last().unwrap().bodies.iter().filter(|b| b.2).count(), length(short.moments.iter().map(|m| m.error).fold(0.0, f64::max)));
 
     let step = longest_step();
-    let distance = RegionResolver::new(sand_params(), order_free()).copy_distance(step);
+    let distance = RegionResolver::new(sand_params(), order_free()).copy_distance(DIAMETER as u32, step);
     let deep = distance.div_ceil(DIAMETER as u64);
     println!("sand: {} grains, longest step {step}, copies must reach {distance} units = {deep} diameters", sand().len());
     let deep_run = record_sand(deep * DIAMETER as u64);

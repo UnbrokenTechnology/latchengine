@@ -33,3 +33,18 @@ pub fn keyed_world(grains: &[(Key, Pos)], order: u64) -> World {
     }
     world
 }
+
+/// A square pyramid, every grain in the dip of four below, on an open floor.
+pub fn pyramid(base: i32) -> Vec<(Key, Pos)> {
+    let mut grains = Vec::new();
+    let rise = (f64::from(DIAMETER) / 2f64.sqrt()).ceil() as i32;
+    for layer in 0..base {
+        let side = base - layer;
+        for i in 0..side * side {
+            let at = |n: i32| (2 * n + 1 - side) * DIAMETER / 2;
+            let pos = Pos { x: at(i % side), y: DIAMETER / 2 + layer * rise, z: at(i / side) };
+            grains.push((Key(grains.len() as u64), pos));
+        }
+    }
+    grains
+}
