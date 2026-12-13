@@ -2,7 +2,8 @@
 
 use super::block_grid::BlockGrid;
 use super::cell_bins::CellBins;
-use super::grain_record::{GrainRecord, ASLEEP};
+use super::grain_record::{GrainRecord, AIRBORNE, ASLEEP, FALLING, LANDING};
+use super::locked_sleep::locked_motion;
 use super::rest_state::next_rest;
 use super::motion_bounds::MotionBounds;
 use super::region::Region;
@@ -40,13 +41,20 @@ pub(crate) struct RegionBuffer {
     /// Velocity read from the snapshot.
     pub(super) stored_vel: Vec<[f32; 3]>,
     pub(super) rows: Vec<u32>,
-    /// Sleeping this tick: a fixed obstacle (no path, not solved).
+    /// Sleeping this tick: a fixed obstacle (no path, not solved), or, if
+    /// also `falling`, one that moves by exactly its `disp`.
     pub(super) asleep: Vec<bool>,
+    pub(super) falling: Vec<bool>,
+    /// Its group of touching grains is in flight (known only with locked
+    /// sleeping on).
+    pub(super) airborne: Vec<bool>,
     /// Owned grains: rest counter read, and whether the tick ended still.
     pub(super) rest: Vec<u16>,
     pub(super) still: Vec<bool>,
     /// Owned grains with an active contact in the last sweep.
     pub(super) touched: Vec<bool>,
+    /// Grains moved by the solver, summed over sweeps.
+    pub(super) grain_solves: u64,
     pub(super) window: RegionWindow,
     pub(super) window_cell: Vec<u64>,
     pub(super) bins: CellBins,
@@ -94,7 +102,7 @@ impl RegionBuffer {
             }
         }
         for i in self.own..self.start.len() {
-            if self.speed[i] <= resting_speed {
+            if self.speed[i] <= resting_speed && !self.falling[i] {
                 self.off[i] = self.stored_vel[i];
             }
         }
@@ -109,16 +117,17 @@ impl RegionBuffer {
 
     /// Write the owned grains to `out` (same order as the region's grains):
     /// end position rounded to units and kept inside `walls`, velocity
-    /// rounded to the i16 range, rest counter advanced. A sleeping grain is
-    /// written back unchanged; one that falls asleep now keeps no velocity.
+    /// rounded to the i16 range, rest counter advanced. A sleeping grain
+    /// (`records` are the region's grains) is written back unchanged or moved
+    /// with its cluster; one that falls asleep now keeps no velocity.
     /// Returns the number asleep after this tick.
-    pub fn store(&self, out: &mut [GrainMotion], walls: &super::BoxWalls, sleep: &super::SleepParams) -> usize {
+    pub fn store(&self, records: &[GrainRecord], out: &mut [GrainMotion], walls: &super::BoxWalls, sleep: &super::SleepParams) -> usize {
         debug_assert_eq!(out.len(), self.own);
         let mut asleep = 0;
         for (i, slot) in out.iter_mut().enumerate() {
             if self.asleep[i] {
-                *slot = GrainMotion { pos: self.start[i], vel: [0; 3], rest: self.rest[i] };
-                asleep += 1;
+                *slot = locked_motion(&records[i], walls);
+                asleep += usize::from(records[i].flags & LANDING == 0);
                 continue;
             }
             let rest = next_rest(self.rest[i], self.still[i], sleep);
@@ -151,6 +160,9 @@ impl RegionBuffer {
         self.stored_vel.clear();
         self.rows.clear();
         self.asleep.clear();
+        self.falling.clear();
+        self.airborne.clear();
+        self.grain_solves = 0;
         self.rest.clear();
         self.still.clear();
         self.touched.clear();
@@ -177,6 +189,8 @@ impl RegionBuffer {
         self.stored_vel.push(record.motion.vel.map(f32::from));
         self.rows.push(record.row);
         self.asleep.push(record.flags & ASLEEP != 0);
+        self.falling.push(record.flags & FALLING != 0);
+        self.airborne.push(record.flags & AIRBORNE != 0);
         self.rest.push(record.motion.rest);
     }
 

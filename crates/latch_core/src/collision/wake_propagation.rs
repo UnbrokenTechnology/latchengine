@@ -1,6 +1,6 @@
 //! Wake every sleeping grain resting on a woken one, in the same tick.
 
-use super::grain_record::{GrainRecord, ASLEEP, WAKE_SEED};
+use super::grain_record::{GrainRecord, ASLEEP, FALLING, WAKE_SEED};
 use super::region_partition::RegionPartition;
 use rayon::prelude::*;
 
@@ -69,7 +69,8 @@ fn resting_on(partition: &RegionPartition, k: usize, contact: i64, gravity: [i16
                 let cell = [base[0] + dx, base[1] + dy, base[2] + dz];
                 for j in partition.cell_at(cell) {
                     let other = &sorted[j];
-                    if other.flags & WAKE_SEED != 0 {
+                    // Visited, or in a moving locked cluster (which rests on nothing).
+                    if other.flags & (WAKE_SEED | FALLING) != 0 {
                         continue;
                     }
                     let d = [0, 1, 2].map(|a| i64::from(other.motion.pos[a]) - i64::from(me.motion.pos[a]));
