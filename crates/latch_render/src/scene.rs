@@ -1,4 +1,5 @@
 //! World-space solids and presentation history. No camera values enter the simulation.
+mod walkers;
 use crate::camera::{Camera, Frustum, Lighting};
 use glam::{DVec3, Mat3, Quat, Vec3};
 use latch_core::{
@@ -118,6 +119,7 @@ pub struct Scene {
     pub lighting: Lighting,
     pub(crate) half: Vec3,
     items: Vec<Item>,
+    walking: walkers::Walkers,
     follow: Option<Key>,
     target: Motion,
     centre: Motion,
@@ -144,6 +146,7 @@ impl Scene {
             lighting: Lighting::default(),
             half: size.as_vec3() * 0.5,
             items: vec![],
+            walking: Default::default(),
             follow: None,
             target: Motion::default(),
             centre: Motion::default(),
@@ -213,10 +216,12 @@ impl Scene {
         let reset = self.sampled.is_none();
         self.sampled_items = self.items.len();
         self.sampled = Some(tick);
+        self.capture_walkers(state, reset, same_tick);
         for item in &mut self.items[start..] {
             if let Some(key) = item.key {
                 item.motion
                     .sample(state, key, reset || self.teleports.contains(&key));
+                self.walking.apply(key, &mut item.motion, false);
             }
         }
         let snap = self.follow.is_some_and(|key| {
@@ -225,6 +230,9 @@ impl Scene {
                     .target
                     .sample(state, key, reset || self.teleports.contains(&key))
         });
+        let walking = self
+            .follow
+            .is_some_and(|key| self.walking.apply(key, &mut self.target, true));
         if !same_tick && !reset {
             self.teleports.clear();
         }
@@ -247,6 +255,9 @@ impl Scene {
             let old = self.centre.current;
             self.centre.previous = if snap { goal } else { old };
             self.centre.current = self.centre.previous.lerp(goal, 0.2);
+            if walking {
+                self.centre.current.y = goal.y;
+            }
             if snap {
                 self.angles = [0.; 2];
                 self.stride = 0.;
@@ -289,6 +300,38 @@ impl Scene {
         let yaw = self.angles[0] + (self.angles[1] - self.angles[0]) * alpha;
         let facing = Quat::from_rotation_y(yaw);
         let swing = self.swing[0] + (self.swing[1] - self.swing[0]) * alpha;
+        let mut draw = |p: Vec3, rotation: Quat, shape: Shape| {
+            let half = Mat3::from_quat(rotation).abs() * (shape.size * 0.5);
+            let visible = view.sees(p, half);
+            let caster = self.lighting.shadows && light.sees(p, half);
+            if !visible && !caster {
+                return;
+            }
+            let [_, r, g, b] = shape.colour.to_be_bytes();
+            let instance = Instance {
+                position: p.to_array(),
+                rotation: rotation.to_array(),
+                size: shape.size.to_array(),
+                colour: [
+                    r,
+                    g,
+                    b,
+                    if matches!(shape.kind, Primitive::Capsule) {
+                        255
+                    } else {
+                        0
+                    },
+                ],
+            };
+            let i = shape.kind as usize;
+            if visible {
+                bins[i].push(instance);
+            }
+            if caster {
+                bins[i + 4].push(instance);
+            }
+        };
+        self.walking.draw(alpha as f64, &mut draw);
         for item in &self.items {
             if item.key.is_some() && item.motion.entity.is_none() {
                 continue;
@@ -314,35 +357,7 @@ impl Scene {
                 (item.offset, turn * shape.rotation)
             };
             let p = item.motion.at(alpha as f64).as_vec3() + turn * offset;
-            let half = Mat3::from_quat(rotation).abs() * (shape.size * 0.5);
-            let visible = view.sees(p, half);
-            let caster = self.lighting.shadows && light.sees(p, half);
-            if !visible && !caster {
-                continue;
-            }
-            let [_, r, g, b] = shape.colour.to_be_bytes();
-            let instance = Instance {
-                position: p.to_array(),
-                rotation: rotation.to_array(),
-                size: shape.size.to_array(),
-                colour: [
-                    r,
-                    g,
-                    b,
-                    if matches!(shape.kind, Primitive::Capsule) {
-                        255
-                    } else {
-                        0
-                    },
-                ],
-            };
-            let i = shape.kind as usize;
-            if visible {
-                bins[i].push(instance);
-            }
-            if caster {
-                bins[i + 4].push(instance);
-            }
+            draw(p, rotation, shape);
         }
     }
 }

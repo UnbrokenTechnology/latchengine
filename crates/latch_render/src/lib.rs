@@ -37,3 +37,4 @@ pub struct DeviceCapabilities {
 }
 pub mod camera;
 mod meshes;
+pub mod walking;
