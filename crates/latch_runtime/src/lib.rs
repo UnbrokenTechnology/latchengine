@@ -14,7 +14,7 @@ pub use latch_core::{
     character::CharacterSettings, game::Axis, Game, Key, LevelBox, Position, Velocity,
 };
 pub use latch_render::camera::{Camera, Lighting};
-pub use latch_render::scene::{Scene, Shape};
+pub use latch_render::scene::{Figure, Joint, Scene, Shape, Side};
 pub use latch_services::{
     character::{flat_motor, Jump, Locomotion, Walker},
     intents::{ai, Intent, Recording, Remote, Source, Sources, Timeline, WireIntent},

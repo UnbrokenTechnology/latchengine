@@ -39,3 +39,4 @@ pub mod camera;
 mod meshes;
 pub mod text;
 mod text_batch;
+pub mod walking;

@@ -21,6 +21,9 @@ impl Bounds {
     }
 }
 
+// One tenth of a nanometre, for reconstructing points on a box face.
+pub(super) const FACE_TOLERANCE: f64 = 1e-5;
+
 pub struct Solid {
     pub(super) id: u64,
     pub(super) bounds: Bounds,
@@ -36,6 +39,10 @@ pub struct Contact {
 }
 
 impl Solid {
+    /// Centre, orthonormal local axes and half extents in native units.
+    pub fn frame(&self) -> (DVec3, DMat3, DVec3) {
+        (self.center, self.axes, self.half)
+    }
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -76,6 +83,87 @@ impl Solid {
             }
         }
         best
+    }
+
+    // Both corners and every point between them must lie inside the top.
+    pub(super) fn covers_top(&self, center: DVec3, half: DVec3) -> bool {
+        if self.axes.y_axis != DVec3::Y {
+            return false;
+        }
+        let to_local = self.axes.transpose();
+        let extent = to_local.x_axis.abs() * half.x + to_local.z_axis.abs() * half.z;
+        let used = (to_local * (center - self.center)).abs() + extent;
+        used.x <= self.half.x + FACE_TOLERANCE && used.z <= self.half.z + FACE_TOLERANCE
+    }
+    // Clip both sides of a strip to the upward face and the allowed heights.
+    // On a slope the height varies linearly with distance along the strip.
+    pub(super) fn top_interval(
+        &self,
+        start: DVec3,
+        direction: DVec3,
+        half_width: DVec3,
+        lowest: f64,
+        highest: f64,
+        minimum_up: f64,
+    ) -> Option<(f64, f64)> {
+        let to_local = self.axes.transpose();
+        let local_start = to_local * (start - self.center);
+        let local_direction = to_local * direction;
+        let up = to_local.y_axis;
+        for axis in 0..3 {
+            if up[axis].abs() + 1e-9 < minimum_up || up[axis].abs() < 1e-9 {
+                continue;
+            }
+            let mut first = f64::NEG_INFINITY;
+            let mut last = f64::INFINITY;
+            let mut clip = |coordinate: f64, rate: f64, min: f64, max: f64| {
+                if rate.abs() < 1e-12 {
+                    return coordinate >= min - 1e-6 && coordinate <= max + 1e-6;
+                }
+                let (entry, exit) = ((min - coordinate) / rate, (max - coordinate) / rate);
+                first = first.max(entry.min(exit));
+                last = last.min(entry.max(exit));
+                first <= last
+            };
+            // Intersect the intervals on both long edges of the strip.
+            // Convexity guarantees coverage everywhere between them.
+            if [-half_width, half_width].into_iter().all(|offset| {
+                let edge_start = local_start + to_local * offset;
+                let height_offset =
+                    (self.half[axis] * up[axis].signum() - edge_start[axis]) / up[axis];
+                let slope = -local_direction[axis] / up[axis];
+                let face_start = edge_start + up * height_offset;
+                let face_direction = local_direction + up * slope;
+                clip(start.y + height_offset, slope, lowest, highest)
+                    && (0..3).all(|other_axis| {
+                        other_axis == axis
+                            || clip(
+                                face_start[other_axis],
+                                face_direction[other_axis],
+                                -self.half[other_axis],
+                                self.half[other_axis],
+                            )
+                    })
+            }) {
+                return Some((first, last));
+            }
+        }
+        None
+    }
+    pub(super) fn narrow_direction(&self) -> DVec3 {
+        if self.half.x <= self.half.z {
+            self.axes.x_axis
+        } else {
+            self.axes.z_axis
+        }
+    }
+    pub(super) fn broad_face(&self, normal: DVec3, minimum: f64) -> bool {
+        let local_normal = self.axes.transpose() * normal;
+        (0..3).any(|axis| {
+            local_normal[axis].abs() > 1. - 1e-12
+                && self.half[(axis + 1) % 3] >= minimum
+                && self.half[(axis + 2) % 3] >= minimum
+        })
     }
 
     /// Signed surface gap and outward normal. Segment is half the straight

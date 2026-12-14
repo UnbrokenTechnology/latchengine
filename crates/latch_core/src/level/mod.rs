@@ -1,5 +1,6 @@
 //! Static level contacts. A body moves against the level independently
 //! of other movers. For interactions between grains see crate::collision.
+mod footing;
 pub mod geometry;
 pub mod index;
 pub mod motion;
@@ -16,6 +17,7 @@ const SPHERE: i16 = 0;
 const CAPSULE: i16 = 1;
 // A rounded foot can take several ticks to move around a tread edge.
 const ON_STEP_EDGE: i16 = 2;
+const UNSUPPORTED: i16 = 3;
 const SLEEP_TICKS: i16 = 30;
 const NORMAL: f64 = 1_000_000_000.0;
 
@@ -82,6 +84,7 @@ pub struct Ground<Id = u64> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Body {
     support: u64,
+    tread: u64,
     obstacle: u64,
     obstacle_normal: [i32; 3],
     normal: [i32; 3],
@@ -103,6 +106,7 @@ impl Body {
         }
         Self {
             support: 0,
+            tread: 0,
             obstacle: 0,
             obstacle_normal: [0; 3],
             normal: [0; 3],
@@ -155,13 +159,15 @@ impl Body {
         self.slope = (degrees.to_radians().cos() * NORMAL).round().max(1.) as i32;
         Ok(self)
     }
-    /// Whether the feet have support after the last sweep. Includes an
-    /// assisted stair edge even when its steep normal gives no [Self::ground].
-    /// An unsupported drop beyond a ledge is not a step.
+    /// May the character stand, turn, sleep or take off here?
     pub fn is_supported(self) -> bool {
-        self.normal != [0; 3] || self.kind == ON_STEP_EDGE
+        self.kind == ON_STEP_EDGE || (self.kind != UNSUPPORTED && self.normal != [0; 3])
     }
-
+    /// The load-bearing surface, including the paving behind a kerb.
+    pub fn tread(self) -> Option<u64> {
+        self.is_supported().then_some(self.tread)
+    }
+    /// Physical contact passing the normal test, independent of walking support.
     pub fn ground(self) -> Option<Ground> {
         (self.normal != [0; 3]).then(|| Ground {
             body: self.support,
@@ -175,6 +181,13 @@ impl Body {
             body: self.obstacle,
             normal: self.obstacle_normal.map(|a| a as f64 / NORMAL),
         })
+    }
+    /// Authored radius and half height in metres, including rounded ends.
+    pub fn dimensions(self) -> (f64, f64) {
+        (
+            self.radius as f64 / SCALE,
+            (self.half_segment as f64 + self.radius as f64) / SCALE,
+        )
     }
     pub fn asleep(self) -> bool {
         self.rest >= SLEEP_TICKS
