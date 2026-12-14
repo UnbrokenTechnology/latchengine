@@ -52,7 +52,18 @@ Solved one contact at a time, the light body passes on no more than its own mome
 
 Ground that moves up does not count as ground here, or light bodies on their way up could lift any weight.
 
-**A squeezed body wakes sleepers.** A sleeper does not give way to what leans on it, so a small sphere between it and a heavy one stayed pressed in for good. Now a body that began the tick pressed into another awake one, by more than a resting pair may be, wakes the sleepers it touches.
+## Sleep and support
+
+Wake a resting body when keeping it fixed would block a normal impact, prevent relief of excess compression or leave it without a support it relied on.
+
+- A direct strike has relative speed into the swept contact normal greater than `wake_speed`. An existing overlap can give a touch time of zero even for a sliding or separating pair. Only the closing component counts. The joint impact estimate can also move a sleeper. Either way a struck body moves this tick and resets its own rest counter. A placement correction can point the other way. Counting that adjustment as another strike kept waking settled contacts in the pile tests.
+- A sleeper yields next tick if it overlaps an awake neighbour beyond the rest allowance. It also yields if it overlaps an awake neighbour already squeezed beyond that allowance by another awake body.
+- A lower body supports an upper one if a free step under gravity would encounter it. If that was true at the start but is no longer true after the lower body's movement, wake the upper one, even for slow withdrawal. Use the penultimate pass and round the movement to stored units, leaving one neighbour step for the wake. A strike on the lower body need not remove the support. Recheck what rests on each newly woken body as it moves.
+- An explicit wake box or a change of floor can invalidate the base of a whole stack. This starts a support walk through both awake and sleeping bodies, at most `iterations` edges per tick. Only this walk marks sleepers with `REST_WOKEN` to continue it. A small gap that gravity closes in one step can still carry this walk.
+
+Two neighbours can both enter sleep on the same pass. Each knows its own final step and only the other's penultimate step. In addition to the usual rest check, each takes at most half the remaining room along the starting normal on the tick it would sleep. Let d be the starting distance and m the touching distance less the permitted overlap. If each rounded step closes by less than (d − m)/2 along that normal, the final separation projected onto it exceeds m, so the actual distance does too. With zero overlap allowance, equality is allowed. This protects against both bodies rounding inward without adding another copy hop. It can delay sleep when neighbours move together.
+
+With gravity and sleeping on, the 15 original piles in `order_free_size_sleep` all slept by tick 1,500. So did 20 new equal-mass and 20 new mixed-mass piles of 2,880 spheres. Their positions, velocities and rest counts were unchanged at tick 3,000. Worst final overlaps in the new piles were 4.959% and 4.939% respectively. Run the ignored `follow_piles_through_three_thousand_ticks` measurement to repeat those falls and an additional compression case.
 
 ## Links
 
@@ -76,24 +87,22 @@ For each such group, sort bodies and contact pairs by key. Minimize kinetic ener
 
 A later push can put two bodies on crossing paths, particularly on the tick after a bend. A correction across a path runs out of room at half the margin per body. When predicted penetration along the normal exceeds the combined margin, the placement solve shortens the path instead. For first touch at t and error e, keep t + (1 − t) × margin / (2e) of the travel. At equal fractions on both paths the remaining normal error is half a margin. Use the earliest such limit over all neighbours and repeat on subsequent passes, leaving the final one for ordinary correction and friction. The shortened segment stays inside the swept envelope. Different neighbours may set different limits, so this is not a guarantee against crossing. Momentum still gets the ordinary paired impulses.
 
-The search margin includes gaps. An upward wake from a previously disturbed support follows actual contact, since a possible future hit cannot support a load at rest. This is independent of predicting a closing gap during a strike. An awake body directly wakes a sleeper if their overlap exceeds the ordinary rest allowance. A body squeezed by another awake body still wakes any overlapping sleeper.
-
 In `order_free_impacts.rs`, straight horizontal rows on the floor start asleep except for the striker. With gravity −50, no friction or damping loss, masses 10, 100 or 1,000 against 1 and speeds 300 or 3,000, all bodies shared the rounded common speed on impact for 1 through 6 and 12 lights. Peak overlap was zero. At 1,000:1 and 3,000 with three lights it used to be 77.15%. In the original free row of three it fell from 77.7% to zero.
 
-At 1,000:1, all 30 floor rows with 3, 6 or 12 lights and gaps of 1, 10, 50, 100 or 400 reached 95% by tick 18 at 300 or tick 10 at 3,000. The largest overlaps were 2.65% and 9.75% respectively. In the original three-light bend at 3,000, peak overlap fell from 16.19% with the first estimate to 0.03%. At three angles with friction 0 or 0.2 the largest fast peak was 6.66%. None of these rows crossed in 601 ticks.
+At 1,000:1, all 30 floor rows with 3, 6 or 12 lights and gaps of 1, 10, 50, 100 or 400 reached 95% by tick 18 at 300 or tick 10 at 3,000. The largest overlaps were 2.65% and 9.65% respectively. In the original three-light bend at 3,000, peak overlap fell from 16.19% with the first estimate to 0.03%. At three angles with friction 0 or 0.2 the largest fast peak was 6.66%. None of these rows crossed in 601 ticks.
 
 The default reach is the smallest tested that gave every length from 1 to 26 lights at least 95% by tick five at both speeds. For fewer copies, R = 13 shares speed on impact through 12 lights but reached 79.55% compression somewhere in that longer sweep. At ten passes, R = 4, 7, 10, 13, 16 and 20 give 23, 32, 41, 50, 59 and 71 hops respectively. Run the ignored `measure_reach` test for individual lengths and `order_free_cost` with `REACH` and optionally `SETTLE=1` for timings.
 
-The following sweep uses 1,000:1 straight rows on a floor with sleeping on, no friction or damping loss and ten passes. The first length column gives the last length with all speeds equal to the rounded common speed on the first tick. The next three give all lengths reaching 95% at the far end. Peaks cover 20 ticks. Times in the last column are medians of three separate runs of 20,000 active mixed spheres per reach, independent of the row speed. Differences between settings were smaller than the variation between runs.
+The following sweep uses 1,000:1 straight rows on a floor with sleeping on, no friction or damping loss and ten passes. The first length column gives the last length with all speeds equal to the rounded common speed on the first tick. The next three give all lengths reaching 95% at the far end. Peaks cover 20 ticks. Times in the last column predate the sleep changes and are medians of three separate runs of 20,000 active mixed spheres per reach, independent of the row speed. Differences between settings were smaller than the variation between runs.
 
 | R | Hops | Speed | Shared on hit through | By 2 | By 5 | By 20 | Peak 1–12 / 1–26 (%) | Mixed ms |
 |---:|---:|---:|---:|---|---|---|---|---:|
-| 4 | 23 | 300 | 3 | 1–3 | 1–3 | 1–3 | 9.7 / 10.6 | 55.80 |
-| 4 | 23 | 3000 | 3 | 1–3 | 1–3 | 1–3 | 37.65 / 75.95 | 55.80 |
-| 7 | 32 | 300 | 6 | 1–6, 8 | 1–12 | 1–13 | 7.55 / 12.9 | 51.50 |
-| 7 | 32 | 3000 | 6 | 1–6, 8 | 1–13 | 1–13 | 6.25 / 98.4 | 51.50 |
-| 10 | 41 | 300 | 9 | 1–13 | 1–18 | 1–19 | 3.05 / 11.35 | 56.81 |
-| 10 | 41 | 3000 | 9 | 1–14 | 1–19 | 1–19 | 3.85 / 93.45 | 56.81 |
+| 4 | 23 | 300 | 3 | 1–3 | 1–3 | 1–3 | 10.7 / 11.2 | 55.80 |
+| 4 | 23 | 3000 | 3 | 1–3 | 1–3 | 1–3 | 37.4 / 75.3 | 55.80 |
+| 7 | 32 | 300 | 6 | 1–6, 8 | 1–11 | 1–13 | 7.1 / 14.75 | 51.50 |
+| 7 | 32 | 3000 | 6 | 1–6, 8 | 1–13 | 1–13 | 6.25 / 99.35 | 51.50 |
+| 10 | 41 | 300 | 9 | 1–13 | 1–18 | 1–19 | 3.05 / 13.9 | 56.81 |
+| 10 | 41 | 3000 | 9 | 1–14 | 1–19 | 1–19 | 3.85 / 79.65 | 56.81 |
 | 13 | 50 | 300 | 12 | 1–19 | 1–20 | 1–20 | 0.0 / 7.2 | 59.23 |
 | 13 | 50 | 3000 | 12 | 1–20 | 1–20, 22–23 | 1–20, 22–23 | 0.0 / 79.55 | 59.23 |
 | 15 | 56 | 300 | 14 | 1–23 | 1–24 | 1–24 | 0.0 / 6.6 | 55.09 |
@@ -103,7 +112,7 @@ The following sweep uses 1,000:1 straight rows on a floor with sleeping on, no f
 | 20 | 71 | 300 | 19 | 1–26 | 1–26 | 1–26 | 0.0 / 3.55 | 56.97 |
 | 20 | 71 | 3000 | 19 | 1–26 | 1–26 | 1–26 | 0.0 / 3.85 | 56.97 |
 
-For the default comparison, three release runs per version alternated on the same M1 Max. Each result is the median of three 50-tick medians, listed in the order main → round 1 → round 2. Active 20,000 mixed spheres took 56.4 → 71.8 → 62.8 ms/tick (round 2 -12.5% vs round 1 and +11.3% vs main). Active 100,000 equal grains took 187.0 → 184.0 → 218.6 ms. With sleep on after 1,500 settling ticks, the same mixed count took 8.02 → 8.64 → 8.71 ms with 20 awake in each run. The settled cost was effectively unchanged from round 1. Timings exclude copying and vary with host load. The equal-grain regression remains unexplained. Equal masses skip the estimate but still use the new placement limit.
+Equal masses skip the estimate but still check the placement limit. Profiling 100,000 active equal grains showed that computing the swept contact separately for placement and momentum was expensive. Inlining `PairState::touch` lets each caller use only the fields it needs. Five paired release runs on an M1 Max gave 179.24 → 165.72 ms per tick for active equal grains and 53.01 → 53.02 for 20,000 active mixed spheres, excluding copying. With identical settled beds and 20 bodies still falling, times were 43.50 → 41.77 and 8.65 → 8.93 respectively. These are medians of 50-tick medians. All four scene checksums matched between builds.
 
 ## Two servers
 
@@ -134,7 +143,7 @@ With R = 0 the estimate is disabled and the distance is P × (B + 2S). When **al
 |---|---|---|
 | Queue of touching spheres 1.6 to 9 m wide, each twice as heavy as the next | up to the centre of the tenth (42.4 m) | never (3,000 ticks) |
 | same | 10 µm less | 0 |
-| Mixed pile of 1,200 (masses 1 to 1,280) | by the rule (781,000 units) | never (600 ticks) |
+| Mixed pile of 1,200 (masses 1 to 1,280) | by the rule (514,000 units) | never (600 ticks) |
 | same | 8,000 units | differs |
 | Chain of 30 links, ball 100, swinging across the border | all 31 spheres | never (1,500 ticks) |
 | same | 29 / 20 / 10 of 31 | 280 / 167 / 56 |
@@ -221,9 +230,9 @@ Momentum is kept because a body's velocity is its displacement without the movin
 
 ## Not done yet
 
-- **Transmission through light bodies remains local.** Two scenes can agree inside the copy distance and have different masses at the unseen end. Their exact common speeds differ. Competing strikes can also divide a load. At 1,000:1 and 3,000, 24 lights on the floor reached 1,480 at both ends on tick two (3.85% peak overlap). With 20 passes and the same reach, the ends still took two ticks. At 48 and 96 lights there were still crossings and 100% peak compression. At 300, the far end of both longer rows was stationary after 600 ticks and the 96-light row ended 41.85% compressed.
+- **Transmission through light bodies remains local.** Two scenes can agree inside the copy distance and have different masses at the unseen end. Their exact common speeds differ. Competing strikes can also divide a load. At 1,000:1 and 3,000, 24 lights on the floor reached 1,480 at both ends on tick two (3.85% peak overlap). With 20 passes and the same reach, the ends still took two ticks. At 48 and 96 lights there were still crossings and 100% peak compression. At 300, the far end of both longer rows was stationary after 600 ticks and the 96-light row ended 41.70% compressed. With the combined wake rule, the fast 48- and 96-light rows flagged 39 and 388 crossings, up from 21 and 107 with the impact changes alone.
 - **Closing gaps and sideways motion are estimates.** The projected constraint can move a body before the gap closes. Only gaps inside the search margin are forecast after the first hit. In the 12-light row with gaps of 400 at 300, both ends reached 145 instead of the ideal rounded 149. In a bend, lights can leave the row, so a straight row's common speed is only a reference.
-- **Sleep in arbitrary piles is unproven.** The three equal-mass, unequal-size piles and the three mixed piles in `order_free_small_between_big` all slept by tick 1,500. A wake travelling up through contacts can stop at a gap even if the body above it would have fallen onto the one below on the next tick.
+- **Sleep in arbitrary piles is unproven.** A moving support's final pass can differ from the penultimate one used to test withdrawal. The check uses one free step of gravity and does not solve for a static balance of forces across a group.
 - **A falling pile still has deep presses for a moment**, about 30% of the small sphere's width, as it does with spheres that are all alike.
 - **A chain that whips loses energy**: links that turn faster than 64 steps per tick can follow are held together at the expense of energy.
 - **Copies are chosen by the caller.** Nothing in `latch_net` sends them yet; the tests and the demos exchange them inside one process. Copying whole groups limits how much one chain may hold together: a net across a whole world would be copied to every server.

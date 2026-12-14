@@ -175,7 +175,9 @@ impl PairState {
 
     /// The contact of the two while they move by `motion` (this body's minus
     /// the other's): they may come no closer along its normal than touching.
-    #[inline]
+    // Called for both placement and momentum in every pass. Keeping
+    // the contact here lets each caller use only the fields it needs.
+    #[inline(always)]
     fn touch(&self, motion: [f32; 3], weights: [f32; 2], pushes: (f32, f32), model: &ContactModel) -> Option<Touch> {
         let (time, at) = first_touch(self.start, motion, self.reach)?;
         let normal = self.unit(at);
