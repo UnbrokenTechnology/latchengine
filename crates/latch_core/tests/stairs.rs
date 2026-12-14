@@ -1,4 +1,8 @@
+//! Run with --nocapture for each flight's travel, largest vertical displacement
+//! (position units), ticks without walkable ground and worst horizontal error.
 use latch_core::{
+    glam::DVec3,
+    level::geometry::Bounds,
     level::{geometry::Solid, index::Index, motion::Scene},
     Body, LevelBox, Position, Velocity,
 };
@@ -64,6 +68,23 @@ fn walk(
         worst_error = worst_error
             .max((m.position.x - p.x - v.x).abs())
             .max((m.position.z - p.z - v.z).abs());
+        let center = DVec3::new(
+            m.position.x as f64,
+            m.position.y as f64,
+            m.position.z as f64,
+        );
+        let half = 90000. - radius * 100000.;
+        let reach = DVec3::new(radius * 100000., 90000., radius * 100000.);
+        index.visit(
+            Bounds {
+                lo: center - reach,
+                hi: center + reach,
+            },
+            |solid| {
+                let gap = solid.contact(center, half, radius * 100000.).gap;
+                assert!(gap >= -1., "penetration at {center:?}: {gap}");
+            },
+        );
         jump = jump.max((m.position.y - p.y).abs());
         ticks += 1;
         air += i32::from(m.ground().is_none());
@@ -104,7 +125,7 @@ fn walk(
     }
 }
 #[test]
-fn stairs() {
+fn ten_steps_keep_the_requested_horizontal_motion() {
     let mut failures = 0;
     let mut count = 0;
     for rise in [0.10, 0.15, 0.20, 0.25, 0.30] {
@@ -135,7 +156,7 @@ fn stairs() {
                                     walk(&index, 10. * rise, 10. * tread, r, speed, angle, down);
                                 println!("flight {rise} {tread} {style} {r} {speed} {angle} {down} {} {:.6} {} {} {} {} {}",w.passed,w.kept,w.jump,w.air,w.ticks,w.arrived,w.worst_error);
                                 failures +=
-                                    usize::from(!w.passed || !w.arrived || w.worst_error > 1);
+                                    usize::from(!w.passed || !w.arrived || w.worst_error != 0);
                                 count += 1;
                             }
                         }
@@ -165,8 +186,83 @@ fn separate_parts() {
             let h = if style == "kerb" { 0.19 } else { 0.2 };
             let w = walk(&level(boxes), h, 0.5, 0.3, 3., angle, false);
             println!("parts {style} {angle} {w:?}");
-            failures += usize::from(!w.passed || !w.arrived || w.worst_error > 1);
+            failures += usize::from(!w.passed || !w.arrived || w.worst_error != 0);
         }
     }
     assert_eq!(failures, 0);
+}
+
+fn assert_blocked(obstacles: Vec<LevelBox>, radius: f64, limit: f64, speed: f64) {
+    let index = level(obstacles);
+    let scene = Scene::new(&index);
+    let mut p = Position::metres(-0.7, 0.9, 0.).unwrap();
+    let mut body = Body::capsule(radius, 1.8)
+        .unwrap()
+        .with_step_height(limit)
+        .unwrap();
+    let mut desired = Velocity::metres_per_second(speed, 0., 0.).unwrap();
+    for tick in 0..160 {
+        let m = scene.advance(p, desired, body);
+        p = m.position;
+        body = m.body;
+        desired.y = m.velocity.y;
+        assert!(
+            p.x < 0 && p.y == 90000,
+            "tick {tick} {radius} {limit} {speed} {p:?}"
+        );
+    }
+}
+
+#[test]
+fn high_risers_walls_and_low_ceilings_block_repeated_attempts() {
+    for radius in [0.25, 0.30, 0.40] {
+        for speed in [1.5, 3., 6.] {
+            let floor = slab(-4., 0., -0.1, 0.);
+            for (height, limit) in [(0.31, 0.30), (3., 0.30), (0.10, 0.05)] {
+                assert_blocked(vec![floor, slab(0., 4., 0., height)], radius, limit, speed);
+            }
+            assert_blocked(
+                vec![floor, slab(0., 4., 0., 0.2), slab(-2., 4., 1.98, 2.1)],
+                radius,
+                0.30,
+                speed,
+            );
+        }
+    }
+}
+
+#[test]
+fn repeated_small_moves_cannot_walk_up_a_steep_ramp() {
+    for angle in [46_f64, 60., 80.] {
+        let a = angle.to_radians();
+        let ramp = LevelBox::metres(
+            [
+                2. * a.cos() + 0.05 * a.sin(),
+                2. * a.sin() - 0.05 * a.cos(),
+                0.,
+            ],
+            [4., 0.1, 4.],
+        )
+        .unwrap()
+        .rotated([0., 0., angle])
+        .unwrap();
+        for speed in [0.5, 1.5, 6.] {
+            assert_blocked(vec![slab(-4., 0., -0.1, 0.), ramp], 0.3, 0.3, speed);
+        }
+    }
+}
+
+#[test]
+fn a_cliff_does_not_pull_the_capsule_down_like_a_lower_tread() {
+    let index = level(vec![slab(-2., 0., -0.1, 0.)]);
+    let scene = Scene::new(&index);
+    let p = Position::metres(0.20, 0.6 + (0.3_f64.powi(2) - 0.2_f64.powi(2)).sqrt(), 0.).unwrap();
+    let v = Velocity::new(5000, 0, 0);
+    let body = Body::capsule(0.3, 1.8).unwrap();
+    let edge = scene.advance(p, v, body);
+    let free = scene.advance(p, v, body.with_step_height(0.).unwrap());
+    assert_eq!(edge.position, free.position);
+    assert!(edge.ground().is_none());
+    let next = scene.advance(edge.position, v, edge.body);
+    assert_eq!(next.velocity.y, -251);
 }

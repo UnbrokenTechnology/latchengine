@@ -62,6 +62,22 @@ impl Solid {
         }
     }
 
+    /// Most upward face containing this surface point, including incident
+    /// faces at an edge. The normal of a rounded foot can differ from it.
+    pub(super) fn upward_face(&self, point: DVec3) -> DVec3 {
+        let local = self.axes.transpose() * (point - self.center);
+        let mut best = DVec3::ZERO;
+        for i in 0..3 {
+            if (local[i].abs() - self.half[i]).abs() < 1e-5 {
+                let face = self.axes.col(i) * local[i].signum();
+                if face.y > best.y {
+                    best = face;
+                }
+            }
+        }
+        best
+    }
+
     /// Signed surface gap and outward normal. Segment is half the straight
     /// spine length. Position, segment and radius are in engine units.
     pub fn contact(&self, position: DVec3, segment: f64, radius: f64) -> Contact {

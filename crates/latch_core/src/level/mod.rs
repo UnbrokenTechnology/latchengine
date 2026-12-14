@@ -14,8 +14,8 @@ use glam::{DQuat, DVec3, EulerRot};
 const SCALE: f64 = UNITS_PER_METRE as f64;
 const SPHERE: i16 = 0;
 const CAPSULE: i16 = 1;
-// A rounded foot can take several ticks to get over a riser.
-const CLIMBING: i16 = 2;
+// A rounded foot can take several ticks to move around a tread edge.
+const ON_STEP_EDGE: i16 = 2;
 const SLEEP_TICKS: i16 = 30;
 const NORMAL: f64 = 1_000_000_000.0;
 

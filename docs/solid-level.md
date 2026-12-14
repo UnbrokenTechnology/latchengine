@@ -58,8 +58,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 - The default game moves entities with `Position` and `Velocity` freely. Add a `Body` for level contacts and gravity. A custom schedule can include `latch_core::level::movement()` once in place of free movement. Use `Body::ground()` in a system reading the body. The last tick's result is in the component, so querying it needs no additional cast.
 - Gravity starts at −9.81 m/s², rounded to −251 position units per 16 ms tick squared. Use `.with_gravity(-4.)?` or `.with_gravity(0.)?` on a body. A metre is 100,000 units. Keep a falling player's current velocity Y when updating X and Z. Supplying all three values replaces all three. Give a jump positive Y. The controller decides when a jump is allowed.
 - `ground` is `Some` when a walkable surface supports the body at its final position. At a join, the more upward normal wins, then the smaller key. Change the 45° limit with `.with_slope_limit(35.)?`. A standing capsule holds still. Walking preserves horizontal speed on a grade and follows descending ground. Spheres slide under gravity.
-- A grounded capsule can climb a 0.3 m step if there is headroom and space for its foot. Change that assistance with `.with_step_height(0.2)?`, or use zero to disable it. The solver checks the upward, horizontal and downward paths and looks ahead for a tread. Only the commanded horizontal distance is travelled. A steep part of a rounded step contact can briefly report no walkable support. Stair assistance lives here so it uses the same sweeps as walls and ceilings.
+- A grounded capsule can climb a 0.3 m step if there is headroom and space for its foot. Change that assistance with `.with_step_height(0.2)?`, or use zero to disable it. The solver sweeps up, across the requested distance and down. At an edge it checks the actual tread face and the rise between the contact points. A kerb, riser and tread can have different owners. On descent, following a steep edge requires another walkable tread within one step below it. At a cliff the capsule leaves the edge under gravity.
 - After 30 stationary supported ticks a body sleeps. The tick still checks nearby support and obstruction. Velocity input, lost support or penetration can wake it. To remove a platform in a simulation, despawn its key between ticks.
+
+## Sizing stairs
+
+The ten-step tests cover rises of 0.10–0.30 m, treads of 0.20–0.50 m and radii of 0.25–0.40 m. All tested combinations work in both directions. Horizontal speed stays steady. Vertical motion can be choppy, rising nearly 0.25 m in one 16 ms tick at 6 m/s. Ground reports the actual contact normal only when walkable. During a steep part of the rounded foot’s path it can be absent for several ticks even while the foot touches an edge.
+
+For a flat place to stand on each tread, allow at least the foot radius in depth. On a shallower tread of depth D with foot radius R, the largest rise that lets the foot sit flat at the front edge without hitting the next solid riser is R − √(R² − D²). For example, a 0.30 m radius on a 0.25 m tread allows about 0.134 m of rise for flat footing. Higher steps can still be climbed by moving from edge to edge. The configured step height and clear space for the entire capsule still apply.
 
 ## Scope and cost
 
@@ -73,7 +79,7 @@ Calculations use binary64 and round the result back to integer positions and vel
 
 ## Replay and servers
 
-Send the same authored integer components to each server. All motion state, including the stair transition and rest count, is in the snapshot. Keep a box on one owner and give the others its read-only record via `Simulation::set_ghosts`. A simple small level sends all static boxes once per server and refreshes them after changes or restore. Replacing ghosts replaces the entire copy set. A streaming server must cover every swept query, including recovery, sliding, step clearance, the extra foot radius of step lookahead and downhill snap. There is no chain of moving neighbours in this system. Send the ordinary entity record when transferring a player.
+Send the same authored integer components to each server. All motion state, including the stair transition and rest count, is in the snapshot. Keep a box on one owner and give the others its read-only record via `Simulation::set_ghosts`. A simple small level sends all static boxes once per server and refreshes them after changes or restore. Replacing ghosts replaces the entire copy set. A streaming server must cover every swept query, including recovery, sliding, step clearance, downhill snap and the search one step below a steep edge. There is no chain of moving neighbours in this system. Send the ordinary entity record when transferring a player.
 
 ## References
 
