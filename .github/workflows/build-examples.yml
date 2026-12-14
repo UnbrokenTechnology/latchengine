@@ -12,61 +12,38 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      # One runner per system builds both examples. Mac runners are scarce.
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        example: [poc1_triangle, poc2_moving_triangles]
         include:
-          # PoC 1 artifacts
           - os: ubuntu-latest
-            example: poc1_triangle
-            artifact_name: poc1_triangle-linux
-            artifact_path: target/release/examples/poc1_triangle
+            system: linux
           - os: windows-latest
-            example: poc1_triangle
-            artifact_name: poc1_triangle-windows.exe
-            artifact_path: target/release/examples/poc1_triangle.exe
+            system: windows
+            extension: .exe
           - os: macos-latest
-            example: poc1_triangle
-            artifact_name: poc1_triangle-macos
-            artifact_path: target/release/examples/poc1_triangle
-          # PoC 2 artifacts
-          - os: ubuntu-latest
-            example: poc2_moving_triangles
-            artifact_name: poc2_moving_triangles-linux
-            artifact_path: target/release/examples/poc2_moving_triangles
-          - os: windows-latest
-            example: poc2_moving_triangles
-            artifact_name: poc2_moving_triangles-windows.exe
-            artifact_path: target/release/examples/poc2_moving_triangles.exe
-          - os: macos-latest
-            example: poc2_moving_triangles
-            artifact_name: poc2_moving_triangles-macos
-            artifact_path: target/release/examples/poc2_moving_triangles
+            system: macos
 
     steps:
       - uses: actions/checkout@v4
-      
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
-      
+
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
             libgl1-mesa-dev libwayland-dev libxkbcommon-dev libudev-dev libasound2-dev pkg-config
-      
-      - name: Build example
-        run: cargo build --release --example ${{ matrix.example }}
-      
-      - name: Test build (compile check only, no display)
-        run: cargo build --release --example ${{ matrix.example }}
-        env:
-          # Skip running GUI app in CI (no display available)
-          SKIP_RUN: true
-      
+
+      - name: Build examples
+        run: cargo build --release --example poc1_triangle --example poc2_moving_triangles
+
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.artifact_name }}
-          path: ${{ matrix.artifact_path }}
+          name: examples-${{ matrix.system }}
+          path: |
+            target/release/examples/poc1_triangle${{ matrix.extension }}
+            target/release/examples/poc2_moving_triangles${{ matrix.extension }}
+          if-no-files-found: error
