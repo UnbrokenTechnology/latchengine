@@ -157,14 +157,19 @@ impl RegionResolver {
     /// needs border copies in `order_free` mode, if no sphere is wider than
     /// `largest` and none moves farther than `max_step` in a tick: each pass
     /// reaches one neighbour, and two neighbours start at most their two
-    /// radii, the margin and both steps apart. Allow another six passes
-    /// per iteration plus one to gather and distribute impact estimates.
+    /// radii, the margin and both steps apart. Allow three times the impact
+    /// reach plus one for identifying strikes and exchanging estimates.
     ///
     /// Spheres joined by links count as one body: if one of them is that
     /// near, copy all of them, the links, and whatever is within the rest of
     /// the distance of any of them.
     pub fn copy_distance(&self, largest: u32, max_step: u32) -> u64 {
-        self.distance_for_hops(largest, max_step, super::order_free::copy_hops(self.config.iterations))
+        let (passes, reach) = (self.config.iterations, self.config.impact_reach);
+        let hops = super::order_free::copy_hops(passes, reach);
+        // Only strike recognition and the first edge of each of the
+        // three fronts use swept paths. Later edges start within the margin.
+        let swept = (passes as u64).saturating_add(if reach == 0 { 0 } else { 4 });
+        self.distance_for_hops(largest, 0, hops).saturating_add(swept.saturating_mul(2 * u64::from(max_step)))
     }
 
     /// A tighter bound when every sphere on every server has the same mass.

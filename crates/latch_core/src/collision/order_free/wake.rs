@@ -32,7 +32,10 @@ pub(crate) fn find_woken(bodies: &[Body], relations: &Relations, solved: &Solved
             for &j in relations.of(i as usize) {
                 let (below, above) = (&bodies[i as usize].motion.pos, &bodies[j as usize].motion.pos);
                 let height: i64 = (0..3).map(|a| (i64::from(above[a]) - i64::from(below[a])) * up[a]).sum();
-                if height > 0 && !std::mem::replace(&mut reached[j as usize], true) {
+                // The margin includes gaps a new strike might close. A
+                // possible future contact cannot carry a load at rest.
+                if height > 0 && !reached[j as usize] && overlap(&bodies[i as usize], &bodies[j as usize]) >= 0.0 {
+                    reached[j as usize] = true;
                     woken[j as usize] = bodies[j as usize].asleep;
                     next.push(j);
                 }

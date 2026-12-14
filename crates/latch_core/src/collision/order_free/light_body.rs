@@ -78,23 +78,34 @@ pub(crate) struct Light<'a> {
     pub pressed: &'a [Press],
 }
 
+/// Temporary storage reused across bodies in one parallel task.
+#[derive(Default)]
+pub(super) struct Contacts {
+    planes: Vec<Plane>,
+    walls: Vec<Plane>,
+    pushing: Vec<Option<usize>>,
+}
+
 impl Light<'_> {
     /// Solve the contacts with all `heavier` neighbours. Returns what their
     /// pushes add to the light body's momentum, and leaves them theirs in
     /// `press` (by entry).
-    pub fn press(&self, heavier: &mut [Heavier], press: &mut [Press], model: &ContactModel) -> Fixed3 {
+    pub(super) fn press(&self, heavier: &mut [Heavier], press: &mut [Press], model: &ContactModel, contacts: &mut Contacts) -> Fixed3 {
         // Sums of floats depend on their order.
         heavier.sort_unstable_by_key(|h| h.body.key);
         let free = units(self.free);
         let mut x = units(self.state.off);
-        let mut planes = Vec::with_capacity(heavier.len() + 2);
-        let mut walls = self.walls();
+        let Contacts { planes, walls, pushing } = contacts;
+        planes.clear();
+        walls.clear();
+        self.walls(walls);
         // For each heavier one, the plane that pushes it too.
-        let mut pushing: Vec<Option<usize>> = vec![None; heavier.len()];
+        pushing.clear();
+        pushing.resize(heavier.len(), None);
         for round in 0..CONTACT_ROUNDS {
             let known = planes.len();
-            for (h, at) in heavier.iter().zip(&mut pushing).filter(|(_, at)| at.is_none()) {
-                *at = self.add_contact(h, x, model, &mut planes);
+            for (h, at) in heavier.iter().zip(pushing.iter_mut()).filter(|(_, at)| at.is_none()) {
+                *at = self.add_contact(h, x, model, planes);
             }
             // Walls count only once the body would leave through them.
             walls.retain(|wall| {
@@ -107,9 +118,9 @@ impl Light<'_> {
             if round > 0 && planes.len() == known {
                 break;
             }
-            x = balance(free, x, &planes);
+            x = balance(free, x, planes);
         }
-        for (h, at) in heavier.iter().zip(pushing) {
+        for (h, at) in heavier.iter().zip(pushing.iter().copied()) {
             let (normal, far) = match at {
                 Some(p) if !h.pair.other.fixed => (planes[p].normal, planes[p].missing(x) as f32 / h.pair.other.off_pushes),
                 _ => ([0.0; 3], 0.0),
@@ -170,8 +181,7 @@ impl Light<'_> {
     }
 
     /// The walls, seen from the body's (shifted) start.
-    fn walls(&self) -> Vec<Plane> {
-        let mut planes = Vec::new();
+    fn walls(&self, planes: &mut Vec<Plane>) {
         let shift = units(self.state.shift);
         for a in 0..3 {
             for (limit, sign) in [(self.body.walls.min[a], 1.0f32), (self.body.walls.max[a], -1.0)] {
@@ -184,7 +194,6 @@ impl Light<'_> {
                 planes.push(Plane { normal, bound: room * f64::from(sign), stiff: RIGID });
             }
         }
-        planes
     }
 }
 

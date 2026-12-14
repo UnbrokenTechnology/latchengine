@@ -7,6 +7,9 @@ pub struct ResolverConfig {
     /// passes over all grains. Use `RegionResolver::copy_distance` for
     /// border copies, since impact estimates need additional neighbours.
     pub iterations: usize,
+    /// Maximum number of neighbour steps from a strike for the initial
+    /// impact estimate. Zero disables the estimate. All servers must agree.
+    pub impact_reach: usize,
     /// A block is `2^block_shift` cells along each axis (cells are one
     /// diameter wide). 3 gives 8³ = 512 cells, about 600 packed grains.
     pub block_shift: u32,
@@ -37,6 +40,7 @@ impl Default for ResolverConfig {
     fn default() -> Self {
         Self {
             iterations: 10,
+            impact_reach: 16,
             block_shift: 3,
             target_region_grains: 1_000,
             max_region_blocks: 4,

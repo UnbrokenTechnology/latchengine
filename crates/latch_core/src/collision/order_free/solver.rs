@@ -71,7 +71,7 @@ pub(crate) struct Scene<'a> {
 /// Run `passes` passes. After pass `k` a body's state depends on the bodies
 /// at most `k` relations away from the initial impact estimates. A linked group counts
 /// as one body.
-pub(crate) fn solve(scene: Scene, passes: usize) -> Solved {
+pub(crate) fn solve(scene: Scene, passes: usize, impact_reach: usize) -> Solved {
     let Scene { bodies, links, params, .. } = scene;
     let model = contact_model(params);
     let mut before: Vec<PassState> =
@@ -80,8 +80,8 @@ pub(crate) fn solve(scene: Scene, passes: usize) -> Solved {
     // One entry per body and relation, if any pair is unequal enough.
     let unequal = |i: usize| scene.relations.of(i).iter().any(|&j| is_light_for(&bodies[i], &bodies[j as usize]));
     let entries = if (0..bodies.len()).into_par_iter().any(unequal) { scene.relations.first(bodies.len()) } else { 0 };
-    if entries > 0 {
-        super::impact::seed(scene, &mut before, passes);
+    if entries > 0 && impact_reach > 0 {
+        super::impact::seed(scene, &mut before, impact_reach);
     }
     let mut presses_before = vec![Press::default(); entries];
     let mut presses = presses_before.clone();
@@ -138,7 +138,9 @@ fn tasks<'a>(states: &'a mut [PassState], presses: &'a mut [Press], relations: &
 /// Where a body's relations want its start and its end; kept only to spare
 /// the allocations.
 #[derive(Default)]
-struct Wishes {
+struct Wishes<'a> {
+    heavier: Vec<Heavier<'a>>,
+    contacts: super::light_body::Contacts,
     starts: Vec<Wish>,
     ends: Vec<Wish>,
 }
@@ -159,7 +161,7 @@ struct Pass {
 /// Body `i` after this pass: every push on it, computed from the previous
 /// pass and summed as integers, then kept near its path and in the walls.
 /// `press`: what it leaves for its heavier neighbours.
-fn relax(i: usize, scene: Scene, before: Before, model: &ContactModel, pass: Pass, press: &mut [Press], wishes: &mut Wishes) -> PassState {
+fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactModel, pass: Pass, press: &mut [Press], wishes: &mut Wishes<'a>) -> PassState {
     let Scene { bodies, relations, params, .. } = scene;
     let (body, me) = (&bodies[i], before.states[i]);
     let related = relations.of(i);
@@ -169,14 +171,15 @@ fn relax(i: usize, scene: Scene, before: Before, model: &ContactModel, pass: Pas
     }
     let entry = relations.first(i);
     let mut struck = me.struck;
+    let mut until = 1.0_f32;
     let sleeps = body.asleep && !me.struck;
     let (mut end, mut off, mut pressed) = (me.end, sub(me.off, me.pressed), Fixed3::default());
     let mut by_heavier = Fixed3::default();
     let (mut end_pushes, mut off_pushes, mut touched) = (0, 0, me.touched);
-    let Wishes { starts, ends } = wishes;
+    let Wishes { starts, ends, heavier, contacts } = wishes;
     starts.clear();
     ends.clear();
-    let mut heavier: Vec<Heavier> = Vec::new();
+    heavier.clear();
     for (k, &j) in related.iter().enumerate() {
         let (other, it) = (&bodies[j as usize], &before.states[j as usize]);
         let other_sleeps = other.asleep && !it.struck;
@@ -203,6 +206,16 @@ fn relax(i: usize, scene: Scene, before: Before, model: &ContactModel, pass: Pas
             struck |= sleeps;
         }
         let place = pair.places(model, pass.last);
+        // A large correction across the free path will be clipped
+        // to the search envelope. First shorten travel along the path
+        // to the contact, which always stays inside that envelope.
+        if !pass.last {
+            if let Some((time, error)) = place.contact {
+                if error > params.contact_margin.max(0) as f32 {
+                    until = until.min(time);
+                }
+            }
+        }
         starts.extend(place.start);
         ends.extend(place.end);
         end = add(end, place.rub);
@@ -242,10 +255,14 @@ fn relax(i: usize, scene: Scene, before: Before, model: &ContactModel, pass: Pas
             by_heavier = me.by_heavier;
         } else {
             let light = Light { body, state: &me, free: add(off, pressed), pressed: pressed_before };
-            by_heavier = light.press(&mut heavier, press, model);
+            by_heavier = light.press(heavier, press, model, contacts);
         }
         off_pushes += u32::from(by_heavier != Fixed3::default());
         pressed = add(pressed, by_heavier);
+    }
+    if until < 1. {
+        end = add(me.shift, to_fixed(vec3::scale(to_f32(sub(me.end, me.shift)), until)));
+        ends.clear();
     }
     let by = together(starts);
     let moved = PassState {

@@ -81,13 +81,17 @@ fn impact(kind: &str, n: i32, mass: u32, speed: i16, passes: usize) -> MixedRun 
             }
         }
     }
+    start(scene, params, order_free(passes))
+}
+
+fn start(scene: MixedScene, params: latch_core::collision::SphereParams, config: latch_core::collision::ResolverConfig) -> MixedRun {
     let mut world = World::new();
     for b in &scene.balls {
         let [x, y, z] = b.vel;
         let rest = if b.key == Key(1) { 0 } else { params.sleep.ticks };
         spawn!(world, b.key, Pos::at(b.pos), Vel { x, y, z, rest }, b.body);
     }
-    let mut run = MixedRun::new(scene, params, order_free(passes));
+    let mut run = MixedRun::new(scene, params, config);
     run.world = world;
     run
 }
@@ -97,7 +101,10 @@ fn impact(kind: &str, n: i32, mass: u32, speed: i16, passes: usize) -> MixedRun 
 // has no such target. Count a crossing if the relative position turns
 // through at least 90 degrees and sweeps inside the larger radius.
 fn measure(kind: &str, n: i32, mass: u32, speed: i16, passes: usize) {
-    let mut run = impact(kind, n, mass, speed, passes);
+    watch(kind, n, mass, speed, impact(kind, n, mass, speed, passes));
+}
+
+fn watch(kind: &str, n: i32, mass: u32, speed: i16, mut run: MixedRun) {
     let start = if kind == "free" { 55000 / i32::from(speed) } else { 0 };
     run.ticks(start as usize);
     let axis = if kind == "drop" { 1 } else { 0 };
@@ -277,4 +284,196 @@ fn a_push_continues_beyond_the_first_search() {
             }
         }
     }
+}
+
+fn spaced(n: i32, speed: i16, gap: i32) -> MixedRun {
+    let run = impact("floor", n, 1000, speed, 10);
+    let params = *run.resolver.params();
+    let mut scene = run.scene;
+    for (index, b) in scene.balls.iter_mut().skip(1).enumerate() {
+        b.pos[0] += gap * index as i32;
+    }
+    start(scene, params, order_free(10))
+}
+
+fn bent(speed: i16, x: i32, z: i32, friction: f32) -> MixedRun {
+    let run = impact("bend", 3, 1000, speed, 10);
+    let mut params = *run.resolver.params();
+    params.tangent_friction = friction;
+    let mut scene = run.scene;
+    scene.balls[2].pos = [x, 0, z];
+    scene.balls[3].pos[0] = 2 * x;
+    scene.balls[4].pos[0] = 2 * x + 2000;
+    start(scene, params, order_free(10))
+}
+
+#[test]
+#[ignore = "measurement"]
+fn more_impacts() {
+    for speed in [300, 3000] {
+        for n in [3, 6, 12] {
+            for gap in [1, 10, 50, 100, 400] {
+                watch(&format!("gap{gap}"), n, 1000, speed, spaced(n, speed, gap));
+            }
+        }
+        for n in [1, 2, 3, 4, 5, 6, 12] {
+            let run = impact("floor", n, 1000, speed, 10);
+            let mut params = *run.resolver.params();
+            params.tangent_friction = 0.2;
+            params.linear_damping = 0.9;
+            watch("normal", n, 1000, speed, start(run.scene, params, order_free(10)));
+        }
+        for (x, z) in [(1920, 560), (1600, 1200), (1200, 1600)] {
+            for friction in [0., 0.2] {
+                watch(&format!("bend{x}-{friction}"), 3, 1000, speed, bent(speed, x, z, friction));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_last_copy_can_decide_which_strike_claims_a_contact() {
+    use common::mixed_pair::{first_mixed_difference, one_mixed_server, MixedPair, Reach};
+    use latch_core::scheduler::TickInputs;
+    for reach in [4, 7, 13, 15, 16] {
+        let mut config = order_free(10);
+        config.impact_reach = reach;
+        let params = empty_space();
+        let hops = 3 * reach + 1 + config.iterations;
+        let resolver = latch_core::collision::RegionResolver::new(params, config);
+        assert_eq!(resolver.copy_distance(7500, 1500), hops as u64 * 8000 + 14 * 3000);
+        let first = config.iterations + reach;
+        let second = first + 2 * reach;
+        // The leftmost body alone belongs to server A. Both strikes can
+        // reach the middle weight. The right one wins ties by key unless
+        // its own neighbour is already pushing it.
+        let scene = MixedScene::of(
+            (0..=hops)
+                .map(|i| {
+                    let mass = if [first, first + reach, second].contains(&i) { 1000 } else { 1 };
+                    let speed = if i <= first {
+                        12000
+                    } else if i == second {
+                        -12000
+                    } else if i > second {
+                        -24000
+                    } else {
+                        0
+                    };
+                    Ball::new((hops + 1 - i) as u64, [(i as i32) * 100000, 0, 0], 100000, mass).moving([speed, 0, 0])
+                })
+                .collect(),
+        );
+        let differs = |copies| {
+            let mut single = one_mixed_server(&scene, params, config);
+            let mut pair = MixedPair::new(&scene, params, config, 1, Reach::Nearest(copies));
+            first_mixed_difference(&mut pair, &mut single, 1, |_| TickInputs::new(), |_, _| {})
+        };
+        assert_eq!(differs(hops), None);
+        assert_eq!(differs(hops - 1), Some(0), "reach {reach}");
+    }
+}
+#[test]
+#[ignore = "reach sweep"]
+fn measure_reach() {
+    for reach in [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 18, 20, 24, 25] {
+        for speed in [300, 3000] {
+            for n in 1..=26 {
+                let setup = impact("floor", n, 1000, speed, 10);
+                let mut config = order_free(10);
+                config.impact_reach = reach;
+                let mut run = start(setup.scene.clone(), *setup.resolver.params(), config);
+                let target = f64::from(speed) * 1000. / f64::from(2000 + n);
+                let mut peak = 0f64;
+                let mut equal = false;
+                let mut t = 0;
+                for tick in 1..=20 {
+                    run.tick();
+                    if tick == 1 {
+                        equal = run.states().values().all(|(_, v)| v.x == target.round() as i16);
+                    }
+                    if t == 0 && f64::from(run.state(99).1.x) >= 0.95 * target {
+                        t = tick;
+                    }
+                    peak = peak.max(run.overlap().0);
+                }
+                println!("REACH {reach} {speed} {n} {equal} {t} {peak:.2}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_push_crosses_small_gaps_without_crushing_the_row() {
+    for speed in [300, 3000] {
+        for n in [3, 6, 12] {
+            for gap in [1, 10, 50, 100, 400] {
+                let mut run = spaced(n, speed, gap);
+                let target = f64::from(speed) * 1000. / f64::from(2000 + n);
+                for _ in 0..20 {
+                    run.tick();
+                    assert!(run.overlap().0 < 10., "{n} lights at {speed}, gap {gap}");
+                }
+                assert!(f64::from(run.state(99).1.x) >= target * 0.95, "{n} lights at {speed}, gap {gap}");
+            }
+        }
+    }
+}
+
+#[test]
+fn lights_that_turn_across_each_others_paths_have_room_to_stop() {
+    for (x, z) in [(1920, 560), (1600, 1200), (1200, 1600)] {
+        for friction in [0., 0.2] {
+            let mut run = bent(3000, x, z, friction);
+            for _ in 0..40 {
+                run.tick();
+                assert!(run.overlap().0 < 10., "offset {z}, friction {friction}");
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "additional falling piles"]
+fn more_piles() {
+    for seed in 10..20 {
+        let watch = Pile::mixed(2880, seed, 10).watch(250);
+        println!("seed {seed}: {watch:?}");
+    }
+}
+
+#[test]
+#[ignore = "transmission far beyond the default reach"]
+fn distant_end() {
+    for n in [48, 96] {
+        for speed in [300, 3000] {
+            measure("floor", n, 1000, speed, 10);
+        }
+    }
+}
+
+#[test]
+fn a_wake_climbs_a_support_but_does_not_jump_a_gap() {
+    use latch_core::collision::REST_WOKEN;
+    let mut params = empty_space();
+    params.gravity = [0, -50, 0];
+    params.sleep = SleepParams::for_diameter(2000);
+    params.walls.min[1] = 0;
+    // Both bottom spheres stand on the floor. The larger one is
+    // slightly higher but the gap makes it independent of the stack.
+    let scene = MixedScene::of(vec![
+        Ball::new(1, [0, 0, 0], 2000, 1000),
+        Ball::new(2, [0, 2000, 0], 2000, 1),
+        Ball::new(3, [2400, 50, 0], 2100, 1),
+    ]);
+    let mut world = World::new();
+    for b in &scene.balls {
+        let rest = if b.key == Key(1) { REST_WOKEN } else { params.sleep.ticks };
+        spawn!(world, b.key, Pos::at(b.pos), Vel { rest, ..Vel::ZERO }, b.body);
+    }
+    let mut run = MixedRun::new(scene, params, order_free(10));
+    run.world = world;
+    run.tick();
+    assert_eq!(run.state(2).1.rest, REST_WOKEN);
+    assert_eq!(run.state(3).1.rest, params.sleep.ticks);
 }

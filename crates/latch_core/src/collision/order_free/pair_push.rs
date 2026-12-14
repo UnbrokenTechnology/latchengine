@@ -51,6 +51,9 @@ pub(crate) struct Wish {
 /// What a relation asks of this body's place.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PlaceWishes {
+    /// First contact time and remaining penetration along the normal.
+    /// First contact time and remaining penetration along the normal.
+    pub contact: Option<(f32, f32)>,
     /// Moves the start out of an overlap.
     pub start: Option<Wish>,
     /// Moves the place where the body ends the tick.
@@ -103,6 +106,7 @@ const END_STEP: f32 = 0.6;
 
 /// How two bodies touch that move by a given motion.
 struct Touch {
+    time: f32,
     normal: [f32; 3],
     /// How much closer than touching they would end along the normal.
     error: f32,
@@ -134,6 +138,7 @@ impl PairState {
         }
         if let Some(touch) = self.touch(self.end, weights, (self.me.end_pushes, self.other.end_pushes), model) {
             out.touches = true;
+            out.contact = Some((touch.time, touch.error));
             if touch.error > 0.0 {
                 out.end = Some(Wish { normal: touch.normal, far: touch.error * touch.mine * END_STEP });
             }
@@ -176,11 +181,11 @@ impl PairState {
     /// the other's): they may come no closer along its normal than touching.
     #[inline]
     fn touch(&self, motion: [f32; 3], weights: [f32; 2], pushes: (f32, f32), model: &ContactModel) -> Option<Touch> {
-        let (_, at) = first_touch(self.start, motion, self.reach)?;
+        let (time, at) = first_touch(self.start, motion, self.reach)?;
         let normal = self.unit(at);
         let (mine, split) = self.shares(weights, self.resting_height(motion, normal, model), pushes);
         let error = self.target() - dot(add(self.start, motion), normal);
-        Some(Touch { normal, error, mine, split })
+        Some(Touch { time, normal, error, mine, split })
     }
 
     /// A pair overlapping at the start may not get closer; removing that
