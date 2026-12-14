@@ -7,9 +7,9 @@
 //! before it left, pushes are summed as integers, and ties go by [`Key`]. So
 //!
 //! * any order of entities, relations or threads gives the same bits, and
-//! * influence travels one neighbour per pass. A server that holds copies of
-//!   the entities `iterations` neighbours deep past its own computes exactly
-//!   what one server holding everything would, for every entity it owns.
+//! * ordinary passes read one neighbour per pass. Simultaneous impacts use
+//!   a wider relation with the same bound in neighbours. A server with copies
+//!   out to the configured copy distance gets the same bits as one server.
 //!
 //! See `docs/order-free-solver.md`.
 //!
@@ -18,6 +18,7 @@
 mod body;
 mod fixed;
 mod gather;
+mod impact;
 mod light_body;
 mod link_groups;
 mod link_solve;
@@ -27,4 +28,5 @@ mod solver;
 mod tick;
 mod wake;
 
+pub(crate) use impact::can_solve_impacts;
 pub(crate) use tick::OrderFreeTick;

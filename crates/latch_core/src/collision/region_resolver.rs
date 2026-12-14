@@ -4,7 +4,7 @@ use super::grain_record::GrainRecord;
 use super::grain_snapshot::snapshot_grains;
 use super::grain_writeback::write_back;
 use super::motion_bounds::MotionBounds;
-use super::order_free::OrderFreeTick;
+use super::order_free::{can_solve_impacts, OrderFreeTick};
 use super::region_buffer::RegionBuffer;
 use super::region_partition::RegionPartition;
 use super::region_solve::RESTING_GRAVITY_STEPS;
@@ -159,11 +159,21 @@ impl RegionResolver {
     /// reaches one neighbour, and two neighbours start at most their two
     /// radii, the margin and both steps apart.
     ///
+    /// For simultaneous free-flight impacts, each path box also grows by
+    /// one diameter per sphere. The box diagonal is bounded by twice its
+    /// width, including the allowance for integer rounding.
+    ///
     /// Spheres joined by links count as one body: if one of them is that
     /// near, copy all of them, the links, and whatever is within the rest of
     /// the distance of any of them.
     pub fn copy_distance(&self, largest: u32, max_step: u32) -> u64 {
-        let touching = u64::from(largest) + self.params.contact_margin.max(0) as u64;
+        let largest = u64::from(largest);
+        let margin = self.params.contact_margin.max(0) as u64;
+        let touching = if self.config.order_free && can_solve_impacts(&self.params, self.config.iterations) {
+            2 * (3 * largest + margin + 3)
+        } else {
+            largest + margin
+        };
         self.config.iterations as u64 * (touching + 2 * u64::from(max_step))
     }
 

@@ -27,13 +27,22 @@ impl Relations {
     /// ones. Two sleeping bodies are a pair too: one may be struck and hit
     /// the other within the tick.
     pub fn find(bodies: &[Body], links: &LinkGroups, margin: u32) -> Self {
-        let pairs = close_pairs(bodies, links, margin);
-        let mut starts = vec![0u32; bodies.len() + 1];
+        Self::from_pairs(bodies.len(), close_pairs(bodies, links, margin, false))
+    }
+
+    /// Pairs that could touch after their paths each move by a diameter.
+    pub fn for_impacts(bodies: &[Body], links: &LinkGroups, margin: u32) -> Self {
+        // Two extra units cover whole-unit writeback on both ends.
+        Self::from_pairs(bodies.len(), close_pairs(bodies, links, margin.saturating_add(2), true))
+    }
+
+    fn from_pairs(bodies: usize, pairs: Vec<(u32, u32)>) -> Self {
+        let mut starts = vec![0u32; bodies + 1];
         for &(a, b) in &pairs {
             starts[a as usize + 1] += 1;
             starts[b as usize + 1] += 1;
         }
-        for i in 0..bodies.len() {
+        for i in 0..bodies {
             starts[i + 1] += starts[i];
         }
         let mut next = starts.clone();
@@ -111,8 +120,9 @@ struct PathBox {
 }
 
 impl PathBox {
-    fn new(body: &Body, margin: u32) -> Self {
-        let grow = (i64::from(body.diameter) + i64::from(margin) + 1) / 2;
+    fn new(body: &Body, margin: u32, impacts: bool) -> Self {
+        let diameter = i64::from(body.diameter);
+        let grow = (diameter + i64::from(margin) + 1) / 2 + if impacts { diameter } else { 0 };
         let end = |a: usize| i64::from(body.motion.pos[a]) + i64::from(body.disp[a]);
         Self {
             lo: [0, 1, 2].map(|a| i64::from(body.motion.pos[a]).min(end(a)) - grow),
@@ -147,8 +157,8 @@ fn cell_of(point: [i64; 3], cell_size: i64) -> Cell {
 /// tested in the one cell holding the low corner of the two boxes' overlap.
 /// So each pair is found exactly once, big and fast bodies need no special
 /// case, and the grid cannot change which pairs are found.
-fn close_pairs(bodies: &[Body], links: &LinkGroups, margin: u32) -> Vec<(u32, u32)> {
-    let boxes: Vec<PathBox> = bodies.par_iter().map(|b| PathBox::new(b, margin)).collect();
+fn close_pairs(bodies: &[Body], links: &LinkGroups, margin: u32, impacts: bool) -> Vec<(u32, u32)> {
+    let boxes: Vec<PathBox> = bodies.par_iter().map(|b| PathBox::new(b, margin, impacts)).collect();
     let cell_size = cell_size(bodies, &boxes, margin);
     let mut entries: Vec<(Cell, u32)> = boxes
         .par_iter()
@@ -175,7 +185,10 @@ fn close_pairs(bodies: &[Body], links: &LinkGroups, margin: u32) -> Vec<(u32, u3
                         return None;
                     }
                     let (a, b) = (&bodies[i as usize], &bodies[j as usize]);
-                    (!(a.immovable && b.immovable) && paths_come_close(a, b, contact(a, b, margin)) && !links.joins(i, j)).then_some((i, j))
+                    (!(a.immovable && b.immovable)
+                        && (impacts || paths_come_close(a, b, contact(a, b, margin)))
+                        && !links.joins(i, j))
+                    .then_some((i, j))
                 })
             })
         })

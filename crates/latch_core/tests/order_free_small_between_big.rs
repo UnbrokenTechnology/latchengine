@@ -142,6 +142,134 @@ fn measure_mixed_piles() {
     }
 }
 
+fn light_row(lights: i32, mass: u32, speed: i16) -> MixedScene {
+    let mut balls = vec![Ball::new(1, [-60_000, 0, 0], 8_000, mass).moving([speed, 0, 0])];
+    balls.extend((0..lights).map(|l| Ball::new(2 + l as u64, [l * 2_000, 0, 0], 2_000, 1)));
+    balls.push(Ball::new(99, [3_000 + 2_000 * lights, 0, 0], 8_000, mass));
+    MixedScene::of(balls)
+}
+
+fn bent_row(speed: i16) -> MixedScene {
+    MixedScene::of(vec![
+        Ball::new(1, [-60_000, 0, 0], 8_000, 1_000).moving([speed, 0, 0]),
+        Ball::new(2, [0, 0, 0], 2_000, 1),
+        Ball::new(3, [1_920, 560, 0], 2_000, 1),
+        Ball::new(4, [3_840, 0, 0], 2_000, 1),
+        Ball::new(99, [8_840, 0, 0], 8_000, 1_000),
+    ])
+}
+
+fn light_cluster(speed: i16) -> MixedScene {
+    MixedScene::of(vec![
+        Ball::new(1, [-60_000, 0, 0], 3_200, 1_000).moving([speed, 0, 0]),
+        Ball::new(2, [0, -1_000, 0], 2_000, 1),
+        Ball::new(3, [0, 1_000, 0], 2_000, 1),
+        Ball::new(4, [2_000, -1_000, 0], 2_000, 1),
+        Ball::new(5, [2_000, 1_000, 0], 2_000, 1),
+        Ball::new(99, [4_400, 0, 0], 3_200, 1_000),
+    ])
+}
+
+#[test]
+fn light_rows_share_the_impulse_on_the_impact_tick() {
+    for (lights, passes) in [(2, PASSES), (3, PASSES), (8, PASSES), (16, 20)] {
+        for (speed, shift) in [(300, 0), (3_000, 0), (3_000, 999), (3_000, 1_999)] {
+            let mut scene = light_row(lights, 1_000, speed);
+            scene.balls[0].pos[0] += shift;
+            let mut run = MixedRun::new(scene, empty_space(), order_free(passes));
+            let expected = (f64::from(speed) * 1_000.0 / f64::from(2_000 + lights)).round() as i16;
+            let hit = (55_000 - shift + i32::from(speed) - 1) / i32::from(speed);
+            for tick in 1..=hit + 20 {
+                run.tick();
+                assert!(run.overlap().0 <= 0.05, "{lights} lights, speed {speed}, tick {tick}: {:?}", run.overlap());
+                if tick >= hit {
+                    for (key, (_, vel)) in run.states() {
+                        assert_eq!([vel.x, vel.y, vel.z], [expected, 0, 0], "{lights} lights, speed {speed}, tick {tick}, {key:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_symmetric_cluster_passes_the_impact_under_shuffling_and_border_copies() {
+    use common::mixed_pair::{first_mixed_difference, one_mixed_server, MixedPair, Reach};
+    use latch_core::scheduler::TickInputs;
+
+    let mut scene = light_cluster(3_000);
+    // A late impact leaves room for the light spheres to separate sideways
+    // within the search envelope before the tick ends.
+    scene.balls[0].pos[0] = -62_300;
+    let params = empty_space();
+    let config = order_free(PASSES);
+    let mut run = MixedRun::new(scene.clone(), params, config);
+    let mut reversed = MixedRun::new(scene.clone(), params, config);
+    reversed.world = scene.world(23);
+    let one = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+    let four = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+    for tick in 1..=30 {
+        one.install(|| run.tick());
+        four.install(|| reversed.tick());
+        assert_eq!(run.states(), reversed.states());
+        assert!(run.overlap().0 <= 0.1, "tick {tick}: {:?}", run.overlap());
+        if tick == 20 {
+            assert!(run.state(99).1.x > 10, "{:?}", run.states());
+            assert!(run.state(3).1.y > 3_000);
+            assert_eq!(run.state(2).1.y, -run.state(3).1.y);
+            assert_eq!(run.state(99).1.y, 0);
+            assert!((run.momentum()[0] - 3_000_000.0).abs() <= 1_002.0);
+        }
+    }
+
+    // Each server sees the impact across the border, but leaves a remote
+    // sphere on the other side out of its copies.
+    scene.balls.push(Ball::new(100, [-1_000_000, 0, 0], 2_000, 1));
+    scene.balls.push(Ball::new(101, [1_000_000, 0, 0], 2_000, 1));
+    let distance = RegionResolver::new(params, config).copy_distance(3_200, 5_000);
+    let mut single = one_mixed_server(&scene, params, config);
+    let mut pair = MixedPair::new(&scene, params, config, 1_000, Reach::Groups(distance as f64));
+    assert!(!pair.copied[0].contains(&Key(101)) && !pair.copied[1].contains(&Key(100)));
+    assert_eq!(first_mixed_difference(&mut pair, &mut single, 30, |_| TickInputs::new(), |_, _| {}), None);
+    assert!(pair.handed_over > 0);
+}
+
+#[test]
+#[ignore = "measurement"]
+fn measure_impact_shapes() {
+    for speed in [300, 3_000] {
+        for (label, scene, passes) in [
+            ("8 straight lights", light_row(8, 1_000, speed), PASSES),
+            ("9 straight lights", light_row(9, 1_000, speed), PASSES),
+            ("16 straight lights", light_row(16, 1_000, speed), 20),
+            ("bent row", bent_row(speed), PASSES),
+            ("2-by-2 cluster", light_cluster(speed), PASSES),
+        ] {
+            let mut run = MixedRun::new(scene, empty_space(), order_free(passes));
+            let mut worst: f64 = 0.0;
+            let mut line = String::new();
+            let mut since_hit = None;
+            for tick in 1..=1_000 {
+                run.tick();
+                worst = worst.max(run.overlap().0);
+                if run.state(2).1.x != 0 && since_hit.is_none() {
+                    since_hit = Some(tick);
+                }
+                if let Some(hit) = since_hit {
+                    let age = tick - hit;
+                    if [0, 1, 10, 600].contains(&age) {
+                        line += &format!(" | {age}: {} and {}", run.state(1).1.x, run.state(99).1.x);
+                    }
+                    if age >= 600 {
+                        break;
+                    }
+                }
+            }
+            println!("{label}, speed {speed}, {passes} passes: {worst:.3}% peak overlap{line}");
+        }
+    }
+}
+
 /// How long the second heavy body takes to catch up, with 1 to 3 light ones
 /// in the row.
 #[test]
@@ -150,10 +278,8 @@ fn measure_rows() {
     for lights in [1, 2, 3] {
         for mass in [10, 100, 1_000] {
             for speed in [300i16, 3_000] {
-                let mut balls = vec![Ball::new(1, [-60_000, 0, 0], 8_000, mass).moving([speed, 0, 0])];
-                balls.extend((0..lights).map(|l| Ball::new(2 + l as u64, [l * 2_000, 0, 0], 2_000, 1)));
-                balls.push(Ball::new(99, [3_000 + 2_000 * lights, 0, 0], 8_000, mass));
-                let mut run = MixedRun::new(MixedScene::of(balls), empty_space(), order_free(PASSES));
+                let scene = light_row(lights, mass, speed);
+                let mut run = MixedRun::new(scene, empty_space(), order_free(PASSES));
                 // The first light one moves as soon as it is hit; the heavy
                 // one's loss may be rounded away.
                 while run.state(2).1.x == 0 {

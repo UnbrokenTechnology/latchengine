@@ -2,6 +2,7 @@
 
 use super::body::Body;
 use super::gather::{gather_bodies, gather_links};
+use super::impact::solve_impacts;
 use super::link_groups::LinkGroups;
 use super::relations::Relations;
 use super::solver::{solve, Scene};
@@ -66,7 +67,8 @@ fn solve_related(scene: Scene, owned: usize, passes: usize) -> (Vec<GrainMotion>
     let Scene { bodies, relations, params, .. } = scene;
     let state = solve(scene, passes);
     let woken = find_woken(bodies, relations, &state, params, passes);
-    let solved: Vec<GrainMotion> = (0..owned).into_par_iter().map(|i| state.finish(i, scene, woken[i])).collect();
+    let mut solved: Vec<GrainMotion> = (0..owned).into_par_iter().map(|i| state.finish(i, scene, woken[i])).collect();
+    solve_impacts(bodies, scene.links, params, passes, &mut solved);
     let stats = ResolverStats {
         grains: owned,
         contacts: relations.pair_count(),

@@ -12,7 +12,7 @@ Two bodies touching is a relation. Solving it is plain arithmetic on the two bod
 
 ## How it works
 
-Each tick makes a fixed number of passes (`iterations`, 10 by default). A pass computes every body's new state from the state the previous pass left, never from a state already updated in the same pass.
+The pair solver makes a fixed number of passes (`iterations`, 10 by default). A pass computes every body's new state from the state the previous pass left. An isolated free-flight impact can use a simultaneous solve instead.
 
 | Rule | Why |
 |---|---|
@@ -50,6 +50,10 @@ Hits have no bounce: what meets goes on together. So if a heavy body hits a ligh
 
 Solved one contact at a time, the light body passes on no more than its own momentum per pass, and the second heavy body hears next to nothing of the first. So in a pair in which one body has at least twice the mass of the other, **the lighter one solves all its contacts with heavier ones at once** (`light_body.rs`): it looks for the one motion at which all pushes on it balance, a small convex problem with one exact answer, its contacts sorted by key. It leaves each heavier neighbour its push, which that one takes in the next pass. Influence still travels one neighbour per pass, so the copy rule stays.
 
+**Several light bodies between heavy ones.** A light-light contact still receives a pairwise update in the pass solver. At a large mass ratio, repeated updates move momentum too slowly, and limiting position changes to the contact margin can leave deep overlaps. In open space with gravity and sleeping disabled, the solver can handle a small isolated group of movable, unlinked spheres at once. At each impact it solves the touching contacts for nonnegative normal impulses, then advances at the changed velocities. Contacts are ordered by sphere key. A straight, touching row leaves with the mass-weighted speed; a bend can release sideways and may transmit less of the push.
+
+The candidate group comes from expanded swept boxes. It must contain at least two heavy and two light bodies and fit within the pass count, so every server can see the group and its immediate surroundings. The pair solver handles starting overlaps, impacts whose motion leaves the expanded search bounds, and ticks with more impacts than the pass count.
+
 Ground that moves up does not count as ground here, or light bodies on their way up could lift any weight.
 
 **A squeezed body wakes sleepers.** A sleeper does not give way to what leans on it, so a small sphere between it and a heavy one stayed pressed in for good. Now a body that began the tick pressed into another awake one, by more than a resting pair may be, wakes the sleepers it touches.
@@ -68,11 +72,11 @@ A server runs `RegionResolver::run_with_copies(world, copies)` (through `System:
 
 **With `iterations` passes, the copies must reach `iterations` neighbours past the border.** The outermost copy lacks a neighbour, so it is wrong after the first pass. The error moves in one body per pass, and after the last pass it is one body short of the border.
 
-As a length, for any scene, from the centre of any of the server's own spheres:
+For ordinary passes, measure from the centre of any of the server's own spheres:
 
 > **copy distance = `iterations` × (largest diameter + contact margin + 2 × longest step of any body in one tick)**
 
-That is `RegionResolver::copy_distance(largest, max_step)`. One big or fast body anywhere sets it for all. It is a worst case; what a scene needs is the distance to the tenth neighbour.
+Use `RegionResolver::copy_distance(largest, max_step)` to get the bound for the active configuration. For free-flight impacts it replaces `largest diameter + contact margin` with `2 × (3 × largest diameter + contact margin + 3)` to cover the expanded boxes and their diagonals. An impact component with at most `iterations` bodies can be traversed in at most `iterations - 1` edges, so one more edge covers the test that the component is closed. Both rules use a world-wide upper bound on diameter and step length.
 
 **A linked group counts as one body, however long it is.** If any sphere of it is within the distance, copy all of its spheres and links, and then everything within the rest of the distance of *any* of them. A pull passes through a whole chain within a pass, so no number of links short of all is enough.
 
@@ -167,7 +171,7 @@ Momentum is kept because a body's velocity is its displacement without the movin
 
 ## Not done yet
 
-- **Several light bodies in a row between heavy ones** still pass a push on slowly, because only the contacts of one light body are solved at once. With two of them, 1,000 : 1 : 1 : 1,000 at 300 units/tick has 255 and 45 after 600 ticks; with three, 300 and 0. Three in a row hit at 3,000 units/tick are pressed in by up to 78% for a moment.
+- **Light rows outside the isolated impact solve** still use the pair passes. With 10 passes, a straight row of nine light spheres between two heavy ones already exceeds the 10-body limit.
 - **A pile of equal masses and very unequal sizes can tremble for good**: one of three had 1,800 of 2,880 spheres still awake after 3,000 ticks, moving up to 0.4 mm per tick. Making up 0.4 instead of 0.6 of a distance per pass cures it, but then small spheres are pressed in deeper and in one pile some went through.
 - **A falling pile still has deep presses for a moment**, about 30% of the small sphere's width, as it does with spheres that are all alike.
 - **A chain that whips loses energy**: links that turn faster than 64 steps per tick can follow are held together at the expense of energy.
