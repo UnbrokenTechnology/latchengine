@@ -78,6 +78,7 @@ pub struct CharacterSettings {
     pub time_to_apex: f64,
     pub coyote_time: f64,
     pub jump_buffer: f64,
+    /// Maximum downward speed in m/s, including deliberate downward impulses.
     pub fall_speed: f64,
     pub radius: f64,
     pub height: f64,
@@ -128,6 +129,9 @@ pub struct Motor {
     air_acceleration: i32,
     air_braking: i32,
     launch: i32,
+    gravity: i32,
+    /// Pre-sweep limit. Even a deliberate dive is capped so the next
+    /// gravity step takes it to at most the configured fall speed.
     max_down: i32,
     grace: u16,
     buffer: u16,
@@ -142,6 +146,8 @@ pub struct JumpState {
     pub buffer_left: u16,
     requesting: u16,
     pub air_jumps_used: u16,
+    // Zero means release has no claim on the current velocity.
+    expected_jump_speed: i32,
 }
 crate::define_component!(JumpState, "latch.JumpState");
 
@@ -188,6 +194,7 @@ impl CharacterSettings {
             air_acceleration: rate(self.air_acceleration)?,
             air_braking: rate(self.air_braking)?,
             launch,
+            gravity: gravity as i32,
             max_down: gravity as i32 - speed.y,
             grace: ticks(self.coyote_time)?,
             buffer: ticks(self.jump_buffer)?,
@@ -256,16 +263,32 @@ impl Motor {
             state.grace_left = self.grace;
             state.air_jumps_used = 0;
         }
+        // Support describes the previous sweep. A launch from the floor
+        // or during grace wins over a simultaneous request and spends grace.
         let can_jump = supported || state.grace_left > 0;
-        let jump =
-            (fresh || state.buffer_left > 0) && (can_jump || state.air_jumps_used < air_jumps);
+        if v.y > 0 && can_jump {
+            state.grace_left = 0;
+            state.buffer_left = 0;
+            state.expected_jump_speed = 0;
+            return false;
+        }
+        let continuing_jump = v.y > 0 && v.y == state.expected_jump_speed;
+        let sustain = goal.jump.sustains_ascent();
+        let takeoff_speed = if sustain {
+            self.launch
+        } else {
+            self.launch / 2
+        };
+        let jump = v.y < takeoff_speed
+            && (fresh || state.buffer_left > 0)
+            && (can_jump || state.air_jumps_used < air_jumps);
         if jump {
             if !can_jump {
                 state.air_jumps_used += 1;
             }
             state.grace_left = 0;
             state.buffer_left = 0;
-            v.y = self.launch;
+            v.y = takeoff_speed;
         } else {
             if !supported {
                 state.grace_left = state.grace_left.saturating_sub(1);
@@ -276,9 +299,16 @@ impl Motor {
                 state.buffer_left.saturating_sub(1)
             };
         }
-        if !goal.jump.sustains_ascent() {
-            v.y = v.y.min(self.launch / 2);
+        // Only an uninterrupted controller arc can be shortened. A release,
+        // impact or replacement velocity ends that permission for this jump.
+        if continuing_jump && !sustain {
+            v.y = v.y.min(takeoff_speed);
         }
+        state.expected_jump_speed = if sustain && (jump || continuing_jump) {
+            (v.y - self.gravity).max(0)
+        } else {
+            0
+        };
         v.y = v.y.max(self.max_down);
         jump
     }

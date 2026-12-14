@@ -143,3 +143,49 @@ fn death_in_flight_discards_jump_and_brain() -> Result<()> {
     assert_eq!(game.get::<JumpState>(k).unwrap().buffer_left, 0);
     Ok(())
 }
+
+#[test]
+fn restored_ai_and_remote_release_only_their_own_jump() -> Result<()> {
+    let (mut bot, k) = starter()?;
+    let (mut peer, _) = starter()?;
+    let remote = Remote::<Locomotion>::default();
+    peer.sources.possess(k, remote.clone());
+    fn intent(t: u64) -> Locomotion {
+        goal(match t {
+            1 => Jump::TAKE_OFF_AND_SUSTAIN,
+            2..=4 => Jump::SUSTAIN,
+            _ => Jump::NONE,
+        })
+    }
+    bot.sources.possess(k, ai(|_, s| intent(s.tick_number())));
+    for t in 0..5 {
+        remote.receive(t, &intent(t).encode())?;
+        frame(&mut bot)?;
+        frame(&mut peer)?;
+    }
+    let saved = bot.game.simulation().save();
+    for boost in [false, true] {
+        for c in [&mut bot, &mut peer] {
+            c.game.restore(&saved)?;
+            if boost {
+                c.game.input(k, Velocity::new(0, 24024, 0));
+            }
+        }
+        for t in 5..10 {
+            remote.receive(t, &intent(t).encode())?;
+            frame(&mut bot)?;
+            frame(&mut peer)?;
+            assert_eq!(
+                bot.game.simulation().state_hash(),
+                peer.game.simulation().state_hash()
+            );
+            if t == 5 {
+                assert_eq!(
+                    bot.game.get::<Velocity>(k).unwrap().y,
+                    if boost { 23562 } else { 5544 }
+                );
+            }
+        }
+    }
+    Ok(())
+}

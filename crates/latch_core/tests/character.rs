@@ -379,3 +379,119 @@ fn jump_from_every_tick_on_each_flight() -> Result {
     }
     Ok(())
 }
+
+// The default arc starts at 26 gravity steps. A game writes velocity before
+// the motor, then the level sweep subtracts one step on each airborne tick.
+const GRAVITY: i32 = 462;
+const PAD: i32 = 2 * 26 * GRAVITY;
+
+fn check_launch(g: &mut Game, speed: i32, button: impl Fn(i32) -> Jump) -> Result {
+    g.input(HERO, Velocity::new(0, speed, 0));
+    let run = |g: &mut Game, range: std::ops::RangeInclusive<i32>| {
+        range
+            .map(|t| {
+                let y = pos(g).y;
+                tick(g, 0, button(t));
+                let expected = speed - t * GRAVITY;
+                assert_eq!(velocity(g).y, expected, "tick {t}");
+                assert_eq!(pos(g).y - y, expected);
+                assert_eq!(state(g).grace_left, 0);
+                g.simulation().state_hash()
+            })
+            .collect::<Vec<_>>()
+    };
+    let ticks = speed / GRAVITY;
+    run(g, 1..=ticks / 3);
+    let save = g.simulation().save();
+    let hashes = run(g, ticks / 3 + 1..=ticks);
+    g.restore(&save)?;
+    assert_eq!(run(g, ticks / 3 + 1..=ticks), hashes);
+    Ok(())
+}
+
+#[test]
+fn pads_keep_their_speed_with_or_without_jump_and_do_not_grant_grace() -> Result {
+    for release in [0, 1, 26, 53] {
+        let mut g = start(0.9);
+        tick(&mut g, 0, Jump::NONE);
+        check_launch(&mut g, PAD, |t| match t {
+            1 if release == 1 => Jump::TAKE_OFF,
+            1 if release > 1 => Jump::TAKE_OFF_AND_SUSTAIN,
+            _ if t <= release => Jump::SUSTAIN,
+            _ => Jump::NONE,
+        })?;
+    }
+    let mut g = start(0.9);
+    tick(&mut g, 0, Jump::NONE);
+    check_launch(&mut g, PAD, |t| {
+        if t == 4 {
+            Jump::TAKE_OFF
+        } else {
+            Jump::NONE
+        }
+    })
+}
+
+#[test]
+fn knockback_before_and_after_release_and_stomp_on_descent() -> Result {
+    for (age, release) in [(4, 6), (4, 4), (6, 2), (30, 28)] {
+        let mut g = start(0.9);
+        tick(&mut g, 0, Jump::NONE);
+        tick(&mut g, 0, Jump::TAKE_OFF_AND_SUSTAIN);
+        for t in 1..age {
+            tick(
+                &mut g,
+                0,
+                if t < release {
+                    Jump::SUSTAIN
+                } else {
+                    Jump::NONE
+                },
+            );
+        }
+        assert_eq!(velocity(&g).y < 0, age == 30);
+        check_launch(&mut g, 20 * GRAVITY, |t| {
+            if age + t - 1 < release {
+                Jump::SUSTAIN
+            } else {
+                Jump::NONE
+            }
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn launch_from_an_assisted_stair_edge() -> Result {
+    let mut g = start(0.9);
+    floor(&mut g, 2, 1., 4., 0.30);
+    for _ in 0..30 {
+        tick(&mut g, 127, Jump::NONE);
+        if g.ground(HERO).is_none() && g.get::<latch_core::Body>(HERO).unwrap().is_supported() {
+            return check_launch(&mut g, PAD, |_| Jump::NONE);
+        }
+    }
+    panic!("never reached the assisted edge")
+}
+
+#[test]
+fn a_buffered_tap_is_a_short_hop() -> Result {
+    let mut g = start(1.);
+    tick(&mut g, 0, Jump::TAKE_OFF);
+    for _ in 0..6 {
+        tick(&mut g, 0, Jump::NONE);
+    }
+    assert!(g.ground(HERO).is_some());
+    assert!(state(&g).buffer_left > 0);
+    let peak = (0..30).map(|_| tick(&mut g, 0, Jump::NONE)).max().unwrap();
+    assert_eq!(peak - 90000, 36036);
+    Ok(())
+}
+
+#[test]
+fn deliberate_dive_still_respects_the_fall_limit() {
+    let mut g = start(10.);
+    g.input(HERO, Velocity::metres_per_second(0., -50., 0.).unwrap());
+    tick(&mut g, 0, Jump::NONE);
+    assert_eq!(velocity(&g).y, -38400);
+}
