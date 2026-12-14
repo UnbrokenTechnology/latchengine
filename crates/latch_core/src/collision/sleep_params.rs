@@ -3,11 +3,15 @@
 /// A grain whose end point moved at most `rest_speed` units per axis, and
 /// whose contacts pushed it by at most `rest_overlap` units, for `ticks`
 /// ticks in a row falls asleep: it is not moved, gets no gravity and is not
-/// solved, but stays a solid, immovable obstacle. It wakes when an awake
+/// solved, but stays a solid, immovable obstacle. In the default solver it wakes when an awake
 /// neighbour moves more than `wake_speed` units in a tick or approaches it
 /// faster than that, when a wall it may rest on changes, or through
 /// `RegionResolver::wake_box`; waking spreads upward (against gravity) to
 /// every sleeping grain resting on a woken one, within the same tick.
+///
+/// The order-free solver wakes on a closing normal impact, excess
+/// compression or loss of support. Explicit wakes travel up through
+/// supports by at most the configured pass count per tick.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SleepParams {
     /// Ticks at rest before sleeping; 0 turns sleeping off.

@@ -4,10 +4,10 @@ use super::body::Body;
 use super::relations::{reach, Relations};
 use super::solver::{most_at_rest, Solved};
 use crate::collision::sweep_toi::first_touch;
-use crate::collision::vec3::{dot, offset};
+use crate::collision::vec3::{dot, offset, sub};
 use crate::collision::{SphereParams, REST_WOKEN};
 
-/// Only a lost support continues the wake through the supported pile.
+/// Only an explicit support wave continues through the pile.
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) enum Wake {
     None,
@@ -25,19 +25,13 @@ impl Wake {
     }
 }
 
-/// A sleeping body wakes next tick if
-/// * an awake body moved more than `wake_speed` and swept into it or
-///   was supporting it at the start of the tick, or
-/// * it rests, through a chain of at most `hops` relations going up, on a
-///   body that was woken, or
-/// * it overlaps an awake body beyond the resting tolerance, or it
-///   overlaps an awake body already squeezed by another awake body.
-///   Waking lets the sleeper yield and relieve the compression.
+/// Wake when remaining fixed would ignore a strike, keep a contact
+/// compressed beyond its rest allowance or leave a body unsupported.
+/// Strikes act during the passes. A local contact wakes only its neighbour.
 ///
-/// The default solver wakes a whole pile in the tick its support goes. That
-/// reaches any distance in one tick, which no fixed depth of border copies
-/// could cover, so here waking climbs `hops` bodies per tick, as far as
-/// pushes travel.
+/// A floor change or an explicit wake also starts a support wave. Cross
+/// still-awake intermediates too. Limit each wave to the ordinary pass
+/// count so it cannot read beyond the border copies.
 pub(crate) fn find_woken(bodies: &[Body], relations: &Relations, solved: &Solved, params: &SphereParams, hops: usize) -> Vec<Wake> {
     let mut woken = vec![Wake::None; bodies.len()];
     if params.sleep.ticks == 0 || !bodies.iter().any(|b| b.asleep) {
@@ -62,30 +56,24 @@ pub(crate) fn find_woken(bodies: &[Body], relations: &Relations, solved: &Solved
         frontier = next;
     }
     for (i, body) in bodies.iter().enumerate() {
-        let Some(step) = solved.disturbing_step(i, body, params) else { continue };
-        for &j in relations.of(i) {
-            let other = &bodies[j as usize];
-            if other.asleep {
-                let wake = if supports(body, other, gravity) {
-                    Wake::Support
-                } else if first_touch(offset(body.motion.pos, other.motion.pos), step, reach(body, other)).is_some() {
-                    Wake::Contact
-                } else {
-                    Wake::None
-                };
-                woken[j as usize] = woken[j as usize].max(wake);
-            }
+        let step = solved.step_before_last(i);
+        if body.asleep && step == [0.0; 3] {
+            continue;
         }
-    }
-    for (i, body) in bodies.iter().enumerate().filter(|(_, body)| !body.asleep) {
-        let squeezed = is_squeezed(i, bodies, relations, params);
+        let squeezed = !body.asleep && is_squeezed(i, bodies, relations, params);
         for &j in relations.of(i) {
             let other = &bodies[j as usize];
-            if other.asleep {
-                let limit = if squeezed { 0.0 } else { most_at_rest(body, other, params) };
-                if overlap(body, other) > limit {
-                    woken[j as usize] = woken[j as usize].max(Wake::Contact);
-                }
+            if !other.asleep {
+                continue;
+            }
+            let apart = offset(other.motion.pos, body.motion.pos);
+            let distance = reach(body, other);
+            let limit = if squeezed { 0.0 } else { most_at_rest(body, other, params) };
+            // Losing this support need not bring down the stack.
+            // Recheck what rests on the sleeper when it actually moves.
+            let withdrawn = can_land(apart, gravity, distance) && !can_land(sub(apart, step), gravity, distance);
+            if withdrawn || distance - dot(apart, apart).sqrt() > limit {
+                woken[j as usize] = woken[j as usize].max(Wake::Contact);
             }
         }
     }
@@ -93,8 +81,12 @@ pub(crate) fn find_woken(bodies: &[Body], relations: &Relations, solved: &Solved
 }
 
 fn supports(below: &Body, above: &Body, gravity: [f32; 3]) -> bool {
-    let apart = offset(above.motion.pos, below.motion.pos);
-    dot(apart, gravity) < 0.0 && first_touch(apart, gravity, reach(above, below)).is_some()
+    can_land(offset(above.motion.pos, below.motion.pos), gravity, reach(above, below))
+}
+
+/// Would one free step under gravity encounter this support?
+fn can_land(apart: [f32; 3], gravity: [f32; 3], distance: f32) -> bool {
+    dot(apart, gravity) < 0.0 && first_touch(apart, gravity, distance).is_some()
 }
 
 /// How far two bodies overlap at the start of the tick.

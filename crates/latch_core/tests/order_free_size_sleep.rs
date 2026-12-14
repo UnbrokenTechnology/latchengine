@@ -21,3 +21,31 @@ fn measure_size_sleep_piles() {
         }
     }
 }
+
+/// Continue the same fall past the first checkpoint. A low awake count
+/// can be temporary while a disturbance travels through the pile.
+#[test]
+#[ignore = "long pile measurement"]
+fn follow_piles_through_three_thousand_ticks() {
+    for seed in (53170..53190).chain([43171]) {
+        for equal in [true, false] {
+            let mut pile = Pile::changed(2_880, seed, 10, |b| {
+                if equal {
+                    b.body.mass = 1;
+                }
+            });
+            let first = pile.watch(1_500);
+            println!("FALL {seed} {equal} 1500 {first:?}");
+            if first.awake_at_end == 0 {
+                let settled = pile.run.states();
+                pile.run.ticks(1_500);
+                assert_eq!(pile.run.stats.asleep, 2_880);
+                assert_eq!(pile.run.states(), settled);
+                println!("FALL {seed} {equal} 3000 unchanged");
+            } else {
+                let second = pile.watch(1_500);
+                println!("FALL {seed} {equal} 3000 {second:?}");
+            }
+        }
+    }
+}

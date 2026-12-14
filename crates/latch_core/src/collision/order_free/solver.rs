@@ -12,7 +12,7 @@ use crate::collision::region_solve::contact_model;
 use crate::collision::rest_state::next_rest;
 use crate::collision::sphere_kernel::ContactModel;
 use crate::collision::vec3::{self, dot};
-use crate::collision::{GrainMotion, SphereParams, REST_WOKEN};
+use crate::collision::{GrainMotion, SphereParams};
 use rayon::prelude::*;
 
 /// How many relations are assumed to push a body in the first pass, when
@@ -366,8 +366,9 @@ impl Solved {
         if body.immovable {
             return GrainMotion { pos, ..body.motion };
         }
-        // Struck: awake from here on, and so is what rests on it.
-        let rest = if state.struck { REST_WOKEN } else { next_rest(body.motion.rest, self.is_at_rest(i, moved, scene), &params.sleep) };
+        // A strike resets this body's counter. It need not have
+        // pulled a support out from under anything above it.
+        let rest = if state.struck { 0 } else { next_rest(body.motion.rest, self.is_at_rest(i, moved, scene), &params.sleep) };
         // A linked group falls asleep as a whole (see `LinkGroups::build`).
         if params.sleep.ticks > 0 && rest >= params.sleep.ticks && !state.struck && !body.linked {
             return GrainMotion { pos, vel: [0; 3], rest };
@@ -391,18 +392,36 @@ impl Solved {
         }
         relations.of(i).iter().all(|&j| {
             let (other, it) = (&bodies[j as usize], &self.before_last[j as usize]);
-            let end = add(start_offset(body, other), moved);
+            let start = start_offset(body, other);
+            let end = add(start, moved);
             let gap = to_f32(sub(end, it.end));
-            reach(body, other) - dot(gap, gap).sqrt() <= most_at_rest(body, other, params)
+            let minimum = reach(body, other) - most_at_rest(body, other, params);
+            if dot(gap, gap).sqrt() < minimum {
+                return false;
+            }
+            if body.motion.rest.saturating_add(1) < sleep.ticks {
+                return true;
+            }
+            // Both bodies can fall asleep on this pass. We cannot read
+            // the other's last step. Give each half the remaining room
+            // along the old normal, using the actual whole-unit step.
+            let apart = to_f32(start);
+            let distance = dot(apart, apart).sqrt();
+            let step = moved.map(|v| round_to_units(v) as f32);
+            let room = distance - minimum;
+            let closing = -dot(step, apart);
+            if sleep.rest_overlap == 0 {
+                // Exact contact is allowed even with no overlap budget.
+                room >= 0.0 && 2.0 * closing <= distance * room
+            } else {
+                room > 0.0 && 2.0 * closing < distance * room
+            }
         })
     }
 
-    /// Body `i` moved enough to disturb sleepers. Use the displacement
-    /// before the last pass to leave one hop for the wake itself.
-    pub fn disturbing_step(&self, i: usize, body: &Body, params: &SphereParams) -> Option<[f32; 3]> {
-        let state = &self.before_last[i];
-        ((!body.asleep || state.struck) && largest(state.end) > i64::from(params.sleep.wake_speed) << 8)
-            .then(|| to_f32(state.end))
+    /// Leave one hop to tell a sleeper if its support moved away.
+    pub fn step_before_last(&self, i: usize) -> [f32; 3] {
+        self.before_last[i].end.map(|v| round_to_units(v) as f32)
     }
 }
 
@@ -437,4 +456,40 @@ fn carried_velocity(shift: [f32; 3], off: [f32; 3], params: &SphereParams) -> [f
 
 fn largest(v: Fixed3) -> i64 {
     v.iter().map(|c| c.abs()).max().unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collision::{BoxWalls, SleepParams, SphereBody};
+
+    #[test]
+    fn two_bodies_cannot_spend_the_same_room_when_going_to_sleep() {
+        let params = SphereParams {
+            diameter: 2_000,
+            walls: BoxWalls::OPEN,
+            gravity: [0, -50, 0],
+            contact_margin: 500,
+            linear_damping: 0.9,
+            tangent_friction: 0.2,
+            sleep: SleepParams::for_diameter(2_000),
+        };
+        let body = |key, x| {
+            let motion = GrainMotion { pos: [x, 0, 0], vel: [0; 3], rest: params.sleep.ticks - 1 };
+            Body::new(key, motion, SphereBody { diameter: 2_000, mass: 1 }, false, &params)
+        };
+        let bodies = [body(1, 0), body(2, 1_903)];
+        let links = LinkGroups::default();
+        let relations = Relations::find(&bodies, &links, 500);
+        let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params: &params };
+        let mut state = Solved { last: vec![PassState::default(); 2], before_last: vec![PassState::default(); 2] };
+        // Three units to spare. Both see a stationary neighbour in the
+        // previous pass. Rounding 1.5 units inward twice costs four.
+        for (step, sleeps) in [(1.5, false), (1.0, true)] {
+            for (i, direction) in [1.0, -1.0].into_iter().enumerate() {
+                state.last[i].end = to_fixed([direction * step, 0.0, 0.0]);
+                assert_eq!(state.finish(i, scene, Wake::None).rest == params.sleep.ticks, sleeps);
+            }
+        }
+    }
 }

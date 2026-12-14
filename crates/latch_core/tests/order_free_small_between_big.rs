@@ -218,3 +218,53 @@ fn measure_time() {
         println!("{what}: {:.1} ms/tick (median of 50; fastest {:.1})", times[25], times[0]);
     }
 }
+
+/// A side hit moves the support but the load still has somewhere to
+/// land. Only the support should wake, until it rolls out from under it.
+#[test]
+fn a_struck_support_can_still_hold_a_sleeping_load() {
+    let mut params = empty_space();
+    params.gravity = [0, -50, 0];
+    params.sleep = SleepParams::for_diameter(2_000);
+    params.walls.min[1] = 0;
+    let asleep = params.sleep.ticks;
+    let mut world = World::new();
+    for (key, x, y, speed, rest) in [(1, -2_000, 0, 300, 0), (2, 0, 0, 0, asleep), (3, 0, 2_000, 0, asleep)] {
+        let vel = Vel { x: speed, rest, ..Vel::ZERO };
+        spawn!(world, Key(key), Pos { x, y, z: 0 }, vel, SphereBody { diameter: 2_000, mass: 1 });
+    }
+    let mut resolver = RegionResolver::new(params, order_free(PASSES));
+    for tick in 1..=6 {
+        resolver.run::<Sand>(&mut world).unwrap();
+        world.swap_buffers();
+        let state = states_by_key(&world);
+        let (base, motion) = state[&Key(2)];
+        let (load, above) = state[&Key(3)];
+        if tick <= 2 {
+            assert!(base.x > 0 && motion.rest == 0);
+            assert_eq!(above.rest, asleep);
+        }
+        if tick == 6 {
+            assert!(above.rest < asleep && load.y < 2_000);
+        }
+    }
+}
+
+/// The support is rolling more slowly than wake speed. Another 40
+/// units will take it out of reach of the first step under gravity.
+#[test]
+fn a_slowly_withdrawn_support_wakes_its_load() {
+    let mut params = empty_space();
+    params.gravity = [0, -50, 0];
+    params.sleep = SleepParams::for_diameter(2_000);
+    params.walls.min[1] = 0;
+    let mut world = World::new();
+    for (key, x, y, speed, rest) in [(1, 430, 0, 40, 0), (2, 0, 2_000, 0, params.sleep.ticks)] {
+        let vel = Vel { x: speed, rest, ..Vel::ZERO };
+        spawn!(world, Key(key), Pos { x, y, z: 0 }, vel, SphereBody { diameter: 2_000, mass: 1 });
+    }
+    let mut resolver = RegionResolver::new(params, order_free(PASSES));
+    resolver.run::<Sand>(&mut world).unwrap();
+    world.swap_buffers();
+    assert_eq!(states_by_key(&world)[&Key(2)].1.rest, 0);
+}
