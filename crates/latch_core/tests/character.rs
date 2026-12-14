@@ -212,10 +212,10 @@ fn ramps_and_steps_keep_support_in_both_directions() -> Result {
 }
 #[test]
 fn replace_controller_with_a_double_jump() -> Result {
-    let schedule = Schedule::build(vec![
-        controller_with_air_jumps(1),
-        latch_core::level::movement(),
-    ])?;
+    let double_jump = controller_with(|motor, goal, grounded, state, velocity| {
+        motor.drive(goal, grounded, state, velocity, 1);
+    });
+    let schedule = Schedule::build(vec![double_jump, latch_core::level::movement()])?;
     let mut g = Game::from_simulation(Simulation::new(schedule, 0));
     floor(&mut g, 0, -5., 5., 0.);
     g.spawn_character(HERO, Position::metres(0., 0.9, 0.)?)?;

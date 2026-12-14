@@ -45,7 +45,16 @@ Position changes interpolate between ticks. New entities and restores snap. To t
 - Coyote time covers the next six decisions after losing support (96 ms). An early request can wait eight more decisions (128 ms). The first eligible tick consumes the request and grace together. Holding through landing never repeats. A fresh request requires an intervening tick without a takeoff request.
 - Set `return_below: Some(-5.)` to return to the spawn point if the centre falls below world Y of −5 m. This is optional and off by default.
 
-To replace the controller, build a schedule with `character::controller_with_air_jumps(1)` followed by `level::movement()` for a double jump. Include `character::return_after_fall()` first if the course uses it. For different rules call `Motor::drive` from your own system. See the [working example](crates/latch_core/tests/character.rs). Use `Room::flat` for bounded walking without gravity.
+For a double jump, build a system with the public motor and allow one air jump.
+
+```rust
+let double_jump = character::controller_with(|motor, goal, grounded, state, velocity| {
+    motor.drive(goal, grounded, state, velocity, 1);
+});
+let schedule = Schedule::build(vec![double_jump, level::movement()])?;
+```
+
+Include `character::return_after_fall()` first if the course uses it. For different rules call `Motor::drive` from your own system. See the [working example](crates/latch_core/tests/character.rs). Use `Room::flat` for bounded walking without gravity.
 
 ## Use 2D as a locked plane
 

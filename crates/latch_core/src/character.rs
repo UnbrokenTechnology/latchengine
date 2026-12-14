@@ -285,11 +285,16 @@ impl Motor {
 }
 
 pub fn controller() -> System {
-    controller_with_air_jumps(0)
+    controller_with(|motor, goal, grounded, state, velocity| {
+        motor.drive(goal, grounded, state, velocity, 0);
+    })
 }
 
-/// Replace just the jump policy while reusing the same motor and contact pass.
-pub fn controller_with_air_jumps(extra: u16) -> System {
+/// Build a system from a per-actor rule. Keep the rule deterministic and
+/// store changing state on the actor. Call Motor::drive to reuse the defaults.
+pub fn controller_with(
+    rule: impl Fn(Motor, Locomotion, bool, &mut JumpState, &mut Velocity) + Send + Sync + 'static,
+) -> System {
     System::new("character")
         .reads::<Motor>()
         .reads::<Locomotion>()
@@ -302,12 +307,12 @@ pub fn controller_with_air_jumps(extra: u16) -> System {
             let body = rows.read::<Body>()?;
             let jumps = rows.write::<JumpState>()?;
             for (i, v) in rows.write::<Velocity>()?.iter_mut().enumerate() {
-                settings[i].drive(
+                rule(
+                    settings[i],
                     goals[i],
                     body[i].ground().is_some(),
                     &mut jumps[i],
                     v,
-                    extra,
                 );
             }
             Ok(())
