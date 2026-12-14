@@ -8,7 +8,7 @@ Spheres may have their own size and mass, and may be linked (see below). The def
 
 ## What it is for
 
-Two bodies touching is a relation. Solving it is plain arithmetic on the two bodies, so any server that cares about the result can do it, and no server has to own it, **provided every server gets the same bits**. The default solver cannot promise that: it updates grains one after another, so the answer depends on the visiting order, on storage rows and on where regions are cut.
+Two bodies touching is a relation. Solving it is plain arithmetic on the two bodies, so any server that cares about the result can do it, and no server has to own it, **provided every server gets the same bits**. The default solver cannot promise that: it updates grains one after another, so the answer depends on the visiting order, the ranks of keys among the local grains and where regions are cut.
 
 ## How it works
 

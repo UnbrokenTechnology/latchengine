@@ -5,7 +5,8 @@ use super::locked_cluster::LockedCluster;
 use super::locked_sleep::{fall_step, locked_motion, LockedSleep};
 use super::region_partition::RegionPartition;
 use super::{GrainComponents, GrainMotion, ResolverError, SphereParams};
-use crate::ecs::{ArchetypeStorage, Component};
+use crate::ecs::{ArchetypeId, ArchetypeStorage, Component, World};
+use std::ops::Range;
 use rayon::prelude::*;
 use std::collections::HashMap;
 
@@ -44,6 +45,7 @@ impl LockedCruise {
     pub fn learn(
         &mut self,
         partition: &RegionPartition,
+        slots: &[u32],
         locked: &LockedSleep,
         clusters: &[(LockedCluster, u32)],
         params: &SphereParams,
@@ -76,7 +78,7 @@ impl LockedCruise {
         self.rows.resize(sorted.len(), ([0; 3], 0));
         self.rows
             .par_iter_mut()
-            .zip(partition.slot_of_row())
+            .zip(slots)
             .for_each(|(row, &slot)| {
                 let pos = locked_motion(&sorted[slot as usize], &params.walls).pos;
                 *row = (pos, group_of_root[&locked.group_of(slot as usize)]);
@@ -106,21 +108,47 @@ impl LockedCruise {
     /// the full tick does not overwrite) if the full tick has to run.
     pub fn run<G: GrainComponents>(
         &mut self,
-        storage: &mut ArchetypeStorage,
+        world: &mut World,
+        layouts: &[(ArchetypeId, Range<usize>)],
         params: &SphereParams,
         tile_rows: usize,
         clusters: &mut [LockedCluster],
     ) -> Result<Option<usize>, ResolverError> {
-        if !self.valid || self.rows.len() != storage.entity_count() {
+        if !self.valid {
             return Ok(None);
         }
         let Some(steps) = self.steps(params) else {
             return Ok(None);
         };
-        if !self.matches::<G>(storage, params)? {
-            return Ok(None);
+        // Validate every layout before advancing any part of a group.
+        for (id, range) in layouts {
+            let storage = world.storage(*id).expect("layout gathered this tick");
+            if !self.matches::<G>(storage, range.clone(), params)? {
+                return Ok(None);
+            }
         }
-        let rest = params.sleep.ticks;
+        let mut falling = 0;
+        for (id, range) in layouts {
+            let storage = world.storage_mut(*id).expect("layout gathered this tick");
+            falling += Self::advance::<G>(storage, &mut self.rows[range.clone()], &steps, params.sleep.ticks, tile_rows)?;
+        }
+        for (group, step) in self.groups.iter_mut().zip(&steps) {
+            group.velocity = *step;
+            (group.lo, group.hi) = moved(group, *step);
+        }
+        for (cluster, group) in clusters.iter_mut().zip(&self.cluster_group) {
+            cluster.velocity = steps[*group as usize];
+        }
+        Ok(Some(falling))
+    }
+
+    fn advance<G: GrainComponents>(
+        storage: &mut ArchetypeStorage,
+        rows: &mut [([i32; 3], u32)],
+        steps: &[[i16; 3]],
+        rest: u16,
+        tile_rows: usize,
+    ) -> Result<usize, ResolverError> {
         let (pos_col, vel_col) = storage.columns_mut_pair(
             <G::Position as Component>::id(),
             <G::Velocity as Component>::id(),
@@ -131,7 +159,7 @@ impl LockedCruise {
         let vel_tiles = vel_col
             .pages_write_typed::<G::Velocity>()?
             .into_tiles(tile_rows);
-        let mut tail = self.rows.as_mut_slice();
+        let mut tail = rows;
         let mut tiles = Vec::with_capacity(pos_tiles.len());
         for (pos, vel) in pos_tiles.into_iter().zip(vel_tiles) {
             let (rows, after) = tail.split_at_mut(pos.rows.len());
@@ -159,14 +187,7 @@ impl LockedCruise {
                 falling
             })
             .sum();
-        for (group, step) in self.groups.iter_mut().zip(&steps) {
-            group.velocity = *step;
-            (group.lo, group.hi) = moved(group, *step);
-        }
-        for (cluster, group) in clusters.iter_mut().zip(&self.cluster_group) {
-            cluster.velocity = steps[*group as usize];
-        }
-        Ok(Some(falling))
+        Ok(falling)
     }
 
     /// Each group's step this tick, or `None` if one of them may hit
@@ -214,6 +235,7 @@ impl LockedCruise {
     fn matches<G: GrainComponents>(
         &self,
         storage: &ArchetypeStorage,
+        range: Range<usize>,
         params: &SphereParams,
     ) -> Result<bool, ResolverError> {
         let positions = storage
@@ -222,8 +244,7 @@ impl LockedCruise {
         let velocities = storage
             .column(<G::Velocity as Component>::id())?
             .pages_read_typed::<G::Velocity>()?;
-        Ok(self
-            .rows
+        Ok(self.rows[range]
             .par_chunks(storage.rows_per_page())
             .enumerate()
             .all(|(page, rows)| {

@@ -46,9 +46,16 @@ sim.tick(&inputs)?;
 
 A system can write only entities its simulation owns: write views cover owned rows only, and border copies live in a separate world that is only read. A relation is an entity of its own (for example `Link { a, b }`); `relation_owner(a, owner_a, b, owner_b)` gives it to the owner of the endpoint with the smaller key, which both sides compute alone. The owner updates the relation; the endpoints' servers read it as a border copy. A relation without state of its own, such as two bodies touching, needs no owner: every server that cares solves it and gets the same bits (`docs/order-free-solver.md`). Inputs are applied to border copies too, so both sides start the tick from the same state. `tests/schedule_two_servers.rs` shows the whole exchange: after each tick, hand over what changed owner, then send each server border copies of what its systems will look up.
 
+## Collision order
+
+The default solver puts every grain with the selected position and velocity components in one grid. Adding a colour or team leaves contacts, sleep and waking unchanged. The solver checks identities each tick and reuses the mapping from solver rows to storage rows until the identities or layouts change.
+
+Within a region, ties go by the rank of each grain's `Key` among the world's grains. Switching to this order can change trajectories in existing saves. With the same keys and solver version, shuffling rows and restoring a snapshot give the same result (see `tests/schedule_collision.rs`). A bare `World` can omit keys or repeat them. Entity IDs then decide ties, so spawn order can still matter.
+
+Different servers can have different sets of grains and region boundaries. Use [the order-free solver](order-free-solver.md) for shared borders.
+
 ## Not done yet
 
-- The default collision solver works on one server only and breaks ties by storage row, so its result depends on the order rows were created (`tests/schedule_collision.rs` shows it); replay works because snapshots keep row order. `ResolverConfig::order_free` has neither limit; see `docs/order-free-solver.md`.
 - Spawns from outside the tick (`Simulation::spawn`, a player joining) are not inputs: the network layer must log them with the inputs to replay them.
 - Lookups go through a hash map per call (about 50-100 ns); fine for relations, not for spatial queries over many neighbours.
 - `World::register_system` and `SystemDescriptor` are the older, unchecked registry and are not used by the scheduler.

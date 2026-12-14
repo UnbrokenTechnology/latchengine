@@ -1,8 +1,6 @@
 //! The collision resolver as an ordinary (world) system: the same result as
 //! calling it by hand, the same on any thread count, and replayable from a
-//! snapshot. It still breaks ties by storage row, so unlike the game-logic
-//! systems its result depends on the order rows were created in; the last
-//! test shows that, so it is not hidden.
+//! snapshot and independent of spawn order for keyed grains.
 
 mod common;
 
@@ -101,7 +99,7 @@ fn scheduled_collision_matches_calling_it_by_hand() {
         let mut world = World::new();
         let mut index_of_slot = Vec::new();
         for (i, pos) in list {
-            latch_core::spawn!(world, pos, Vel::ZERO);
+            latch_core::spawn!(world, Key(i as u64), pos, Vel::ZERO);
             index_of_slot.push(i as u64);
         }
         let mut resolver = RegionResolver::new(params(half_width), config());
@@ -149,12 +147,7 @@ fn scheduled_collision_is_thread_free_and_replays() {
 }
 
 #[test]
-fn collision_still_depends_on_row_order() {
-    // Same grains, same keys, created in another order. The game-logic
-    // systems give the same state here (schedule_determinism); the resolver
-    // sorts grains in a block by (cell, storage row) and orders neighbours by
-    // a hash of the row, so the result changes. Replacing the row by the
-    // entity's `Key` in `GrainRecord` would fix it (and change results).
+fn collision_is_independent_of_row_order() {
     let a = in_pool(2, || {
         let mut sim = simulation(11);
         for _ in 0..TICKS {
@@ -169,8 +162,5 @@ fn collision_still_depends_on_row_order() {
         }
         sim.state_hash()
     });
-    assert_ne!(
-        a, b,
-        "collision no longer depends on row order: turn this test into an equality check"
-    );
+    assert_eq!(a, b);
 }

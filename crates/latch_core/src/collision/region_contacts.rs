@@ -11,7 +11,7 @@ impl RegionBuffer {
     /// from the window cells around the grain's path; fast grains are tested
     /// one by one. Sleeping owned grains get no list. Returns the number of
     /// distinct pairs this region counts: owned-owned pairs once, owned-halo
-    /// pairs only when the owned grain has the lower storage row, pairs with
+    /// pairs only when the owned grain has the lower solver row, pairs with
     /// a sleeping grain from the awake side, so the sum over regions counts
     /// each pair once.
     pub fn build_contacts(&mut self, contact: u32, cell_size: i32, fast_speed: u32) -> u64 {
@@ -101,7 +101,7 @@ impl RegionBuffer {
     }
 }
 
-/// Fixed pseudo-random key of a storage row (an odd-multiplier hash), so
+/// Fixed pseudo-random key of a solver row (an odd-multiplier hash), so
 /// neighbour order carries no direction.
 #[inline]
 fn scramble(row: u32) -> u32 {

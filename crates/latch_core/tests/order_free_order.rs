@@ -1,5 +1,5 @@
-//! The order-free solver gives the same bits for any storage order, thread
-//! count and split into archetypes, where the default solver does not.
+//! Both solvers give the same bits for any storage order, thread
+//! count and split into archetypes in a keyed world.
 
 mod common;
 
@@ -75,22 +75,24 @@ fn any_storage_order_and_thread_count_gives_the_same_bits() {
     for (order, threads) in [(2, 1), (3, 4), (4, 8)] {
         assert!(run(keyed_world(&grains, order), true, threads) == expected, "order {order}, {threads} threads");
     }
-    // The control: the default solver needs the same storage order.
-    assert!(run(keyed_world(&grains, 1), false, 1) != run(keyed_world(&grains, 2), false, 1));
+    // Equal keys also give the region solver a stable visiting order.
+    assert!(run(keyed_world(&grains, 1), false, 1) == run(keyed_world(&grains, 2), false, 8));
 }
 
 #[test]
 fn grains_with_other_components_collide_the_same() {
     let grains = grains();
-    let mut world = World::new();
-    for &(key, pos) in &grains {
-        if key.0 % 3 == 0 {
-            spawn!(world, key, pos, Vel::ZERO, Paint(7));
-        } else {
-            spawn!(world, key, pos, Vel::ZERO);
+    for order_free in [false, true] {
+        let mut world = World::new();
+        for &(key, pos) in &grains {
+            if key.0 % 3 == 0 {
+                spawn!(world, key, pos, Vel::ZERO, Paint(7));
+            } else {
+                spawn!(world, key, pos, Vel::ZERO);
+            }
         }
+        assert!(run(world, order_free, 4) == run(keyed_world(&grains, 1), order_free, 4));
     }
-    assert!(run(world, true, 4) == run(keyed_world(&grains, 1), true, 4));
 }
 
 #[test]

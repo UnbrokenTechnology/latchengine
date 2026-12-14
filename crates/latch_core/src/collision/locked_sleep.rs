@@ -167,7 +167,7 @@ impl LockedSleep {
 
     /// The clusters that stay locked through this tick, by ascending key,
     /// and the touching group (root) of each. `key_of` names the grain in a
-    /// storage row. Call after [`plan`](Self::plan) and after waking grains.
+    /// solver row. Call after [`plan`](Self::plan) and after waking grains.
     pub fn clusters(
         &mut self,
         partition: &RegionPartition,

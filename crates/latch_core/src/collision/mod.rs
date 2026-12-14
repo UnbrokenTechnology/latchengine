@@ -28,6 +28,7 @@ mod grain_components;
 mod grain_envelope;
 mod grain_motion;
 mod grain_record;
+mod grain_rows;
 mod grain_snapshot;
 mod grain_writeback;
 mod join_sets;
