@@ -375,11 +375,9 @@ impl<'a> Scene<'a> {
             let slope = (1. - q.limit * q.limit).max(0.).sqrt() / q.limit;
             let down = -UP * ((across.length() * slope).max(b.step as f64) + SKIN);
             if let Some((t, c)) = q.cast(p, down) {
-                if q.walkable(c.normal)
-                    || b.step > 0
-                        && q.walkable(q.upward_face(p + down * t, c))
-                        && q.transfer(p + down * t, c).is_some()
-                {
+                // Do not pull a departing foot around the rim of a cliff,
+                // even while its radial normal is still shallow.
+                if let Some((_, Some(_))) = q.support(p + down * t, true, true, false) {
                     stepping = !q.walkable(c.normal);
                     p += down * t;
                 }

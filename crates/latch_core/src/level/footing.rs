@@ -35,7 +35,9 @@ impl Query<'_> {
                 if let Some((a, b)) =
                     solid.top_interval(start, direction, side, low, high, self.limit)
                 {
-                    if a <= covered + UNIT && (b > next || b == next && solid.id() < owner) {
+                    // The reconstructed lip can be a few floating-point bits
+                    // beyond a one-unit seam after penetration recovery.
+                    if a <= covered + UNIT + 1e-5 && (b > next || b == next && solid.id() < owner) {
                         next = b;
                         owner = solid.id();
                     }

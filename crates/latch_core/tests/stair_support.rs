@@ -52,6 +52,17 @@ fn stop_turn_and_restore() {
                     body = m.body;
                 }
                 assert_eq!(p.x, x + offset);
+                // Load a real ECS snapshot into an independent game for
+                // each phase before applying the four idle durations.
+                let mut original = Game::new();
+                let k = Key(2);
+                original.spawn_box(Key(0), slab(-3., 0., 0.)).unwrap();
+                original.spawn_box(Key(1), slab(0., 3., 0.2)).unwrap();
+                original.spawn_body(k, p, body).unwrap();
+                let mut restored = Game::new();
+                restored.restore(&original.simulation().save()).unwrap();
+                let body = restored.get::<Body>(k).unwrap();
+                assert_eq!(restored.get::<Position>(k), Some(p));
                 count += 1;
                 missing += usize::from(!body.is_supported());
                 for (i, idle) in [1, 2, 30, 120].into_iter().enumerate() {
