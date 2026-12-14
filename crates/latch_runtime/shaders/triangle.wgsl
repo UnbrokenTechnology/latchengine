@@ -1,6 +1,6 @@
 // GPU-side interpolation shader
 // 
-// Uploads happen only at physics tick rate (60Hz)
+// Uploads happen only at physics tick rate (62.5 Hz)
 // GPU interpolates positions between ticks for smooth rendering
 //
 // This drastically reduces CPU->GPU bandwidth compared to

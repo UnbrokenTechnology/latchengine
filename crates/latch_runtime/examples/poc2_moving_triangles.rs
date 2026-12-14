@@ -2,7 +2,7 @@
 //
 // Goals:
 // - Spawn entities with Position + Velocity components
-// - Fixed 60Hz physics system
+// - Fixed 16 ms physics system
 // - Render triangles at entity positions
 // - Record inputs and prove deterministic replay
 //
@@ -120,7 +120,7 @@ impl PhysicsSystem {
         }
     }
 
-    fn run(&mut self, world: &mut World, _dt: f32) {
+    fn run(&mut self, world: &mut World) {
         use rayon::prelude::*;
         use std::slice;
 
@@ -232,7 +232,7 @@ struct InstanceDynamic {
     position: [i32; 2], // 8 bytes - integer game units (10 µm precision)
     velocity: [i16; 2], // 4 bytes - MUST update when bouncing!
 }
-// Total: 12 bytes per instance - uploaded every physics tick (60 Hz)
+// Total: 12 bytes per instance - uploaded every physics tick (62.5 Hz)
 // 5M triangles = 60 MB per upload
 // GPU converts i32 → NDC in shader (zero CPU conversion cost!)
 
@@ -812,8 +812,8 @@ impl App {
 
             // Velocity: tangent to circle, moderate speed
             // Target: ~3.0 meters/sec = 3.0 * 100,000 units/sec = 300,000 units/sec
-            // At 60 Hz: 300,000 / 60 = 5,000 units/tick (well within i16 range ±32,767)
-            let speed_units_per_tick = 5000;
+            // At 62.5 Hz: 300,000 / 62.5 = 4,800 units/tick (well within i16 range ±32,767)
+            let speed_units_per_tick = 4800;
             let vel = Velocity {
                 x: ((angle + 3.0 * PI / 2.0).cos() * speed_units_per_tick as f32) as i16,
                 y: ((angle + 3.0 * PI / 2.0).sin() * speed_units_per_tick as f32) as i16,
@@ -853,13 +853,13 @@ impl App {
         }
     }
 
-    fn tick(&mut self) {
+    fn tick(&mut self, tick: u64) {
         // Begin frame timing
         self.frame_timer.begin();
 
         // Record input
         let input = TickInput {
-            tick: self.time.tick_count(),
+            tick,
             mouse_x: self.mouse_pos.0,
             mouse_y: self.mouse_pos.1,
             mouse_pressed: self.mouse_pressed,
@@ -868,7 +868,7 @@ impl App {
 
         // Run physics (writes to "next" buffer)
         self.profiler.time_system("physics", || {
-            self.physics.run(&mut self.world, TICK_DURATION_SECS);
+            self.physics.run(&mut self.world);
         });
 
         // Swap buffers: make "next" become "current" for the next tick
@@ -876,13 +876,10 @@ impl App {
         self.world.swap_buffers();
 
         // Check if we've recorded 1000 frames
-        if matches!(self.mode, Mode::Recording) && self.time.tick_count() >= 1000 {
+        if matches!(self.mode, Mode::Recording) && tick == 999 {
             println!("✅ Recorded 1000 frames. Starting replay...");
             self.recorder.stop_recording();
             self.mode = Mode::Replaying;
-
-            // Reset simulation
-            self.time.reset();
 
             // TODO: Save world state to compare after replay
 
@@ -917,8 +914,9 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => {
                 // Update simulation
                 let ticks = self.time.update();
-                for _ in 0..ticks {
-                    self.tick();
+                let end = self.time.tick_count();
+                for id in end - u64::from(ticks)..end {
+                    self.tick(id);
                 }
 
                 // Render
