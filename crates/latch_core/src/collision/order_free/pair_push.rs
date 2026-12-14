@@ -94,11 +94,8 @@ pub(crate) fn together(wishes: &[Wish]) -> Fixed3 {
 /// goes by the true masses (and has `light_body` for the pebble).
 const MOST_UNEQUAL: f32 = 2.0;
 
-/// Part of a missing distance that is made up in one pass. With all of it a
-/// pile settles with less overlap but trembles and does not fall asleep. With
-/// 0.4 even piles of equal masses and unequal sizes sleep, which can tremble
-/// for good with 0.6, but small spheres are pressed in deeper, and in one pile
-/// of nine some went through.
+/// Fraction of a swept contact's missing distance corrected in one pass.
+/// Lowering this also weakens the correction during impacts.
 const END_STEP: f32 = 0.6;
 
 /// How two bodies touch that move by a given motion.
@@ -200,10 +197,15 @@ impl PairState {
         if resting { up } else { 0.0 }
     }
 
-    /// The two meet during the tick, faster than `speed`.
+    /// The two meet during the tick with a closing normal speed above
+    /// `speed`. In particular, an overlapping pair can touch at time zero
+    /// while sliding past or separating from each other.
     #[inline]
     pub fn strikes(&self, speed: f32) -> bool {
-        dot(self.off, self.off) > speed * speed && first_touch(self.start, self.off, self.reach).is_some()
+        let speed = speed.abs();
+        dot(self.off, self.off) > speed * speed
+            && first_touch(self.start, self.off, self.reach)
+                .is_some_and(|(_, at)| dot(self.off, self.unit(at)) < -speed)
     }
 
     /// This body's share of the correction, and the number of relations the
@@ -259,6 +261,39 @@ fn height(model: &ContactModel, n: [f32; 3]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_fast_closing_motion_strikes() {
+        let side = |key| Side {
+            key,
+            mass: 1.0,
+            fixed: false,
+            held: false,
+            stopped: false,
+            end_pushes: 1.0,
+            off_pushes: 1.0,
+        };
+        let mut pair = PairState {
+            me: side(1),
+            other: side(2),
+            reach: 2_000.0,
+            start: [1_990.0, 0.0, 0.0],
+            end: [0.0; 3],
+            off: [0.0; 3],
+        };
+        for (motion, strikes) in [
+            ([0.0, 150.0, 0.0], false),
+            ([150.0, 0.0, 0.0], false),
+            ([-40.0, 150.0, 0.0], false),
+            ([-150.0, 0.0, 0.0], true),
+        ] {
+            pair.off = motion;
+            assert_eq!(pair.strikes(80.0), strikes, "{motion:?}");
+        }
+
+        pair.start = [2_100.0, 0.0, 0.0];
+        assert!(pair.strikes(80.0));
+    }
 
     /// Both sides of a relation, whatever its state, compute pushes that
     /// add up: the two changes of momentum are opposite, and together the

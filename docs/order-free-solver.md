@@ -52,7 +52,11 @@ Solved one contact at a time, the light body passes on no more than its own mome
 
 Ground that moves up does not count as ground here, or light bodies on their way up could lift any weight.
 
-**A squeezed body wakes sleepers.** A sleeper does not give way to what leans on it, so a small sphere between it and a heavy one stayed pressed in for good. Now a body that began the tick pressed into another awake one, by more than a resting pair may be, wakes the sleepers it touches.
+**A sleeper yields to a strike.** The immediate wake check uses the closing speed along the contact normal. A tangential slide or a separating motion can have high relative speed even at a shallow overlap. Treating those motions as strikes woke sleepers and changed the supports in a settling pile.
+
+A support wake travels upward through bodies that are touching or would touch after one tick of falling from rest. A nearby body moving beyond the wake speed wakes a sleeper if it was its support or its solved path touches the sleeper. A local contact wake lets the sleeper respond on the next tick. A strike or a support wake can also wake the bodies it supports.
+
+**A squeezed body wakes sleepers.** An awake body wakes a sleeper when their overlap exceeds the resting tolerance. It also wakes overlapping sleepers when another awake body is already pressing it beyond that tolerance. Both checks use the positions at the start of the tick.
 
 ## Links
 
@@ -168,7 +172,6 @@ Momentum is kept because a body's velocity is its displacement without the movin
 ## Not done yet
 
 - **Several light bodies in a row between heavy ones** still pass a push on slowly, because only the contacts of one light body are solved at once. With two of them, 1,000 : 1 : 1 : 1,000 at 300 units/tick has 255 and 45 after 600 ticks; with three, 300 and 0. Three in a row hit at 3,000 units/tick are pressed in by up to 78% for a moment.
-- **A pile of equal masses and very unequal sizes can tremble for good**: one of three had 1,800 of 2,880 spheres still awake after 3,000 ticks, moving up to 0.4 mm per tick. Making up 0.4 instead of 0.6 of a distance per pass cures it, but then small spheres are pressed in deeper and in one pile some went through.
 - **A falling pile still has deep presses for a moment**, about 30% of the small sphere's width, as it does with spheres that are all alike.
 - **A chain that whips loses energy**: links that turn faster than 64 steps per tick can follow are held together at the expense of energy.
 - **Copies are chosen by the caller.** Nothing in `latch_net` sends them yet; the tests and the demos exchange them inside one process. Copying whole groups limits how much one chain may hold together: a net across a whole world would be copied to every server.
