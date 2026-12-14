@@ -298,6 +298,13 @@ fn sudden_stop_after_a_bound_stands_tall_on_both_soles() {
             let x = stop + 0.096 * tick.min(0) as f64;
             let bottom = V::new(x, ((x / 0.3).floor() + 1.).clamp(0., 10.) * 0.18, 0.);
             let event = walker.advance(&terrain, bottom, Travel::Supported);
+            if tick >= 6 {
+                let pose = walker.frame(&terrain, 1.).pose.unwrap();
+                assert!(
+                    pose.legs.iter().any(|leg| leg.planted),
+                    "stop {stop}, tick {tick}"
+                );
+            }
             if tick > 0 {
                 assert!(event.is_none());
             }

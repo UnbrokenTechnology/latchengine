@@ -64,6 +64,8 @@ const BOUND_LIFT: f64 = 0.085;
 const HIP_RESPONSE: f64 = 0.58;
 const SUPPORT_TOLERANCE: f64 = 0.002;
 const STOP_BLEND: f64 = 0.20;
+const TOUCHDOWN_TICKS: u8 = 6;
+const RECOVERY_BLEND: f64 = 0.32;
 const SETTLE_DISTANCE: f64 = 0.012;
 
 impl Pose {
@@ -207,6 +209,7 @@ pub(super) struct Gait {
     phase: f64,
     hip_y: f64,
     stopped: bool,
+    idle_ticks: u8,
 }
 
 impl Gait {
@@ -224,6 +227,7 @@ impl Gait {
             phase: 0.,
             hip_y: 0.,
             stopped: true,
+            idle_ticks: 0,
         }
     }
 
@@ -274,6 +278,9 @@ impl Gait {
         let length = self.length;
         let distance = movement.length();
         let walking = distance > 1e-6;
+        if walking || restart || air {
+            self.idle_ticks = 0;
+        }
         let direction = if walking {
             movement / distance
         } else {
@@ -432,6 +439,14 @@ impl Gait {
             // Finish a swing quietly at a stop or pivot. Never drag a plant.
             self.phase = 0.;
             self.stopped = !walking;
+            // After a bound both feet may still be in flight. Give the
+            // leading shoe a finite time to touch down rather than letting
+            // both drift asymptotically toward the floor.
+            let touchdown = !walking && !self.locked.contains(&true);
+            let remaining = TOUCHDOWN_TICKS.saturating_sub(self.idle_ticks).max(1);
+            if !walking {
+                self.idle_ticks = self.idle_ticks.saturating_add(1);
+            }
             for index in 0..2 {
                 let home = base + self.lateral(index);
                 let Some(to) = self.patch(ground, home, self.forward) else {
@@ -446,7 +461,11 @@ impl Gait {
                     let separation = (to - self.feet[index]).with_y(0.).length();
                     let lift = separation.min(length * 0.3) * 0.28;
                     let destination = to + V::Y * lift;
-                    self.feet[index] = self.feet[index].lerp(destination, STOP_BLEND);
+                    self.feet[index] = if touchdown && index == self.swing {
+                        self.feet[index].lerp(to, 1. / f64::from(remaining))
+                    } else {
+                        self.feet[index].lerp(destination, RECOVERY_BLEND)
+                    };
                     if !turn && self.feet[index].distance(to) < SETTLE_DISTANCE * length {
                         self.feet[index] = to;
                         self.locked[index] = true;
