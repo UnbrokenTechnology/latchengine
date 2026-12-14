@@ -3,55 +3,90 @@
 use super::body::Body;
 use super::relations::{reach, Relations};
 use super::solver::{most_at_rest, Solved};
-use crate::collision::vec3::{dot, offset};
-use crate::collision::SphereParams;
+use crate::collision::sweep_toi::first_touch;
+use crate::collision::vec3::{dot, offset, sub};
+use crate::collision::{SphereParams, REST_WOKEN};
 
-/// A sleeping body wakes next tick if
-/// * an awake body related to it moved more than `wake_speed`, or
-/// * it rests, through a chain of at most `hops` relations going up, on a
-///   body that was woken, or
-/// * it touches a body that is squeezed: one that began the tick pressed into
-///   another awake one. A sleeper does not give way to what leans on it, so
-///   the squeezed body could never get out.
+/// Only an explicit support wave continues through the pile.
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum Wake {
+    None,
+    Contact,
+    Support,
+}
+
+impl Wake {
+    pub(super) fn rest(self, sleeping_rest: u16) -> u16 {
+        match self {
+            Self::None => sleeping_rest,
+            Self::Contact => 0,
+            Self::Support => REST_WOKEN,
+        }
+    }
+}
+
+/// Wake when remaining fixed would ignore a strike, keep a contact
+/// compressed beyond its rest allowance or leave a body unsupported.
+/// Strikes act during the passes. A local contact wakes only its neighbour.
 ///
-/// The default solver wakes a whole pile in the tick its support goes. That
-/// reaches any distance in one tick, which no fixed depth of border copies
-/// could cover, so here waking climbs `hops` bodies per tick, as far as
-/// pushes travel.
-pub(crate) fn find_woken(bodies: &[Body], relations: &Relations, solved: &Solved, params: &SphereParams, hops: usize) -> Vec<bool> {
-    let mut woken = vec![false; bodies.len()];
+/// A floor change or an explicit wake also starts a support wave. Cross
+/// still-awake intermediates too. Limit each wave to the ordinary pass
+/// count so it cannot read beyond the border copies.
+pub(crate) fn find_woken(bodies: &[Body], relations: &Relations, solved: &Solved, params: &SphereParams, hops: usize) -> Vec<Wake> {
+    let mut woken = vec![Wake::None; bodies.len()];
     if params.sleep.ticks == 0 || !bodies.iter().any(|b| b.asleep) {
         return woken;
     }
-    let up = params.gravity.map(|g| -i64::from(g));
+    let gravity = params.gravity.map(f32::from);
     let mut frontier: Vec<u32> = (0..bodies.len() as u32).filter(|&i| bodies[i as usize].wakes_above).collect();
     let mut reached = vec![false; bodies.len()];
     for _ in 0..hops {
         let mut next = Vec::new();
         for &i in &frontier {
             for &j in relations.of(i as usize) {
-                let (below, above) = (&bodies[i as usize].motion.pos, &bodies[j as usize].motion.pos);
-                let height: i64 = (0..3).map(|a| (i64::from(above[a]) - i64::from(below[a])) * up[a]).sum();
-                if height > 0 && !std::mem::replace(&mut reached[j as usize], true) {
-                    woken[j as usize] = bodies[j as usize].asleep;
+                let (below, above) = (&bodies[i as usize], &bodies[j as usize]);
+                if supports(below, above, gravity) && !std::mem::replace(&mut reached[j as usize], true) {
+                    if bodies[j as usize].asleep {
+                        woken[j as usize] = Wake::Support;
+                    }
                     next.push(j);
                 }
             }
         }
         frontier = next;
     }
-    for i in (0..bodies.len()).filter(|&i| solved.disturbs(i, &bodies[i], params)) {
-        for &j in relations.of(i) {
-            woken[j as usize] |= bodies[j as usize].asleep;
+    for (i, body) in bodies.iter().enumerate() {
+        let step = solved.step_before_last(i);
+        if body.asleep && step == [0.0; 3] {
+            continue;
         }
-    }
-    for i in (0..bodies.len()).filter(|&i| is_squeezed(i, bodies, relations, params)) {
+        let squeezed = !body.asleep && is_squeezed(i, bodies, relations, params);
         for &j in relations.of(i) {
             let other = &bodies[j as usize];
-            woken[j as usize] |= other.asleep && overlap(&bodies[i], other) > 0.0;
+            if !other.asleep {
+                continue;
+            }
+            let apart = offset(other.motion.pos, body.motion.pos);
+            let distance = reach(body, other);
+            let limit = if squeezed { 0.0 } else { most_at_rest(body, other, params) };
+            // Losing this support need not bring down the stack.
+            // Recheck what rests on the sleeper when it actually moves.
+            let withdrawn = can_land(apart, gravity, distance) && !can_land(sub(apart, step), gravity, distance);
+            if withdrawn || distance - dot(apart, apart).sqrt() > limit {
+                woken[j as usize] = woken[j as usize].max(Wake::Contact);
+            }
         }
     }
     woken
+}
+
+fn supports(below: &Body, above: &Body, gravity: [f32; 3]) -> bool {
+    can_land(offset(above.motion.pos, below.motion.pos), gravity, reach(above, below))
+}
+
+/// Would one free step under gravity encounter this support?
+fn can_land(apart: [f32; 3], gravity: [f32; 3], distance: f32) -> bool {
+    dot(apart, gravity) < 0.0 && first_touch(apart, gravity, distance).is_some()
 }
 
 /// How far two bodies overlap at the start of the tick.
@@ -64,8 +99,38 @@ fn overlap(a: &Body, b: &Body) -> f32 {
 /// than a resting pair may be.
 fn is_squeezed(i: usize, bodies: &[Body], relations: &Relations, params: &SphereParams) -> bool {
     let body = &bodies[i];
-    !body.asleep && relations.of(i).iter().any(|&j| {
+    relations.of(i).iter().any(|&j| {
         let other = &bodies[j as usize];
         !other.asleep && overlap(body, other) > most_at_rest(body, other, params)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upward_wakes_follow_supports() {
+        use crate::collision::{BoxWalls, GrainMotion, SleepParams, SphereBody};
+
+        let params = SphereParams {
+            diameter: 2_000,
+            walls: BoxWalls::OPEN,
+            gravity: [0, -50, 0],
+            contact_margin: 500,
+            linear_damping: 1.0,
+            tangent_friction: 0.0,
+            sleep: SleepParams::OFF,
+        };
+        let body = |key, y| {
+            let motion = GrainMotion { pos: [0, y, 0], vel: [0; 3], rest: 0 };
+            Body::new(key, motion, SphereBody { diameter: 2_000, mass: 1 }, false, &params)
+        };
+        let gravity = params.gravity.map(f32::from);
+        let below = body(1, 0);
+        assert!(supports(&below, &body(2, 2_000), gravity));
+        assert!(supports(&below, &body(2, 2_001), gravity));
+        assert!(!supports(&below, &body(2, 2_100), gravity));
+        assert!(!supports(&below, &body(2, -2_000), gravity));
+    }
 }

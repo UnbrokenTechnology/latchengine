@@ -76,16 +76,18 @@ fn nothing_goes_through_in_other_piles() {
     }
 }
 
-/// Size alone did it too: big spheres have many neighbours, and the small
-/// one's way out was split by that number. (Not checked: that these piles fall
-/// asleep. The first does so after 1,800 ticks, the third trembles for good,
-/// by up to 40 units (0.4 mm) per tick. See "Not done yet" in the document.)
+/// Fast tangential motion used to strike sleepers and keep these piles
+/// moving after they had settled.
 #[test]
-fn nothing_stays_pressed_in_if_only_the_sizes_differ() {
-    for seed in [1, 2, 3] {
-        let watch = Pile::changed(2_880, seed, PASSES, |b| b.body.mass = 1).watch(1_500);
-        println!("seed {seed}: {watch:?}");
-        watch.check(&format!("one mass, seed {seed}"));
+fn same_mass_piles_sleep_without_deep_overlap_or_pass_through() {
+    for (seed, peak_limit) in [(1, 24.0), (2, 25.0), (3, 25.0), (5, 30.0)] {
+        let mut pile = Pile::changed(2_880, seed, PASSES, |b| b.body.mass = 1);
+        let watch = pile.watch(1_500);
+        let name = format!("one mass, seed {seed}");
+        println!("{name}: {watch:?}");
+        watch.check(&name);
+        assert!(watch.worst < peak_limit, "{name}: {:.1}% peak overlap", watch.worst);
+        assert_eq!(watch.awake_at_end, 0, "{name}: spheres still awake");
     }
 }
 
@@ -120,6 +122,25 @@ fn a_squeezed_body_wakes_the_sleeper_it_is_pressed_against() {
     let x = |k: u64| states_by_key(&world)[&Key(k)].0.x;
     assert!(x(2) - x(1) >= 4_750 - 20, "still pressed in: {} of 4,750", x(2) - x(1));
     assert!(x(3) - x(2) >= 1_750 - 20, "pressed into the sleeper: {} of 1,750", x(3) - x(2));
+}
+
+#[test]
+fn a_body_squeezed_between_sleepers_can_settle() {
+    let params = SphereParams { sleep: SleepParams::for_diameter(2_000), ..empty_space() };
+    let mut world = World::new();
+    for (key, x, rest) in [(1, 0, params.sleep.ticks), (2, 1_500, 0), (3, 3_000, params.sleep.ticks)] {
+        spawn!(world, Key(key), Pos { x, y: 0, z: 0 }, Vel { rest, ..Vel::ZERO });
+    }
+    let mut resolver = RegionResolver::new(params, order_free(PASSES));
+    for _ in 0..100 {
+        resolver.run::<Sand>(&mut world).unwrap();
+        world.swap_buffers();
+    }
+    let states = states_by_key(&world);
+    assert!(states.values().all(|(_, v)| v.rest == params.sleep.ticks));
+    let x = |key| states[&Key(key)].0.x;
+    assert!(x(2) - x(1) >= 1_980);
+    assert!(x(3) - x(2) >= 1_980);
 }
 
 /// `cargo test --release --test order_free_small_between_big -- --ignored --nocapture --test-threads 1`
@@ -196,4 +217,54 @@ fn measure_time() {
         times.sort_by(f64::total_cmp);
         println!("{what}: {:.1} ms/tick (median of 50; fastest {:.1})", times[25], times[0]);
     }
+}
+
+/// A side hit moves the support but the load still has somewhere to
+/// land. Only the support should wake, until it rolls out from under it.
+#[test]
+fn a_struck_support_can_still_hold_a_sleeping_load() {
+    let mut params = empty_space();
+    params.gravity = [0, -50, 0];
+    params.sleep = SleepParams::for_diameter(2_000);
+    params.walls.min[1] = 0;
+    let asleep = params.sleep.ticks;
+    let mut world = World::new();
+    for (key, x, y, speed, rest) in [(1, -2_000, 0, 300, 0), (2, 0, 0, 0, asleep), (3, 0, 2_000, 0, asleep)] {
+        let vel = Vel { x: speed, rest, ..Vel::ZERO };
+        spawn!(world, Key(key), Pos { x, y, z: 0 }, vel, SphereBody { diameter: 2_000, mass: 1 });
+    }
+    let mut resolver = RegionResolver::new(params, order_free(PASSES));
+    for tick in 1..=6 {
+        resolver.run::<Sand>(&mut world).unwrap();
+        world.swap_buffers();
+        let state = states_by_key(&world);
+        let (base, motion) = state[&Key(2)];
+        let (load, above) = state[&Key(3)];
+        if tick <= 2 {
+            assert!(base.x > 0 && motion.rest == 0);
+            assert_eq!(above.rest, asleep);
+        }
+        if tick == 6 {
+            assert!(above.rest < asleep && load.y < 2_000);
+        }
+    }
+}
+
+/// The support is rolling more slowly than wake speed. Another 40
+/// units will take it out of reach of the first step under gravity.
+#[test]
+fn a_slowly_withdrawn_support_wakes_its_load() {
+    let mut params = empty_space();
+    params.gravity = [0, -50, 0];
+    params.sleep = SleepParams::for_diameter(2_000);
+    params.walls.min[1] = 0;
+    let mut world = World::new();
+    for (key, x, y, speed, rest) in [(1, 430, 0, 40, 0), (2, 0, 2_000, 0, params.sleep.ticks)] {
+        let vel = Vel { x: speed, rest, ..Vel::ZERO };
+        spawn!(world, Key(key), Pos { x, y, z: 0 }, vel, SphereBody { diameter: 2_000, mass: 1 });
+    }
+    let mut resolver = RegionResolver::new(params, order_free(PASSES));
+    resolver.run::<Sand>(&mut world).unwrap();
+    world.swap_buffers();
+    assert_eq!(states_by_key(&world)[&Key(2)].1.rest, 0);
 }

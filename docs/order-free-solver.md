@@ -12,7 +12,7 @@ Two bodies touching is a relation. Solving it is plain arithmetic on the two bod
 
 ## How it works
 
-Each tick makes a fixed number of passes (`iterations`, 10 by default). A pass computes every body's new state from the state the previous pass left, never from a state already updated in the same pass.
+After estimating impact impulses, each tick makes a fixed number of ordinary passes (`iterations`, 10 by default). A pass computes every body's new state from the state the previous pass left, never from a state already updated in the same pass.
 
 | Rule | Why |
 |---|---|
@@ -26,7 +26,7 @@ Each tick makes a fixed number of passes (`iterations`, 10 by default). A pass c
 
 A body pushed by several others at once would overshoot if each push acted alone, so each relation corrects only its part (mass splitting, Tonge et al. 2012). The number of pushes is taken from the passes before.
 
-The arithmetic of one push is `f32` with only `+ - * /` and `sqrt`, which IEEE 754 defines exactly, and is rounded to fixed point before anything is added.
+The arithmetic of one ordinary push is `f32` with only `+ - * /` and `sqrt`, which IEEE 754 defines exactly, and is rounded to fixed point before anything is added.
 
 ## Places and momentum
 
@@ -48,11 +48,22 @@ Velocities are stored in whole units per tick (10 µm), so a body's momentum is 
 
 Hits have no bounce: what meets goes on together. So if a heavy body hits a light one that touches a second heavy one, all three must go on at `M·v / (2M + m)`.
 
-Solved one contact at a time, the light body passes on no more than its own momentum per pass, and the second heavy body hears next to nothing of the first. So in a pair in which one body has at least twice the mass of the other, **the lighter one solves all its contacts with heavier ones at once** (`light_body.rs`): it looks for the one motion at which all pushes on it balance, a small convex problem with one exact answer, its contacts sorted by key. It leaves each heavier neighbour its push, which that one takes in the next pass. Influence still travels one neighbour per pass, so the copy rule stays.
+Solved one contact at a time, the light body passes on no more than its own momentum per pass, and the second heavy body hears next to nothing of the first. So in a pair in which one body has at least twice the mass of the other, **the lighter one solves all its contacts with heavier ones at once** (`light_body.rs`): it looks for the one motion at which all pushes on it balance, a small convex problem with one exact answer, its contacts sorted by key. It leaves each heavier neighbour its push, which that one takes in the next pass. This exchange still travels one neighbour per pass.
 
 Ground that moves up does not count as ground here, or light bodies on their way up could lift any weight.
 
-**A squeezed body wakes sleepers.** A sleeper does not give way to what leans on it, so a small sphere between it and a heavy one stayed pressed in for good. Now a body that began the tick pressed into another awake one, by more than a resting pair may be, wakes the sleepers it touches.
+## Sleep and support
+
+Wake a resting body when keeping it fixed would block a normal impact, prevent relief of excess compression or leave it without a support it relied on.
+
+- A direct strike has relative speed into the swept contact normal greater than `wake_speed`. An existing overlap can give a touch time of zero even for a sliding or separating pair. Only the closing component counts. The joint impact estimate can also move a sleeper. Either way a struck body moves this tick and resets its own rest counter. A placement correction can point the other way. Counting that adjustment as another strike kept waking settled contacts in the pile tests.
+- A sleeper yields next tick if it overlaps an awake neighbour beyond the rest allowance. It also yields if it overlaps an awake neighbour already squeezed beyond that allowance by another awake body.
+- A lower body supports an upper one if a free step under gravity would encounter it. If that was true at the start but is no longer true after the lower body's movement, wake the upper one, even for slow withdrawal. Use the penultimate pass and round the movement to stored units, leaving one neighbour step for the wake. A strike on the lower body need not remove the support. Recheck what rests on each newly woken body as it moves.
+- An explicit wake box or a change of floor can invalidate the base of a whole stack. This starts a support walk through both awake and sleeping bodies, at most `iterations` edges per tick. Only this walk marks sleepers with `REST_WOKEN` to continue it. A small gap that gravity closes in one step can still carry this walk.
+
+Two neighbours can both enter sleep on the same pass. Each knows its own final step and only the other's penultimate step. In addition to the usual rest check, each takes at most half the remaining room along the starting normal on the tick it would sleep. Let d be the starting distance and m the touching distance less the permitted overlap. If each rounded step closes by less than (d − m)/2 along that normal, the final separation projected onto it exceeds m, so the actual distance does too. With zero overlap allowance, equality is allowed. This protects against both bodies rounding inward without adding another copy hop. It can delay sleep when neighbours move together.
+
+With gravity and sleeping on, the 15 original piles in `order_free_size_sleep` all slept by tick 1,500. So did 20 new equal-mass and 20 new mixed-mass piles of 2,880 spheres. Their positions, velocities and rest counts were unchanged at tick 3,000. Worst final overlaps in the new piles were 4.959% and 4.939% respectively. Run the ignored `follow_piles_through_three_thousand_ticks` measurement to repeat those falls and an additional compression case.
 
 ## Links
 
@@ -62,17 +73,69 @@ Solved one by one, links would need as many passes as the chain has links, and a
 
 A group sleeps and wakes as a whole.
 
+## Strikes on several light bodies
+
+Two light bodies can each give up almost all their speed and still pass very little momentum to the far heavy body. At 1,000:1 with three lights and an initial speed of 300, even 40 passes left the two ends at 200 and 100 after 600 ticks without sleep. With sleeping on, a neighbour can also act as a wall before the strike reaches it.
+
+Before the ordinary passes, `impact.rs` searches from moving bodies closing on neighbours of equal or smaller mass. A body being pushed from behind leaves the search to the one pushing it. Normally the contact must close faster than the wake threshold. In an already touching load, both bodies can be moving faster than that along the normal with only a small difference in speed. Then the threshold drops to at most 1% of the moving body's speed. Counting even the smallest rounding differences as separate strikes split a moving row into competing estimates.
+
+The first edge uses the swept contact at the time of the first hit. Each further edge must start within the contact margin. Project the incoming speed onto each normal and stop when the result falls to the wake threshold. Include the load behind the strike while it presses forward. Across a positive gap the pair must not be separating. Advance their free paths to the predicted arrival time, sweep at the transmitted speed relative to the target and add the delay. Reject arrivals beyond this tick. The load coming from behind must close a gap by its own motion. The nearest strike in hops claims a body, with ties by strike key. From one strike keep the earliest route in that layer, then the strongest, then the lowest predecessor key. Only the chosen incoming edge adds a predicted constraint across a gap. This is a forecast. It can share momentum while some space remains between bodies.
+
+A light body with a heavier neighbour and either a comparable neighbour or a sleeping state calls for a joint estimate. Other contacts keep their ordinary starting state. The estimate uses the same rule in piles, on the floor and in flight.
+
+For each such group, sort bodies and contact pairs by key. Minimize kinetic energy over nonnegative normal impulses using projected conjugate gradients in `f64`. A direction changes both velocities by opposite impulses divided by the true masses. Stop a step at the first impulse that would turn negative and restart there. Each step costs linear time in the bodies and contacts, with at most 128 steps. A touching wall has zero inverse mass. The solver gives each body its estimated velocity, wakes sleepers whose velocity changes and advances from first touch for a common time limited by half the search margin. If rounding the estimate to stored whole velocities would increase total kinetic energy, truncate the estimate toward zero first. This can cost momentum as a heavy body picks up successive neighbours. Round to 1/256 unit and run all the usual passes, including friction, links and sleep checks.
+
+A later push can put two bodies on crossing paths, particularly on the tick after a bend. A correction across a path runs out of room at half the margin per body. When predicted penetration along the normal exceeds the combined margin, the placement solve shortens the path instead. For first touch at t and error e, keep t + (1 − t) × margin / (2e) of the travel. At equal fractions on both paths the remaining normal error is half a margin. Use the earliest such limit over all neighbours and repeat on subsequent passes, leaving the final one for ordinary correction and friction. The shortened segment stays inside the swept envelope. Different neighbours may set different limits, so this is not a guarantee against crossing. Momentum still gets the ordinary paired impulses.
+
+In `order_free_impacts.rs`, straight horizontal rows on the floor start asleep except for the striker. With gravity −50, no friction or damping loss, masses 10, 100 or 1,000 against 1 and speeds 300 or 3,000, all bodies shared the rounded common speed on impact for 1 through 6 and 12 lights. Peak overlap was zero. At 1,000:1 and 3,000 with three lights it used to be 77.15%. In the original free row of three it fell from 77.7% to zero.
+
+At 1,000:1, all 30 floor rows with 3, 6 or 12 lights and gaps of 1, 10, 50, 100 or 400 reached 95% by tick 18 at 300 or tick 10 at 3,000. The largest overlaps were 2.65% and 9.65% respectively. In the original three-light bend at 3,000, peak overlap fell from 16.19% with the first estimate to 0.03%. At three angles with friction 0 or 0.2 the largest fast peak was 6.66%. None of these rows crossed in 601 ticks.
+
+The default reach is the smallest tested that gave every length from 1 to 26 lights at least 95% by tick five at both speeds. For fewer copies, R = 13 shares speed on impact through 12 lights but reached 79.55% compression somewhere in that longer sweep. At ten passes, R = 4, 7, 10, 13, 16 and 20 give 23, 32, 41, 50, 59 and 71 hops respectively. Run the ignored `measure_reach` test for individual lengths and `order_free_cost` with `REACH` and optionally `SETTLE=1` for timings.
+
+The following sweep uses 1,000:1 straight rows on a floor with sleeping on, no friction or damping loss and ten passes. The first length column gives the last length with all speeds equal to the rounded common speed on the first tick. The next three give all lengths reaching 95% at the far end. Peaks cover 20 ticks. Times in the last column predate the sleep changes and are medians of three separate runs of 20,000 active mixed spheres per reach, independent of the row speed. Differences between settings were smaller than the variation between runs.
+
+| R | Hops | Speed | Shared on hit through | By 2 | By 5 | By 20 | Peak 1–12 / 1–26 (%) | Mixed ms |
+|---:|---:|---:|---:|---|---|---|---|---:|
+| 4 | 23 | 300 | 3 | 1–3 | 1–3 | 1–3 | 10.7 / 11.2 | 55.80 |
+| 4 | 23 | 3000 | 3 | 1–3 | 1–3 | 1–3 | 37.4 / 75.3 | 55.80 |
+| 7 | 32 | 300 | 6 | 1–6, 8 | 1–11 | 1–13 | 7.1 / 14.75 | 51.50 |
+| 7 | 32 | 3000 | 6 | 1–6, 8 | 1–13 | 1–13 | 6.25 / 99.35 | 51.50 |
+| 10 | 41 | 300 | 9 | 1–13 | 1–18 | 1–19 | 3.05 / 13.9 | 56.81 |
+| 10 | 41 | 3000 | 9 | 1–14 | 1–19 | 1–19 | 3.85 / 79.65 | 56.81 |
+| 13 | 50 | 300 | 12 | 1–19 | 1–20 | 1–20 | 0.0 / 7.2 | 59.23 |
+| 13 | 50 | 3000 | 12 | 1–20 | 1–20, 22–23 | 1–20, 22–23 | 0.0 / 79.55 | 59.23 |
+| 15 | 56 | 300 | 14 | 1–23 | 1–24 | 1–24 | 0.0 / 6.6 | 55.09 |
+| 15 | 56 | 3000 | 14 | 1–24 | 1–25 | 1–25 | 0.0 / 79.1 | 55.09 |
+| 16 | 59 | 300 | 15 | 1–25 | 1–26 | 1–26 | 0.0 / 3.75 | 55.47 |
+| 16 | 59 | 3000 | 15 | 1–26 | 1–26 | 1–26 | 0.0 / 3.85 | 55.47 |
+| 20 | 71 | 300 | 19 | 1–26 | 1–26 | 1–26 | 0.0 / 3.55 | 56.97 |
+| 20 | 71 | 3000 | 19 | 1–26 | 1–26 | 1–26 | 0.0 / 3.85 | 56.97 |
+
+Equal masses skip the estimate but still check the placement limit. Profiling 100,000 active equal grains showed that computing the swept contact separately for placement and momentum was expensive. Inlining `PairState::touch` lets each caller use only the fields it needs. Five paired release runs on an M1 Max gave 179.24 → 165.72 ms per tick for active equal grains and 53.01 → 53.02 for 20,000 active mixed spheres, excluding copying. With identical settled beds and 20 bodies still falling, times were 43.50 → 41.77 and 8.65 → 8.93 respectively. These are medians of 50-tick medians. All four scene checksums matched between builds.
+
 ## Two servers
 
 A server runs `RegionResolver::run_with_copies(world, copies)` (through `System::run_world_with_copies`): its own bodies plus copies of the neighbour's, as of the start of the tick. It solves all of them and keeps only its own. Results are never sent.
 
-**With `iterations` passes, the copies must reach `iterations` neighbours past the border.** The outermost copy lacks a neighbour, so it is wrong after the first pass. The error moves in one body per pass, and after the last pass it is one body short of the border.
+**Use `RegionResolver::copy_distance(largest, max_step)` even with sleeping on.** All servers must agree on P = `iterations` and R = `impact_reach`. These are independent. Increasing P improves ordinary relaxation without enlarging the initial search. R is the number of neighbour steps including the first hit. It defaults to 16. A longer load still gets estimates over the parts reached.
 
-As a length, for any scene, from the centre of any of the server's own spheres:
+Let B be the largest diameter plus the nonnegative contact margin. Let S bound the length of a free step including gravity. A swept edge costs at most B + 2S in centre distance. For R ≥ 1 the worst dependency follows these steps, working backwards from the result.
 
-> **copy distance = `iterations` × (largest diameter + contact margin + 2 × longest step of any body in one tick)**
+1. Ordinary passes cost P swept edges. Wake and sleep checks that consult a neighbour read at most the penultimate pass. The separate wave from a previous wake also travels at most P edges.
+2. A member needs its strike, up to R edges away. The strike needs the membership of every body it could reach, up to R more. The solve reads only the bodies claimed and constraints between them, including their walls.
+3. A membership decision at depth k reads the preceding layer and previous claims. By induction it needs at most k edges back to candidate strikes. This adds up to R again. Key order between roots is independent of which other roots were copied.
+4. Recognizing a candidate strike, including checking if it is already being pushed, takes one further swept edge.
 
-That is `RegionResolver::copy_distance(largest, max_step)`. One big or fast body anywhere sets it for all. It is a worst case; what a scene needs is the distance to the tenth neighbour.
+Each of the three R-edge paths has at most one swept edge. All later steps use starting positions within B, even when a projected path could jump a wider gap. Thus for R ≥ 1,
+
+> **hops = P + 3R + 1**
+>
+> **copy distance = (P + 3R + 1) × B + (P + 4) × 2S**
+
+At P = 10 and R = 16 this is 59 hops. With B = 8,000 and S = 1,500 that means 514,000 units, down from 781,000 with the earlier 71 swept edges. The hop bound is tight for this partition. In `the_last_copy_can_decide_which_strike_claims_a_contact` two strikes can claim the same heavy body. One more neighbour pushes the competing strike, changing who wins. That changes the estimate at the opposite edge of the winning group. The last P passes carry the difference to the owned body. Copying exactly the stated number agrees and one fewer changes tick one. This tests graph depth. The distance in units is conservative.
+
+With R = 0 the estimate is disabled and the distance is P × (B + 2S). When **all** spheres on **all** servers have equal mass, `copy_distance_for_equal_masses` gives the same bound. In both cases use at least two hops when sleeping is on, because a squeezed pair may wake a third body. The measured distances below are scene specific.
 
 **A linked group counts as one body, however long it is.** If any sphere of it is within the distance, copy all of its spheres and links, and then everything within the rest of the distance of *any* of them. A pull passes through a whole chain within a pass, so no number of links short of all is enough.
 
@@ -80,7 +143,7 @@ That is `RegionResolver::copy_distance(largest, max_step)`. One big or fast body
 |---|---|---|
 | Queue of touching spheres 1.6 to 9 m wide, each twice as heavy as the next | up to the centre of the tenth (42.4 m) | never (3,000 ticks) |
 | same | 10 µm less | 0 |
-| Mixed pile of 1,200 (masses 1 to 1,280) | by the rule (110,000 units) | never (600 ticks) |
+| Mixed pile of 1,200 (masses 1 to 1,280) | by the rule (514,000 units) | never (600 ticks) |
 | same | 8,000 units | differs |
 | Chain of 30 links, ball 100, swinging across the border | all 31 spheres | never (1,500 ticks) |
 | same | 29 / 20 / 10 of 31 | 280 / 167 / 56 |
@@ -105,7 +168,7 @@ The rule's distance is generous for piles: a sand heap that needs 20 diameters b
 
 ## What it costs
 
-Numbers come from `order_free_quality.rs` and `order_free_mixed_quality.rs` (ignored tests). M1 Max, other jobs running (load about 10), so times are rough. Overlap is in percent of the smaller sphere.
+Historical measurements before the joint impact estimate come from `order_free_quality.rs` and `order_free_mixed_quality.rs` (ignored tests). M1 Max, other jobs running (load about 10), so times are rough. Overlap is in percent of the smaller sphere.
 
 Equal spheres, which the default solver can run too:
 
@@ -161,14 +224,15 @@ Chains of 10, 50 and 200 links, with an end ball of mass 1 or 100:
 | Released 30° from the vertical | 0.07% (0.2% once, 200 links hitting themselves) | 97 to 101% / 93 to 103% | 0.3 / 0.5 / 1.2 |
 | Released from the horizontal: whips and hits itself | 0.1 to 11%, over 1% in at most 63 of 5,000 ticks, 0.06% at the end | 37 to 72% / 18 to 60% | 0.3 / 0.6 / 1.8 |
 
-More passes mean deeper copies: 20 passes need 20 neighbours.
+More passes mean deeper copies: 20 passes allow for 141 neighbours.
 
 Momentum is kept because a body's velocity is its displacement without the moving out of overlaps. The default solver takes the smaller of two motions, which loses speed in every chain of contacts.
 
 ## Not done yet
 
-- **Several light bodies in a row between heavy ones** still pass a push on slowly, because only the contacts of one light body are solved at once. With two of them, 1,000 : 1 : 1 : 1,000 at 300 units/tick has 255 and 45 after 600 ticks; with three, 300 and 0. Three in a row hit at 3,000 units/tick are pressed in by up to 78% for a moment.
-- **A pile of equal masses and very unequal sizes can tremble for good**: one of three had 1,800 of 2,880 spheres still awake after 3,000 ticks, moving up to 0.4 mm per tick. Making up 0.4 instead of 0.6 of a distance per pass cures it, but then small spheres are pressed in deeper and in one pile some went through.
+- **Transmission through light bodies remains local.** Two scenes can agree inside the copy distance and have different masses at the unseen end. Their exact common speeds differ. Competing strikes can also divide a load. At 1,000:1 and 3,000, 24 lights on the floor reached 1,480 at both ends on tick two (3.85% peak overlap). With 20 passes and the same reach, the ends still took two ticks. At 48 and 96 lights there were still crossings and 100% peak compression. At 300, the far end of both longer rows was stationary after 600 ticks and the 96-light row ended 41.70% compressed. With the combined wake rule, the fast 48- and 96-light rows flagged 39 and 388 crossings, up from 21 and 107 with the impact changes alone.
+- **Closing gaps and sideways motion are estimates.** The projected constraint can move a body before the gap closes. Only gaps inside the search margin are forecast after the first hit. In the 12-light row with gaps of 400 at 300, both ends reached 145 instead of the ideal rounded 149. In a bend, lights can leave the row, so a straight row's common speed is only a reference.
+- **Sleep in arbitrary piles is unproven.** A moving support's final pass can differ from the penultimate one used to test withdrawal. The check uses one free step of gravity and does not solve for a static balance of forces across a group.
 - **A falling pile still has deep presses for a moment**, about 30% of the small sphere's width, as it does with spheres that are all alike.
 - **A chain that whips loses energy**: links that turn faster than 64 steps per tick can follow are held together at the expense of energy.
 - **Copies are chosen by the caller.** Nothing in `latch_net` sends them yet; the tests and the demos exchange them inside one process. Copying whole groups limits how much one chain may hold together: a net across a whole world would be copied to every server.

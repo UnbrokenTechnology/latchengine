@@ -157,14 +157,36 @@ impl RegionResolver {
     /// needs border copies in `order_free` mode, if no sphere is wider than
     /// `largest` and none moves farther than `max_step` in a tick: each pass
     /// reaches one neighbour, and two neighbours start at most their two
-    /// radii, the margin and both steps apart.
+    /// radii, the margin and both steps apart. Allow three times the impact
+    /// reach plus one for identifying strikes and exchanging estimates.
     ///
     /// Spheres joined by links count as one body: if one of them is that
     /// near, copy all of them, the links, and whatever is within the rest of
     /// the distance of any of them.
     pub fn copy_distance(&self, largest: u32, max_step: u32) -> u64 {
+        let (passes, reach) = (self.config.iterations, self.config.impact_reach);
+        if reach == 0 {
+            return self.copy_distance_for_equal_masses(largest, max_step);
+        }
+        let hops = super::order_free::copy_hops(passes, reach);
+        // Only strike recognition and the first edge of each of the
+        // three fronts use swept paths. Later edges start within the margin.
+        let swept = (passes as u64).saturating_add(4);
+        self.distance_for_hops(largest, 0, hops).saturating_add(swept.saturating_mul(2 * u64::from(max_step)))
+    }
+
+    /// A tighter bound when every sphere on every server has the same mass.
+    /// No contact then needs a joint impact estimate. The rule for copying
+    /// linked groups in [`Self::copy_distance`] still applies.
+    pub fn copy_distance_for_equal_masses(&self, largest: u32, max_step: u32) -> u64 {
+        // Waking a sleeper beside a squeezed pair reads two edges.
+        let waking = if self.params.sleep.ticks == 0 { 0 } else { 2 };
+        self.distance_for_hops(largest, max_step, self.config.iterations.max(waking) as u64)
+    }
+
+    fn distance_for_hops(&self, largest: u32, max_step: u32, hops: u64) -> u64 {
         let touching = u64::from(largest) + self.params.contact_margin.max(0) as u64;
-        self.config.iterations as u64 * (touching + 2 * u64::from(max_step))
+        hops.saturating_mul(touching + 2 * u64::from(max_step))
     }
 
     fn run_order_free<G: GrainComponents>(&mut self, world: &mut World, copies: Option<&World>) -> Result<ResolverStats, ResolverError> {

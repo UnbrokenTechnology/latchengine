@@ -5,7 +5,7 @@ use super::gather::{gather_bodies, gather_links};
 use super::link_groups::LinkGroups;
 use super::relations::Relations;
 use super::solver::{solve, Scene};
-use super::wake::find_woken;
+use super::wake::{find_woken, Wake};
 use crate::collision::grain_writeback::write_back;
 use crate::collision::{BoxWalls, GrainComponents, GrainMotion, ResolverConfig, ResolverError, ResolverStats, SphereParams};
 use crate::ecs::World;
@@ -40,7 +40,7 @@ impl OrderFreeTick<'_> {
             return Err(ResolverError::TooManyRows { rows: bodies.len() });
         }
         let links = LinkGroups::build(links, &mut bodies, self.params)?;
-        let (solved, mut stats) = solve_bodies(&bodies, &links, owned, self.params, self.config.iterations);
+        let (solved, mut stats) = solve_bodies(&bodies, &links, owned, self.params, self.config);
         stats.halo_grains = bodies.len() - owned;
         for (archetype, first) in archetypes {
             let Some(storage) = world.storage_mut(archetype) else { continue };
@@ -53,25 +53,26 @@ impl OrderFreeTick<'_> {
 }
 
 /// The new state of the first `owned` bodies.
-fn solve_bodies(bodies: &[Body], links: &LinkGroups, owned: usize, params: &SphereParams, passes: usize) -> (Vec<GrainMotion>, ResolverStats) {
+fn solve_bodies(bodies: &[Body], links: &LinkGroups, owned: usize, params: &SphereParams, config: &ResolverConfig) -> (Vec<GrainMotion>, ResolverStats) {
     let margin = params.contact_margin.max(0) as u32;
     let waking = bodies.iter().any(|b| b.wakes_above);
     // Nothing moves or wakes in a world that is asleep: no need to look.
     let still = !waking && bodies.iter().all(Body::is_still);
     let relations = if still { Relations::none(bodies.len()) } else { Relations::find(bodies, links, margin) };
-    solve_related(Scene { bodies, relations: &relations, links, params }, owned, passes)
+    solve_related(Scene { bodies, relations: &relations, links, params }, owned, config)
 }
 
-fn solve_related(scene: Scene, owned: usize, passes: usize) -> (Vec<GrainMotion>, ResolverStats) {
+fn solve_related(scene: Scene, owned: usize, config: &ResolverConfig) -> (Vec<GrainMotion>, ResolverStats) {
     let Scene { bodies, relations, params, .. } = scene;
-    let state = solve(scene, passes);
+    let passes = config.iterations;
+    let state = solve(scene, passes, config.impact_reach);
     let woken = find_woken(bodies, relations, &state, params, passes);
     let solved: Vec<GrainMotion> = (0..owned).into_par_iter().map(|i| state.finish(i, scene, woken[i])).collect();
     let stats = ResolverStats {
         grains: owned,
         contacts: relations.pair_count(),
         asleep: solved.iter().filter(|m| crate::collision::rest_state::is_asleep(m.rest, &params.sleep)).count(),
-        woken: woken[..owned].iter().filter(|&&w| w).count(),
+        woken: woken[..owned].iter().filter(|&&w| w != Wake::None).count(),
         ..ResolverStats::default()
     };
     (solved, stats)
@@ -126,13 +127,13 @@ mod tests {
                 grains.iter().enumerate().map(|(i, &m)| Body::new(i as u64, m, SphereBody { diameter: 2_000, mass: masses[i % 4] }, false, &params)).collect()
             };
             let before = bodies(&plain);
-            plain = solve_bodies(&before, &links, before.len(), &params, 10).0;
+            plain = solve_bodies(&before, &links, before.len(), &params, &ResolverConfig::default()).0;
             let before = bodies(&shuffled);
             let mut relations = Relations::find(&before, &links, 500);
             let natural: Vec<Vec<u32>> = (0..before.len()).map(|i| relations.of(i).to_vec()).collect();
             relations.shuffle(|bound| next(&mut seed, bound));
             reordered |= (0..before.len()).any(|i| relations.of(i) != natural[i]);
-            shuffled = solve_related(Scene { bodies: &before, relations: &relations, links: &links, params: &params }, before.len(), 10).0;
+            shuffled = solve_related(Scene { bodies: &before, relations: &relations, links: &links, params: &params }, before.len(), &ResolverConfig::default()).0;
             assert!(plain == shuffled, "tick {tick}");
         }
         assert!(reordered, "the shuffle changed no order");

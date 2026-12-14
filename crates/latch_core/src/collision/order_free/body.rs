@@ -25,7 +25,8 @@ pub(crate) struct Body {
     pub off: Fixed3,
     /// Sleeping: does not move this tick unless something strikes it.
     pub asleep: bool,
-    /// Woken last tick, or by a box this tick: what rests on it wakes.
+    /// Woken through its support last tick or by a box this tick.
+    /// A direct strike alone does not start a support wave.
     pub wakes_above: bool,
     /// Begins the tick not falling, though there is gravity: something held
     /// it up in the last tick.

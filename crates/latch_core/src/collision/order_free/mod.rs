@@ -8,7 +8,7 @@
 //!
 //! * any order of entities, relations or threads gives the same bits, and
 //! * influence travels one neighbour per pass. A server that holds copies of
-//!   the entities `iterations` neighbours deep past its own computes exactly
+//!   the entities within the copy distance (including impacts) computes exactly
 //!   what one server holding everything would, for every entity it owns.
 //!
 //! See `docs/order-free-solver.md`.
@@ -18,6 +18,7 @@
 mod body;
 mod fixed;
 mod gather;
+mod impact;
 mod light_body;
 mod link_groups;
 mod link_solve;
@@ -27,4 +28,5 @@ mod solver;
 mod tick;
 mod wake;
 
+pub(crate) use impact::copy_hops;
 pub(crate) use tick::OrderFreeTick;
