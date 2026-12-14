@@ -21,6 +21,9 @@ impl Bounds {
     }
 }
 
+// One tenth of a nanometre, for reconstructing points on a box face.
+pub(super) const FACE_TOLERANCE: f64 = 1e-5;
+
 pub struct Solid {
     pub(super) id: u64,
     pub(super) bounds: Bounds,
@@ -83,51 +86,60 @@ impl Solid {
         if self.axes.y_axis != DVec3::Y {
             return false;
         }
-        let local = self.axes.transpose();
-        let extent = local.x_axis.abs() * half.x + local.z_axis.abs() * half.z;
-        let used = (local * (center - self.center)).abs() + extent;
-        used.x <= self.half.x + 1e-5 && used.z <= self.half.z + 1e-5
+        let to_local = self.axes.transpose();
+        let extent = to_local.x_axis.abs() * half.x + to_local.z_axis.abs() * half.z;
+        let used = (to_local * (center - self.center)).abs() + extent;
+        used.x <= self.half.x + FACE_TOLERANCE && used.z <= self.half.z + FACE_TOLERANCE
     }
-    // Clip a horizontal line to the finite upward faces and a height band.
-    // A yawed box is the common case. Sloping faces have a linear height.
+    // Clip both sides of a strip to the upward face and the allowed heights.
+    // On a slope the height varies linearly with distance along the strip.
     pub(super) fn top_interval(
         &self,
         start: DVec3,
         direction: DVec3,
-        side: DVec3,
-        low: f64,
-        high: f64,
-        limit: f64,
+        half_width: DVec3,
+        lowest: f64,
+        highest: f64,
+        minimum_up: f64,
     ) -> Option<(f64, f64)> {
-        let local = self.axes.transpose();
-        let a = local * (start - self.center);
-        let d = local * direction;
-        let up = local.y_axis;
-        for i in 0..3 {
-            if up[i].abs() + 1e-9 < limit || up[i].abs() < 1e-9 {
+        let to_local = self.axes.transpose();
+        let local_start = to_local * (start - self.center);
+        let local_direction = to_local * direction;
+        let up = to_local.y_axis;
+        for axis in 0..3 {
+            if up[axis].abs() + 1e-9 < minimum_up || up[axis].abs() < 1e-9 {
                 continue;
             }
             let mut first = f64::NEG_INFINITY;
             let mut last = f64::INFINITY;
-            let mut clip = |x: f64, v: f64, min: f64, max: f64| {
-                if v.abs() < 1e-12 {
-                    return x >= min - 1e-6 && x <= max + 1e-6;
+            let mut clip = |coordinate: f64, rate: f64, min: f64, max: f64| {
+                if rate.abs() < 1e-12 {
+                    return coordinate >= min - 1e-6 && coordinate <= max + 1e-6;
                 }
-                let (l, r) = ((min - x) / v, (max - x) / v);
-                first = first.max(l.min(r));
-                last = last.min(l.max(r));
+                let (entry, exit) = ((min - coordinate) / rate, (max - coordinate) / rate);
+                first = first.max(entry.min(exit));
+                last = last.min(entry.max(exit));
                 first <= last
             };
             // Intersect the intervals on both long edges of the strip.
             // Convexity guarantees coverage everywhere between them.
-            if [-side, side].into_iter().all(|offset| {
-                let base = a + local * offset;
-                let h = (self.half[i] * up[i].signum() - base[i]) / up[i];
-                let slope = -d[i] / up[i];
-                let from = base + up * h;
-                let way = d + up * slope;
-                clip(start.y + h, slope, low, high)
-                    && (0..3).all(|j| j == i || clip(from[j], way[j], -self.half[j], self.half[j]))
+            if [-half_width, half_width].into_iter().all(|offset| {
+                let edge_start = local_start + to_local * offset;
+                let height_offset =
+                    (self.half[axis] * up[axis].signum() - edge_start[axis]) / up[axis];
+                let slope = -local_direction[axis] / up[axis];
+                let face_start = edge_start + up * height_offset;
+                let face_direction = local_direction + up * slope;
+                clip(start.y + height_offset, slope, lowest, highest)
+                    && (0..3).all(|other_axis| {
+                        other_axis == axis
+                            || clip(
+                                face_start[other_axis],
+                                face_direction[other_axis],
+                                -self.half[other_axis],
+                                self.half[other_axis],
+                            )
+                    })
             }) {
                 return Some((first, last));
             }
@@ -142,11 +154,11 @@ impl Solid {
         }
     }
     pub(super) fn broad_face(&self, normal: DVec3, minimum: f64) -> bool {
-        let n = self.axes.transpose() * normal;
-        (0..3).any(|i| {
-            n[i].abs() > 1. - 1e-12
-                && self.half[(i + 1) % 3] >= minimum
-                && self.half[(i + 2) % 3] >= minimum
+        let local_normal = self.axes.transpose() * normal;
+        (0..3).any(|axis| {
+            local_normal[axis].abs() > 1. - 1e-12
+                && self.half[(axis + 1) % 3] >= minimum
+                && self.half[(axis + 2) % 3] >= minimum
         })
     }
 

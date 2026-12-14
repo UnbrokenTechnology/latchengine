@@ -1,5 +1,6 @@
 use super::{
-    geometry::{Bounds, Contact, Solid},
+    footing::MINIMUM_HALF_SPAN,
+    geometry::{Bounds, Contact, Solid, FACE_TOLERANCE},
     index::Index,
     point, Body, CAPSULE, NORMAL, ON_STEP_EDGE, SLEEP_TICKS, SPHERE, UNSUPPORTED,
 };
@@ -49,6 +50,13 @@ pub(super) struct Query<'a> {
     pub(super) limit: f64,
 }
 
+#[derive(Clone, Copy)]
+enum SupportCheck {
+    Standing,
+    Sleeping,
+    Descending { from_height: f64 },
+}
+
 impl Query<'_> {
     pub(super) fn nearby(&self, p: V, d: V, mut visit: impl FnMut(&Solid)) {
         let extent = V::splat(self.radius + SKIN) + UP * self.half;
@@ -66,39 +74,66 @@ impl Query<'_> {
     }
     fn support(
         &self,
-        p: V,
+        position: V,
         continuing: bool,
         character: bool,
-        check_clearance: bool,
+        check: SupportCheck,
     ) -> Option<(Contact, Option<u64>)> {
         let mut best: Option<(Contact, bool)> = None;
         let mut disturbed = false;
-        self.nearby(p, V::ZERO, |b| {
-            let c = b.contact(p, self.half, self.radius);
-            disturbed |= check_clearance && c.gap < -SKIN;
-            if c.gap.abs() <= SKIN
-                && (self.walkable(c.normal)
-                    || continuing
-                        && c.normal.y > 0.
-                        && self.walkable(b.upward_face(self.foot(p, c))))
-                && best.is_none_or(|(old, _)| (-c.normal.y, c.id) < (-old.normal.y, old.id))
+        self.nearby(position, V::ZERO, |solid| {
+            let contact = solid.contact(position, self.half, self.radius);
+            disturbed |= matches!(check, SupportCheck::Sleeping) && contact.gap < -SKIN;
+            if contact.gap.abs() > SKIN
+                || contact.normal.y <= 0.
+                || best.is_some_and(|(old, _)| {
+                    (-contact.normal.y, contact.id) >= (-old.normal.y, old.id)
+                })
             {
-                best = Some((
-                    c,
-                    !character || b.broad_face(c.normal, self.radius.min(2500.)),
-                ));
+                return;
             }
+            // While perched, the capsule bottom is already below the
+            // platform. Measure the step between actual contact points.
+            if let SupportCheck::Descending { from_height } = check {
+                if from_height - self.foot(position, contact).y > self.step + FACE_TOLERANCE {
+                    return;
+                }
+            }
+            let minimum = self.radius.min(MINIMUM_HALF_SPAN);
+            let walkable = self.walkable(contact.normal);
+            if walkable && (!character || solid.broad_face(contact.normal, minimum)) {
+                best = Some((contact, true));
+                return;
+            }
+            let lip = self.foot(position, contact);
+            let top = solid.upward_face(lip);
+            if !(walkable || continuing && self.walkable(top)) {
+                return;
+            }
+            // A radial contact within R / sqrt(2) can bear the foot on
+            // its own. Following that same rim is different from reaching
+            // down to a second rim, which needs the full transition check.
+            let same_height = match check {
+                SupportCheck::Descending { from_height } => lip.y + SKIN >= from_height,
+                _ => true,
+            };
+            let perch = same_height
+                && walkable
+                && contact.normal.y >= std::f64::consts::FRAC_1_SQRT_2
+                && self.walkable(top)
+                && solid.broad_face(top, minimum);
+            best = Some((contact, perch));
         });
         if disturbed {
             return None;
         }
-        let (c, broad) = best?;
-        let tread = if broad {
-            Some(c.id)
+        let (contact, can_stand) = best?;
+        let tread = if can_stand {
+            Some(contact.id)
         } else {
-            self.transfer(p, c)
+            self.transfer(position, contact)
         };
-        Some((c, tread))
+        Some((contact, tread))
     }
     fn recover(&self, mut p: V) -> V {
         // Resolve genuine initial overlap. Ignore roundoff when choosing
@@ -160,7 +195,7 @@ impl Query<'_> {
             return None;
         }
         let step = self.foot(end, foot).y - self.foot(p, floor).y;
-        if step > height + 1e-5 || step > rise.y + SKIN {
+        if step > height + FACE_TOLERANCE || step > rise.y + SKIN {
             return None;
         }
         Some(end)
@@ -233,9 +268,12 @@ impl<'a> Scene<'a> {
         // Even asleep, revalidate both sides against current local and copied
         // geometry. A replacement may reuse the same number and storage row.
         if b.asleep() && desired == Velocity::default() {
-            if let Some((c, Some(tread))) =
-                q.support(point(start), b.kind == ON_STEP_EDGE, character, true)
-            {
+            if let Some((c, Some(tread))) = q.support(
+                point(start),
+                b.kind == ON_STEP_EDGE,
+                character,
+                SupportCheck::Sleeping,
+            ) {
                 let unchanged = if q.walkable(c.normal) {
                     c.id == b.support && encode(c.normal) == b.normal
                 } else {
@@ -254,11 +292,12 @@ impl<'a> Scene<'a> {
         let mut v = vector(desired);
         let across = horizontal(v);
         let support = if character && v.y <= 0. && b.gravity <= 0 {
-            q.support(p, b.kind == ON_STEP_EDGE, true, false)
+            q.support(p, b.kind == ON_STEP_EDGE, true, SupportCheck::Standing)
                 .and_then(|(c, tread)| tread.map(|_| c))
         } else {
             None
         };
+        let departure_height = support.map(|floor| q.foot(p, floor).y);
         let walking = support.is_some();
         let mut stepping = false;
         let mut delta = if let Some(floor) = support {
@@ -296,7 +335,7 @@ impl<'a> Scene<'a> {
                 // A shallow lip can give a walkable radial normal even
                 // when the tread is higher than the configured step.
                 let lip = c.normal.y > 0. && q.walkable(face) && face.dot(c.normal) < 1. - 1e-9;
-                if lip && q.foot(hit, c).y - q.foot(p, floor).y > b.step as f64 + 1e-5 {
+                if lip && q.foot(hit, c).y - q.foot(p, floor).y > b.step as f64 + FACE_TOLERANCE {
                     walkable = false;
                 } else if b.step > 0 && !walkable && (lip || c.normal.y == 0.) {
                     if let Some(end) = q.stair(p, across, b.step as f64, floor) {
@@ -326,19 +365,22 @@ impl<'a> Scene<'a> {
                 delta = slide(delta, n);
             }
         }
-        if walking && !stepping && across != V::ZERO {
+        if let Some(from_height) = departure_height.filter(|_| !stepping && across != V::ZERO) {
             // Only a supported, non-jumping character follows a descending
             // surface. Do not pull a falling character down to a platform.
             let slope = (1. - q.limit * q.limit).max(0.).sqrt() / q.limit;
             let down = -UP * ((across.length() * slope).max(b.step as f64) + SKIN);
             if let Some((t, c)) = q.cast(p, down) {
-                // Do not pull a departing foot around the rim of a cliff,
-                // even while its radial normal is still shallow.
                 // At time zero on a walkable normal there is no drop or
                 // change of mode. The final stance check covers this pose.
                 if (t > 0. || !q.walkable(c.normal))
                     && matches!(
-                        q.support(p + down * t, true, true, false),
+                        q.support(
+                            p + down * t,
+                            true,
+                            true,
+                            SupportCheck::Descending { from_height }
+                        ),
                         Some((_, Some(_)))
                     )
                 {
@@ -356,7 +398,7 @@ impl<'a> Scene<'a> {
             point(end),
             stepping || walking && b.kind == ON_STEP_EDGE,
             character,
-            false,
+            SupportCheck::Standing,
         );
         let ground = stance.map(|(c, _)| c).filter(|c| q.walkable(c.normal));
         let tread = stance
