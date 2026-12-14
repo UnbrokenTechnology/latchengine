@@ -334,7 +334,14 @@ impl<'a> Scene<'a> {
             if let Some((t, c)) = q.cast(p, down) {
                 // Do not pull a departing foot around the rim of a cliff,
                 // even while its radial normal is still shallow.
-                if let Some((_, Some(_))) = q.support(p + down * t, true, true, false) {
+                // At time zero on a walkable normal there is no drop or
+                // change of mode. The final stance check covers this pose.
+                if (t > 0. || !q.walkable(c.normal))
+                    && matches!(
+                        q.support(p + down * t, true, true, false),
+                        Some((_, Some(_)))
+                    )
+                {
                     stepping = !q.walkable(c.normal);
                     p += down * t;
                 }
