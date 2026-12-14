@@ -3,6 +3,8 @@
 //! Cross-platform rendering with automatic backend selection and fallbacks
 
 pub mod backend;
+pub mod batch;
+pub mod scene;
 pub mod window;
 
 pub use wgpu;

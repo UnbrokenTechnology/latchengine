@@ -6,7 +6,7 @@ Latch is a Rust game engine in development. Start with a moving player and repla
 
 ## Run the first room
 
-Install current stable Rust and a native C toolchain. From the checkout root, run `cargo run`. A green square moves across the window and changes direction on recorded ticks. Close the window to exit.
+Install current stable Rust and a native C toolchain. From the checkout root, run `cargo run`. A small robot crosses a station and turns on recorded ticks. The camera follows it to both ends of the room. Close the window to exit.
 
 ```sh
 cargo run -- --headless       # Run 1,000 ticks without a display
@@ -15,7 +15,7 @@ cargo test --workspace
 cargo build --workspace --examples
 ```
 
-The [game host](crates/latch_core/src/game.rs) runs the [scheduler](docs/system-scheduler.md) at exactly 16 ms per tick. The desktop preview draws one player. Input devices, jumping, cameras, online play, packaging and hot reload are future work. The [architecture](docs/architecture.md) describes the broader design.
+The [game host](crates/latch_core/src/game.rs) runs the [scheduler](docs/system-scheduler.md) at exactly 16 ms per tick. Build a room in metres with [coloured shapes and a following camera](GETTING_STARTED.md#make-your-own-player). Input devices, jumping, online play, packaging and hot reload are future work. The [architecture](docs/architecture.md) describes the broader design.
 
 ## License
 
