@@ -67,7 +67,9 @@ pub struct Simulation {
     ghost_keys: KeyIndex,
     schedule: Schedule,
     tick: u64,
+    instance: u64,
     restores: u64,
+    restored_slots: usize,
     plane: Option<Axis>,
     seed: u64,
     tile_bytes: usize,
@@ -81,7 +83,11 @@ impl Simulation {
     }
 
     pub fn with_page_budget(schedule: Schedule, seed: u64, budget: PageBudget) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
         Self {
+            instance: NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed),
+            restored_slots: 0,
             world: World::with_page_budget(budget),
             keys: KeyIndex::default(),
             ghosts: World::with_page_budget(budget),
@@ -126,6 +132,19 @@ impl Simulation {
     /// Local history invalidation, excluded from snapshots and state hashes.
     pub fn restore_count(&self) -> u64 {
         self.restores
+    }
+
+    /// Host-only identity of the current handle space. Two simulations can
+    /// have the same restore count. Never save, hash or use this in game rules.
+    pub fn local_world_id(&self) -> (u64, u64) {
+        (self.instance, self.restore_count())
+    }
+
+    /// Is this local handle still one of the rows loaded by the last restore?
+    /// A restore builds a fresh dense world at generation zero. Later spawns
+    /// either append or reuse a slot with a higher generation.
+    pub fn was_restored(&self, entity: crate::ecs::Entity) -> bool {
+        entity.generation() == 0 && (entity.index() as usize) < self.restored_slots
     }
 
     pub fn seed(&self) -> u64 {
@@ -247,6 +266,7 @@ impl Simulation {
         if let Some(axis) = self.plane {
             axis.project(&mut world);
         }
+        self.restored_slots = world.allocated_slots();
         self.world = world;
         self.keys = keys;
         self.ghosts = World::with_page_budget(budget);

@@ -164,3 +164,80 @@ fn pre_spawn_reservations_wait_for_ownership_and_can_be_cancelled() {
     }
     assert_eq!(game.get::<Locomotion>(Key(10)), Some(Locomotion::default()));
 }
+
+#[test]
+fn edits_for_an_unobserved_replacement_do_not_revive_its_predecessor() {
+    let mut game = Game::from_simulation(world(|tick| tick == 1, true));
+    let mut sources = Sources::default();
+    game.spawn(ENEMY, actor()).unwrap();
+    sources.possess(ENEMY, chase());
+    sources.possess_at(3, ENEMY, chase());
+    let old = sources.record::<Locomotion>(ENEMY);
+    sources.step(&mut game).unwrap();
+    game.step().unwrap(); // replacement while the router isn't sampling
+    let forward = Locomotion::walking(0, -127);
+    let right = Locomotion::walking(127, 0);
+    sources.possess(ENEMY, ai(move |_, _| forward));
+    sources.possess_at(4, ENEMY, ai(move |_, _| right));
+    let new = sources.record::<Locomotion>(ENEMY);
+    for _ in 0..3 {
+        sources.step(&mut game).unwrap();
+    }
+    assert_eq!(old.get(2), None);
+    assert_eq!(new.get(2), Some(forward));
+    assert_eq!(new.get(3), Some(forward));
+    assert_eq!(new.get(4), Some(right));
+}
+
+#[test]
+fn restored_keys_rebind_even_when_two_hosts_have_equal_restore_counts() {
+    let mut sim = world(|_| false, false);
+    sim.spawn(ENEMY, actor()).unwrap();
+    let mut first = Game::from_simulation(world(|_| false, false));
+    first.restore(&sim.save()).unwrap();
+    let mut sources = Sources::default();
+    sources.possess(ENEMY, chase());
+    sources.step(&mut first).unwrap();
+
+    let mut donor = world(|_| false, false);
+    donor.spawn(Key(2), actor()).unwrap();
+    donor.spawn(ENEMY, actor()).unwrap();
+    let mut second = Game::from_simulation(world(|_| false, false));
+    second.restore(&donor.save()).unwrap();
+    assert_eq!(
+        first.simulation().restore_count(),
+        second.simulation().restore_count()
+    );
+    assert_ne!(
+        first.simulation().local_entity(ENEMY),
+        second.simulation().local_entity(ENEMY)
+    );
+    assert_eq!(donor.state_hash(), second.simulation().state_hash());
+    sources.step(&mut second).unwrap();
+    assert_eq!(second.get::<Position>(ENEMY).unwrap().x, 4000);
+}
+
+#[test]
+fn despawn_spawn_and_handoff_after_load_are_new_owners() {
+    let mut first = Game::from_simulation(world(|_| false, false));
+    let mut sources = Sources::default();
+    for key in [Key(1), Key(2), Key(3)] {
+        first.spawn(key, actor()).unwrap();
+        sources.possess(key, chase());
+    }
+    sources.step(&mut first).unwrap();
+    let mut sim = world(|_| false, false);
+    sim.restore(&first.simulation().save()).unwrap();
+    sim.despawn(Key(1)).unwrap();
+    sim.spawn(Key(1), actor()).unwrap();
+    let record = sim.take(Key(2)).unwrap();
+    sim.insert(&record).unwrap();
+    sim.despawn(Key(3)).unwrap();
+    let mut second = Game::from_simulation(sim);
+    sources.step(&mut second).unwrap();
+    assert_eq!(sources.slot_count(), 0);
+    assert_eq!(second.get::<Position>(Key(1)), Some(Position::default()));
+    second.spawn(Key(3), actor()).unwrap();
+    sources.step(&mut second).unwrap();
+    assert_eq!(second.get::<Position>(Key(3)), Some(Position::default()));
+}

@@ -192,3 +192,93 @@ fn an_unassigned_slot_starts_neutral_and_clears_one_shot_overrides() -> Result<(
     assert_eq!(client.game.get::<Position>(HERO).unwrap().x, 4000);
     Ok(())
 }
+
+fn player_in_reused_slot() -> Result<Client> {
+    use latch_core::scheduler::{Schedule, Simulation, System};
+    let death = System::new("enemy dies").reads::<Position>().each(|rows| {
+        if rows.info().tick == 0 {
+            rows.despawn(0)?;
+        }
+        Ok(())
+    });
+    let schedule = Schedule::build(vec![flat_motor(16., 12.)?, death])?;
+    let mut game = Game::from_simulation(Simulation::new(schedule, 0));
+    game.spawn(Key(1), Walker::default().at(Position::default()))?;
+    game.step()?;
+    game.spawn(HERO, Walker::default().at(Position::default()))?;
+    Ok(Client::new(game, Scene::new(16., 6., 12.)?))
+}
+
+#[test]
+fn bare_restore_keeps_renumbered_local_player() -> Result<()> {
+    let mut client = player_in_reused_slot()?;
+    client
+        .sources
+        .possess(HERO, client.devices.add(Controls::default()));
+    let tick = Duration::from_millis(16);
+    client.advance(tick, |_, _| {})?;
+    let before = client.game.simulation().local_entity(HERO).unwrap();
+    let saved = client.game.simulation().save();
+    client.advance(tick, |_, _| {})?;
+    client.game.restore(&saved)?;
+    let after = client.game.simulation().local_entity(HERO).unwrap();
+    assert_ne!(before, after);
+    client.devices.key(KeyCode::KeyD, true);
+    client.advance(tick, |_, _| {})?;
+    assert_eq!(
+        client.game.get::<Position>(HERO).unwrap().x,
+        4000,
+        "controls must survive {before:?} becoming {after:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn bare_restore_keeps_ai_recorder_and_pending_change() -> Result<()> {
+    let mut c = player_in_reused_slot()?;
+    c.sources.possess(
+        HERO,
+        ai(|k, s| {
+            let p = s.get::<Position>(k).unwrap();
+            Locomotion::walking(if p.x == 0 { 127 } else { -127 }, 0)
+        }),
+    );
+    let tape = c.sources.record::<Locomotion>(HERO);
+    c.sources
+        .possess_at(3, HERO, ai(|_, _| Locomotion::walking(0, 127)));
+    c.sources.step(&mut c.game)?;
+    let saved = c.game.simulation().save();
+    c.sources.step(&mut c.game)?;
+    let expected = c.game.simulation().state_hash();
+    c.game.restore(&saved)?;
+    c.sources.step(&mut c.game)?;
+    assert_eq!(c.game.simulation().state_hash(), expected);
+    c.sources.step(&mut c.game)?;
+    assert_eq!(tape.get(3), Some(Locomotion::walking(0, 127)));
+    assert_eq!(c.game.get::<Position>(HERO).unwrap().z, 4000);
+    Ok(())
+}
+
+#[test]
+fn assignments_immediately_after_bare_restore_drive_the_restored_actor() -> Result<()> {
+    let mut c = player_in_reused_slot()?;
+    c.sources
+        .possess(HERO, ai(|_, _| Locomotion::walking(127, 0)));
+    c.sources.step(&mut c.game)?;
+    let saved = c.game.simulation().save();
+    c.game.restore(&saved)?;
+    let left = Locomotion::walking(-127, 0);
+    let forward = Locomotion::walking(0, -127);
+    c.sources.possess(HERO, ai(move |_, _| left));
+    c.sources.possess_at(3, HERO, ai(move |_, _| forward));
+    let tape = c.sources.record::<Locomotion>(HERO);
+    c.sources.step(&mut c.game)?;
+    c.sources.step(&mut c.game)?;
+    assert_eq!(tape.get(2), Some(left));
+    assert_eq!(tape.get(3), Some(forward));
+    assert_eq!(
+        c.game.get::<Position>(HERO),
+        Some(Position::metres(0., 0., -0.04)?)
+    );
+    Ok(())
+}

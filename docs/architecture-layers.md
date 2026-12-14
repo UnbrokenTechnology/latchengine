@@ -27,7 +27,11 @@ Drive every tick through `Sources::step` or `advance`. A slot waits for its firs
 
 At each tick boundary the router checks the local entity generation. Death, loss of ownership or same-tick replacement retires the source, recorder and future assignments together. A new walker with that key starts idle. An external tape still contains the final source decision. Retain and requeue explicit core overrides separately across rollback, especially on a death tick when the row no longer exists to read back.
 
-Use `let saved = sources.save(&game);` and `sources.restore(&mut game, &saved)?;` for in-process rollback across death. This pairs a core snapshot with the assignments, schedules and recorder handles. Restore rebinds rebuilt entity handles by key. Only retained checkpoints keep retired callbacks alive. Drop old checkpoints with the rollback window. A bare game restore cannot recover deleted callbacks. For playback use a fresh router with recorded intents. The checkpoint shares external handles and cannot rewind a device, packet inbox or mutable callback state.
+A bare `game.restore(&snapshot)?` keeps the routes you still have. Before the next sample, the router matches restored actors by key even if the load renumbered their handles. This keeps the current AI or controls, recorder and pending changes. It cannot resurrect deleted callbacks or rewind an already consumed change. A snapshot loaded in another game follows the same rule when you bring the router along. The simulation identity and restore counter stay outside saves and hashes.
+
+A new spawn or ownership transfer after loading starts a new lifetime. Assignments made between samples apply to the next observed owner, after retiring the previous owner's policy. This includes `possess`, `possess_at` and `record`. A waiting reservation can still precede the first spawn. An incoming handoff carries component data only. Assign the source on the new owner.
+
+For rollback across a death or source swap, use `let saved = sources.save(&game);` and `sources.restore(&mut game, &saved)?;`. This in-process checkpoint restores assignments, schedules and recorder handles as they were at save time. Drop old checkpoints with the rollback window to free retired callbacks. External devices, inboxes, tape contents and mutable callback state are shared, so use recorded goals for playback.
 
 ## Audit at c908bad
 

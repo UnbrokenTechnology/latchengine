@@ -93,38 +93,84 @@ impl<T: WireIntent> Source<T> for Remote<T> {
     }
 }
 
+// Edits to a bound slot target the next observed actor. Do not mix them
+// into the previous owner's policy until we know whether it survived.
+#[derive(Clone)]
+enum Edit<T> {
+    Possess(Option<Rc<dyn Source<T>>>),
+    Schedule(u64, Rc<dyn Source<T>>),
+    Record(Option<Recording<T>>),
+}
+
 /// A slot starts waiting. Once it sees an owned actor, the generation is
 /// part of its identity, even if a replacement gets the same key this tick.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Slot<T> {
     owner: Option<Entity>,
     current: Option<Rc<dyn Source<T>>>,
     scheduled: BTreeMap<u64, Rc<dyn Source<T>>>,
     tape: Option<Recording<T>>,
     sampled: Option<T>,
+    edits: Vec<Edit<T>>,
+}
+impl<T: Intent> Slot<T> {
+    fn edit(&mut self, edit: Edit<T>) {
+        if self.owner.is_some() {
+            self.edits.push(edit);
+        } else {
+            self.apply(edit);
+        }
+    }
+
+    fn apply(&mut self, edit: Edit<T>) {
+        match edit {
+            Edit::Possess(source) => self.current = source,
+            Edit::Schedule(at, source) => {
+                self.scheduled.insert(at, source);
+            }
+            Edit::Record(tape) => self.tape = tape,
+        }
+    }
 }
 
 // Erase only the intent type at the map boundary. A slot owns *all* of
 // its callbacks so removing one entry drops even distant future changes.
 trait Route: std::any::Any {
     fn copy_route(&self) -> Box<dyn Route>;
-    fn bind(&mut self, entity: Option<Entity>);
-    fn sample(&mut self, key: Key, state: &Simulation, inputs: &mut TickInputs) -> bool;
+    fn reconcile(&mut self, key: Key, state: &Simulation, changed_world: bool) -> bool;
+    fn sample(&mut self, key: Key, state: &Simulation, inputs: &mut TickInputs);
     fn finish(&mut self, key: Key, tick: u64, state: &Simulation) -> bool;
 }
 impl<T: Intent> Route for Slot<T> {
     fn copy_route(&self) -> Box<dyn Route> {
         Box::new(self.clone())
     }
-    fn bind(&mut self, entity: Option<Entity>) {
+    fn reconcile(&mut self, key: Key, state: &Simulation, changed_world: bool) -> bool {
+        let entity = state.local_entity(key);
+        if let Some(old) = self.owner {
+            let survived = if changed_world {
+                entity.is_some_and(|e| state.was_restored(e))
+            } else {
+                entity == Some(old)
+            };
+            if !survived {
+                if self.edits.is_empty() {
+                    return false;
+                }
+                self.current = None;
+                self.scheduled.clear();
+                self.tape = None;
+            }
+        }
         self.owner = entity;
+        for edit in std::mem::take(&mut self.edits) {
+            self.apply(edit);
+        }
+        true
     }
-    fn sample(&mut self, key: Key, state: &Simulation, inputs: &mut TickInputs) -> bool {
-        let Some(entity) = state.local_entity(key) else {
-            return self.owner.is_none();
-        };
-        if *self.owner.get_or_insert(entity) != entity {
-            return false;
+    fn sample(&mut self, key: Key, state: &Simulation, inputs: &mut TickInputs) {
+        if self.owner.is_none() {
+            return;
         }
         // A change that came due before the first spawn applies on arrival.
         while self
@@ -145,7 +191,6 @@ impl<T: Intent> Route for Slot<T> {
             }
             goal
         });
-        true
     }
     fn finish(&mut self, key: Key, tick: u64, state: &Simulation) -> bool {
         let entity = state.local_entity(key);
@@ -189,19 +234,15 @@ fn copy_routes(routes: &Routes) -> Routes {
 /// win over immediate assignments at the same boundary.
 #[derive(Default)]
 pub struct Sources {
+    world: Option<(u64, u64)>,
     routes: Routes,
 }
 impl Sources {
     fn slot<T: Intent>(&mut self, actor: Key) -> &mut Slot<T> {
-        let route = self.routes.entry((actor, T::id())).or_insert_with(|| {
-            Box::new(Slot::<T> {
-                owner: None,
-                current: None,
-                scheduled: BTreeMap::new(),
-                tape: None,
-                sampled: None,
-            })
-        });
+        let route = self
+            .routes
+            .entry((actor, T::id()))
+            .or_insert_with(|| Box::<Slot<T>>::default());
         (route.as_mut() as &mut dyn std::any::Any)
             .downcast_mut()
             .expect("component ID must identify one intent type")
@@ -218,46 +259,55 @@ impl Sources {
     }
 
     pub fn save(&self, game: &Game) -> Checkpoint {
+        let state = game.simulation();
+        let mut routes = copy_routes(&self.routes);
+        let changed = self.world != Some(state.local_world_id());
+        routes.retain(|&(actor, _), slot| slot.reconcile(actor, state, changed));
         Checkpoint {
-            snapshot: game.simulation().save(),
-            routes: copy_routes(&self.routes),
+            snapshot: state.save(),
+            routes,
         }
     }
     pub fn restore(&mut self, game: &mut Game, saved: &Checkpoint) -> Result<(), SimError> {
         game.restore(&saved.snapshot)?;
         self.routes = copy_routes(&saved.routes);
-        // Restoring rebuilds local handles. Match by key only at this boundary.
-        for (&(actor, _), slot) in &mut self.routes {
-            slot.bind(game.simulation().local_entity(actor));
-        }
+        // Both restore paths rebind at the next sample, before invoking sources.
+        self.world = None;
         Ok(())
     }
 
     pub fn possess<T: Intent>(&mut self, actor: Key, source: impl Source<T>) {
-        self.slot::<T>(actor).current = Some(Rc::new(source));
+        self.slot::<T>(actor)
+            .edit(Edit::Possess(Some(Rc::new(source))));
     }
     pub fn possess_at<T: Intent>(&mut self, tick: u64, actor: Key, source: impl Source<T>) {
         self.slot::<T>(actor)
-            .scheduled
-            .insert(tick, Rc::new(source));
+            .edit(Edit::Schedule(tick, Rc::new(source)));
     }
     pub fn release<T: Intent>(&mut self, actor: Key) {
-        self.slot::<T>(actor).current = None;
+        self.slot::<T>(actor).edit(Edit::Possess(None));
     }
     pub fn record<T: Intent>(&mut self, actor: Key) -> Recording<T> {
         let tape = Recording::default();
-        self.slot::<T>(actor).tape = Some(tape.clone());
+        self.slot::<T>(actor).edit(Edit::Record(Some(tape.clone())));
         tape
     }
     pub fn stop_recording<T: Intent>(&mut self, actor: Key) {
         if self.routes.contains_key(&(actor, T::id())) {
-            self.slot::<T>(actor).tape = None;
+            self.slot::<T>(actor).edit(Edit::Record(None));
         }
     }
 
     fn sample(&mut self, state: &Simulation, inputs: &mut TickInputs) {
-        self.routes
-            .retain(|&(actor, _), slot| slot.sample(actor, state, inputs));
+        let world = state.local_world_id();
+        let changed = self.world.replace(world) != Some(world);
+        self.routes.retain(|&(actor, _), slot| {
+            if !slot.reconcile(actor, state, changed) {
+                return false;
+            }
+            slot.sample(actor, state, inputs);
+            true
+        });
     }
     fn finish(&mut self, tick: u64, state: &Simulation) {
         self.routes
