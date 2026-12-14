@@ -20,9 +20,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-In a windowed game import the types from `latch_runtime` and use `room.game` for the same calls. The room's existing free walker writes position directly and has no collider. For a solid character, spawn a body, attach the artwork to its key and drive its velocity.
-
 Positions are centres. Box sizes are full lengths in metres. Add `.rotated([0., 0., 25.])?` to the box for a 25° ramp. The three angles apply around world X, Y and Z in that order. Capsule dimensions are radius and total height, including the rounded ends. Y is up.
+
+## Use the pieces separately
+
+A controller, AI, recorded script or network peer can supply the same desired velocity. The motion code only sees that velocity, the current centre, body settings and state, and an immutable scene.
+
+- `level::geometry::Solid` prepares one box. Its `contact` and `cast` take native units and half the straight spine length. A sphere has a zero-length spine.
+- `level::index::Index` builds a tree from solids. Use `visit` for a bounds query. Assign each solid a unique, stable number, including across copies.
+- `level::motion::Scene` borrows the tree and optionally a second tree of copies. Use `sweep` for straight travel or `advance` for a complete tick. Carry the returned body forward so rest and stair transitions persist.
+- `level::movement()` assembles these parts for the scheduler. Only the adapter maps entity keys to obstacle numbers. It reads desired velocity from Velocity and writes the resulting position, velocity and body. Game::new installs it. A host with its own schedule must select it explicitly.
+
+```rust
+use latch_core::{
+    level::{geometry::Solid, index::Index, motion::Scene},
+    Body, LevelBox, Position, Velocity,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let floor = LevelBox::metres([0., -0.1, 0.], [12., 0.2, 8.])?;
+    let index = Index::new([Solid::new(7, floor)]);
+    let scene = Scene::new(&index);
+    let start = Position::metres(0., 0.9, 0.)?;
+    let body = Body::capsule(0.3, 1.8)?.with_step_height(0.25)?;
+    let desired = Velocity::metres_per_second(3., 0., 0.)?;
+    let result = scene.advance(start, desired, body);
+    assert_eq!(result.ground().unwrap().body, 7);
+    assert!(result.hit().is_none());
+    Ok(())
+}
+```
+
+`Motion::ground()` and `Body::ground()` give the final support number and normal, or None in air. `Game::ground` returns the corresponding entity key. `Motion::hit()` and `Body::hit()` give the first blocking sweep contact during movement, preferring a non-walkable obstacle over a floor. They clear each tick. Recovery, stair probes and downhill snap do not count as hits.
 
 ## Controller contract
 

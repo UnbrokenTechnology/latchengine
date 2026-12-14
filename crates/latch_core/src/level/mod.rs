@@ -1,25 +1,22 @@
-//! Static level contacts for Game. A body moves against the level independently
+//! Static level contacts. A body moves against the level independently
 //! of other movers. For interactions between grains see crate::collision.
-mod geometry;
-mod index;
-mod motion;
-mod system;
+pub mod geometry;
+pub mod index;
+pub mod motion;
 
+pub use crate::level_system::movement;
 use crate::{
-    ecs::EntityBuilder,
-    scheduler::SimError,
     units::{UnitError, UNITS_PER_METRE},
-    Game, Key, Position, Velocity,
+    Position,
 };
 use glam::{DQuat, DVec3, EulerRot};
-pub use system::movement;
 
 const SCALE: f64 = UNITS_PER_METRE as f64;
-const SPHERE: i32 = 0;
-const CAPSULE: i32 = 1;
+const SPHERE: i16 = 0;
+const CAPSULE: i16 = 1;
 // A rounded foot can take several ticks to get over a riser.
-const CLIMBING: i32 = 2;
-const SLEEP_TICKS: i32 = 30;
+const CLIMBING: i16 = 2;
+const SLEEP_TICKS: i16 = 30;
 const NORMAL: f64 = 1_000_000_000.0;
 
 #[derive(Debug, thiserror::Error)]
@@ -40,7 +37,6 @@ pub struct LevelBox {
     size: Position,
     rotation: [i32; 4],
 }
-crate::define_component!(LevelBox, "latch.LevelBox");
 
 impl LevelBox {
     pub fn metres(
@@ -75,8 +71,8 @@ impl LevelBox {
 
 /// Support at the end of the last completed tick. Positive Y is up.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Ground {
-    pub body: Key,
+pub struct Ground<Id = u64> {
+    pub body: Id,
     pub normal: [f64; 3],
 }
 
@@ -85,17 +81,18 @@ pub struct Ground {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Body {
-    support: Key,
+    support: u64,
+    obstacle: u64,
+    obstacle_normal: [i32; 3],
     normal: [i32; 3],
     radius: i32,
     half_segment: i32,
     gravity: i32,
     step: i32,
     slope: i32,
-    rest: i32,
-    kind: i32,
+    rest: i16,
+    kind: i16,
 }
-crate::define_component!(Body, "latch.Body");
 
 impl Body {
     /// Radius in metres. Positive Y is up. Gravity defaults to −9.81 m/s².
@@ -105,7 +102,9 @@ impl Body {
             return Err(LevelError::Dimensions);
         }
         Self {
-            support: Key(0),
+            support: 0,
+            obstacle: 0,
+            obstacle_normal: [0; 3],
             normal: [0; 3],
             radius,
             half_segment: 0,
@@ -162,29 +161,16 @@ impl Body {
             normal: self.normal.map(|a| a as f64 / NORMAL),
         })
     }
+    /// First blocking contact of the tick, preferring an obstacle over a floor.
+    /// Cleared each tick. Use ground for continued support.
+    pub fn hit(self) -> Option<motion::Hit> {
+        (self.obstacle_normal != [0; 3]).then(|| motion::Hit {
+            body: self.obstacle,
+            normal: self.obstacle_normal.map(|a| a as f64 / NORMAL),
+        })
+    }
     pub fn asleep(self) -> bool {
         self.rest >= SLEEP_TICKS
-    }
-}
-
-impl Game {
-    /// Add an immovable solid to the default level. Its key identifies the support.
-    pub fn spawn_box(&mut self, key: Key, shape: LevelBox) -> Result<(), SimError> {
-        self.spawn(key, EntityBuilder::new().with(shape))
-    }
-    /// Start a sphere or upright capsule at its centre, initially at rest.
-    pub fn spawn_body(&mut self, key: Key, center: Position, body: Body) -> Result<(), SimError> {
-        self.spawn(
-            key,
-            EntityBuilder::new()
-                .with(center)
-                .with(Velocity::default())
-                .with(body),
-        )
-    }
-    /// Last completed tick’s walkable support, if any.
-    pub fn ground(&self, key: Key) -> Option<Ground> {
-        self.get::<Body>(key)?.ground()
     }
 }
 

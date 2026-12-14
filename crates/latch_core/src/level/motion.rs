@@ -11,7 +11,36 @@ const SKIN: f64 = 1.;
 const UP: V = V::Y;
 const MAX_SLIDES: usize = 12;
 
-pub(super) struct Scene<'a>(pub &'a Index, pub &'a Index);
+/// An immutable view of the level for any number of independent movements.
+pub struct Scene<'a> {
+    level: &'a Index,
+    copies: Option<&'a Index>,
+}
+
+/// Obstacle number and outward normal of a blocking contact.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    pub body: u64,
+    pub normal: [f64; 3],
+}
+
+/// Keep the returned body for the next tick, including its rest and stair state.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Motion {
+    pub position: Position,
+    pub velocity: Velocity,
+    pub body: Body,
+}
+
+impl Motion {
+    pub fn ground(&self) -> Option<super::Ground> {
+        self.body.ground()
+    }
+    pub fn hit(&self) -> Option<Hit> {
+        self.body.hit()
+    }
+}
+
 struct Query<'a> {
     scene: &'a Scene<'a>,
     half: f64,
@@ -26,8 +55,10 @@ impl Query<'_> {
             lo: p.min(p + d) - extent,
             hi: p.max(p + d) + extent,
         };
-        self.scene.0.visit(area, &mut visit);
-        self.scene.1.visit(area, visit);
+        self.scene.level.visit(area, &mut visit);
+        if let Some(copies) = self.scene.copies {
+            copies.visit(area, visit);
+        }
     }
     fn walkable(&self, n: V) -> bool {
         n.y > 0. && n.y + 1e-9 >= self.limit
@@ -39,7 +70,7 @@ impl Query<'_> {
             if c.gap.abs() <= SKIN
                 && self.walkable(c.normal)
                 && best.is_none_or(|old| {
-                    c.normal.y > old.normal.y || c.normal.y == old.normal.y && c.key < old.key
+                    c.normal.y > old.normal.y || c.normal.y == old.normal.y && c.id < old.id
                 })
             {
                 best = Some(c)
@@ -58,7 +89,7 @@ impl Query<'_> {
                 disturbed = true;
             }
             if c.gap.abs() <= SKIN && self.walkable(c.normal) {
-                if c.key == body.support && encode(c.normal) == body.normal {
+                if c.id == body.support && encode(c.normal) == body.normal {
                     supported = true;
                 } else {
                     // Re-evaluate ties on a join.
@@ -76,7 +107,7 @@ impl Query<'_> {
             let mut worst: Option<Contact> = None;
             self.nearby(p, V::ZERO, |b| {
                 let c = b.contact(p, self.half, self.radius);
-                if c.gap < -1e-6 && worst.is_none_or(|old| (c.gap, c.key) < (old.gap, old.key)) {
+                if c.gap < -1e-6 && worst.is_none_or(|old| (c.gap, c.id) < (old.gap, old.id)) {
                     worst = Some(c)
                 }
             });
@@ -90,7 +121,7 @@ impl Query<'_> {
         self.nearby(p, d, |b| {
             if let Some((t, c)) = b.cast(p, d, self.half, self.radius) {
                 if best.is_none_or(|(time, old)| {
-                    (t, -c.normal.y, c.key) < (time, -old.normal.y, old.key)
+                    (t, -c.normal.y, c.id) < (time, -old.normal.y, old.id)
                 }) {
                     best = Some((t, c))
                 }
@@ -116,17 +147,20 @@ impl Query<'_> {
             return None;
         }
         let (_, landing) = self.cast(high + reach, -rise)?;
-        if !self.walkable(landing.normal) || landing.key != wall.key {
+        if !self.walkable(landing.normal) || landing.id != wall.id {
             return None;
         }
         let (t, foot) = self.cast(high + across, -rise)?;
-        if foot.key != wall.key || foot.normal.y <= 0. {
+        if foot.id != wall.id || foot.normal.y <= 0. {
             return None;
         }
         Some((high + across - rise * t, !self.walkable(foot.normal)))
     }
 }
 
+fn vector(v: Velocity) -> V {
+    V::new(v.x as f64, v.y as f64, v.z as f64)
+}
 fn encode(normal: V) -> [i32; 3] {
     normal.to_array().map(|a| (a * NORMAL).round() as i32)
 }
@@ -140,25 +174,49 @@ fn slide(v: V, n: V) -> V {
     v - n * v.dot(n).min(0.)
 }
 
-impl Scene<'_> {
-    pub fn advance(
-        &self,
-        start: Position,
-        velocity: Velocity,
-        mut b: Body,
-    ) -> (Position, Velocity, Body) {
-        let q = Query {
+impl<'a> Scene<'a> {
+    pub fn new(level: &'a Index) -> Self {
+        Self {
+            level,
+            copies: None,
+        }
+    }
+    pub fn with_copies(mut self, copies: &'a Index) -> Self {
+        self.copies = Some(copies);
+        self
+    }
+
+    fn query(&self, b: Body) -> Query<'_> {
+        Query {
             scene: self,
             half: b.half_segment as f64,
             radius: b.radius as f64,
             limit: b.slope as f64 / NORMAL,
-        };
-        if b.asleep() && velocity == Velocity::default() && q.can_sleep(point(start), b) {
-            return (start, velocity, b);
+        }
+    }
+
+    /// First hit along one tick of straight travel, without gravity or sliding.
+    /// The returned fraction ranges from zero to one.
+    pub fn sweep(&self, start: Position, travel: Velocity, body: Body) -> Option<(f64, Contact)> {
+        self.query(body).cast(point(start), vector(travel))
+    }
+
+    /// Carry out one tick of desired velocity, gravity and contact response.
+    /// The caller chooses the desired velocity, including any continuing fall.
+    pub fn advance(&self, start: Position, desired: Velocity, mut b: Body) -> Motion {
+        let q = self.query(b);
+        b.obstacle = 0;
+        b.obstacle_normal = [0; 3];
+        if b.asleep() && desired == Velocity::default() && q.can_sleep(point(start), b) {
+            return Motion {
+                position: start,
+                velocity: desired,
+                body: b,
+            };
         }
         let previous_support = b.ground();
         let mut p = q.recover(point(start));
-        let mut v = V::new(velocity.x as f64, velocity.y as f64, velocity.z as f64);
+        let mut v = vector(desired);
         let character = b.kind != SPHERE;
         let across = horizontal(v);
         let support = if character && v.y <= 0. && b.gravity <= 0 {
@@ -178,7 +236,8 @@ impl Scene<'_> {
         let can_step = character
             && b.step > 0
             && across != V::ZERO
-            && (walking || b.kind == CLIMBING && velocity.y == 0);
+            && (walking || b.kind == CLIMBING && desired.y == 0);
+        let mut hit_obstacle = false;
         for pass in 0..MAX_SLIDES {
             if delta.length_squared() < 1e-12 {
                 break;
@@ -187,6 +246,12 @@ impl Scene<'_> {
                 p += delta;
                 break;
             };
+            // A floor at time zero must not hide a subsequent wall hit.
+            if !hit_obstacle && (pass == 0 || !q.walkable(c.normal)) {
+                b.obstacle = c.id;
+                b.obstacle_normal = encode(c.normal);
+                hit_obstacle = !q.walkable(c.normal);
+            }
             if pass == 0 && can_step && !q.walkable(c.normal) {
                 if let Some((end, more)) = q.stair(p, across, b.step as f64, c) {
                     stepping = more;
@@ -229,13 +294,13 @@ impl Scene<'_> {
         };
         let ground = q.ground(point(end));
         if let Some(c) = ground {
-            b.support = c.key;
+            b.support = c.id;
             b.normal = encode(c.normal);
             if character && v.y <= 0. {
                 v.y = 0.;
             }
         } else {
-            b.support = crate::Key(0);
+            b.support = 0;
             b.normal = [0; 3];
         }
         if character {
@@ -246,12 +311,16 @@ impl Scene<'_> {
             && previous_support.is_none_or(|floor| floor.body == b.support)
             && end == start
             && speed == Velocity::default()
-            && velocity == speed
+            && desired == speed
         {
             (b.rest + 1).min(SLEEP_TICKS)
         } else {
             0
         };
-        (end, speed, b)
+        Motion {
+            position: end,
+            velocity: speed,
+            body: b,
+        }
     }
 }

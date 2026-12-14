@@ -389,7 +389,7 @@ fn sleeping_sphere_wakes_when_support_is_replaced_at_same_row() {
     }
     assert_eq!(
         s.get::<Body>(PLAYER).unwrap().ground().unwrap().body,
-        Key(1)
+        1
     );
 }
 

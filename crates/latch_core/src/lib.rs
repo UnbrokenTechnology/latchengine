@@ -12,6 +12,7 @@ pub mod game;
 pub use game::{Game, Position, Velocity};
 pub use scheduler::Key;
 pub mod level;
+mod level_system;
 pub use level::{Body, Ground, LevelBox};
 pub mod math;
 pub mod memory;

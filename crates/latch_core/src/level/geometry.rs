@@ -1,11 +1,11 @@
 //! Exact nearest points on a vertical segment and an oriented box. All
 //! distances are in native position units. A sphere is a zero length segment.
 use super::{point, LevelBox, NORMAL};
-use crate::Key;
+
 use glam::{DMat3, DQuat, DVec3};
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Bounds {
+pub struct Bounds {
     pub lo: DVec3,
     pub hi: DVec3,
 }
@@ -21,22 +21,29 @@ impl Bounds {
     }
 }
 
-pub(super) struct Solid {
-    pub key: Key,
-    pub bounds: Bounds,
+pub struct Solid {
+    pub(super) id: u64,
+    pub(super) bounds: Bounds,
     center: DVec3,
     axes: DMat3,
     half: DVec3,
 }
 #[derive(Clone, Copy)]
-pub(super) struct Contact {
-    pub key: Key,
+pub struct Contact {
+    pub id: u64,
     pub gap: f64,
     pub normal: DVec3,
 }
 
 impl Solid {
-    pub fn new(key: Key, b: LevelBox) -> Self {
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+    pub fn bounds(&self) -> Bounds {
+        self.bounds
+    }
+    /// Supply a stable, unique obstacle number to break simultaneous contacts.
+    pub fn new(id: u64, b: LevelBox) -> Self {
         let center = point(b.center);
         let half = point(b.size) * 0.5;
         let rotation = DQuat::from_array(b.rotation.map(|a| a as f64 / NORMAL)).normalize();
@@ -44,7 +51,7 @@ impl Solid {
         let span =
             axes.x_axis.abs() * half.x + axes.y_axis.abs() * half.y + axes.z_axis.abs() * half.z;
         Self {
-            key,
+            id,
             bounds: Bounds {
                 lo: center - span,
                 hi: center + span,
@@ -55,6 +62,8 @@ impl Solid {
         }
     }
 
+    /// Signed surface gap and outward normal. Segment is half the straight
+    /// spine length. Position, segment and radius are in engine units.
     pub fn contact(&self, position: DVec3, segment: f64, radius: f64) -> Contact {
         let local = self.axes.transpose();
         let p = local * (position - self.center);
@@ -63,7 +72,7 @@ impl Solid {
         let length = delta.length();
         if length > 1e-7 {
             return Contact {
-                key: self.key,
+                id: self.id,
                 gap: length - radius,
                 normal: self.axes * (delta / length),
             };
@@ -71,7 +80,7 @@ impl Solid {
         // The axis itself intersects the box. The box extruded along the
         // segment has face normals from box faces and edge × segment.
         let mut result = Contact {
-            key: self.key,
+            id: self.id,
             gap: f64::NEG_INFINITY,
             normal: DVec3::ZERO,
         };
@@ -93,6 +102,7 @@ impl Solid {
 
     // Each closest point defines a separating plane. The whole box lies
     // behind it, so even a thin box cannot be skipped by this advance.
+    /// Sweep along step, returning the fraction travelled and contact.
     pub fn cast(&self, p: DVec3, step: DVec3, segment: f64, radius: f64) -> Option<(f64, Contact)> {
         // A shared face plane still separates a mover skimming a flush
         // join from the entire next tile. Reject it before iterating toward
