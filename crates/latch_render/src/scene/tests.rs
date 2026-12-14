@@ -145,3 +145,82 @@ fn perspective_rejects_behind_and_beyond_far_plane() {
         assert!(!f.sees(-eye * 100., Vec3::ONE));
     }
 }
+
+#[test]
+fn supported_height_is_shared_replaceable_and_never_changes_physics() {
+    use latch_core::{
+        character::{CharacterSettings, Locomotion},
+        Body, LevelBox,
+    };
+    let key = Key(1);
+    let mut game = Game::new();
+    let mut view = Scene::new(30., 20., 10.).unwrap();
+    let mut exact = Scene::new(30., 20., 10.).unwrap();
+    exact.supported_height = |_, y| y;
+    for scene in [&mut view, &mut exact] {
+        scene.attach(key, Position::default(), dot()).unwrap();
+        scene.follow(key);
+    }
+    for i in 0..=10 {
+        let x = if i == 0 { -1. } else { 0.2 * i as f64 - 0.1 };
+        let width = if i == 0 { 2. } else { 0.2 };
+        game.spawn_box(
+            Key(10 + i),
+            LevelBox::metres([x, 0.3 * i as f64 - 0.1, 0.], [width, 0.2, 4.]).unwrap(),
+        )
+        .unwrap();
+    }
+    let start = Position::metres(-0.9, 0.9, 0.).unwrap();
+    let settings = CharacterSettings {
+        speed: 6.,
+        return_below: Some(-3.),
+        ..Default::default()
+    };
+    game.spawn(key, settings.at(start).unwrap()).unwrap();
+    game.step().unwrap();
+    let saved = game.simulation().save();
+    let mut worst = [0.0f64; 2];
+    let mut dropped = false;
+    let mut returned = false;
+    game.input(key, Locomotion::walking(127, 0));
+    for _ in 0..100 {
+        let pos = game.get::<Position>(key).unwrap();
+        let y = xyz(pos).y;
+        let hash = game.simulation().state_hash();
+        for scene in [&mut view, &mut exact] {
+            scene.capture(game.simulation());
+            assert_eq!(scene.focus(0.5).y, scene.items[0].motion.at(0.5).y as f32);
+        }
+        assert_eq!(hash, game.simulation().state_hash());
+        assert_eq!(exact.items[0].motion.current.y, y);
+        let motion = view.items[0].motion;
+        if !game.get::<Body>(key).unwrap().is_supported() {
+            dropped = true;
+            assert_eq!(motion.current.y, y);
+        } else if dropped {
+            assert_eq!(motion.previous, motion.current);
+            assert_eq!(motion.current.y, y);
+            returned = true;
+            break;
+        } else {
+            for (i, scene) in [&exact, &view].iter().enumerate() {
+                let m = scene.items[0].motion;
+                worst[i] = worst[i].max((m.current.y - m.previous.y).abs());
+            }
+        }
+        game.step().unwrap();
+    }
+    println!("peak vertical delta, exact and shown {worst:?}");
+    assert!(returned && worst[0] > 0.2 && worst[1] < 0.16);
+    game.restore(&saved).unwrap();
+    view.capture(game.simulation());
+    assert_eq!(view.items[0].motion.at(0.), xyz(start));
+    assert_eq!(view.centre.at(0.), xyz(start));
+    view.mark_teleport(key);
+    let high = Position::metres(1.9, 3.9, 0.).unwrap();
+    game.input(key, high);
+    game.step().unwrap();
+    view.capture(game.simulation());
+    assert_eq!(view.items[0].motion.at(0.), xyz(high));
+    assert_eq!(view.centre.at(0.), xyz(high));
+}

@@ -1,5 +1,7 @@
 //! A convenience assembly. Games can also build a Client directly.
-use crate::{walking_game, Axis, Client, Controls, Key, Position, Result, Scene, Shape, Walker};
+use crate::{
+    Axis, CharacterSettings, Client, Controls, Game, Key, LevelBox, Position, Result, Scene, Shape,
+};
 
 pub struct Room {
     pub client: Client,
@@ -8,14 +10,10 @@ pub struct Room {
 impl Room {
     pub fn new(width: f64, height: f64, depth: f64) -> Result<Self> {
         Ok(Self {
-            client: Client::new(
-                walking_game(width, depth)?,
-                Scene::new(width, height, depth)?,
-            ),
+            client: Client::new(Game::new(), Scene::new(width, height, depth)?),
             next_key: 1,
         })
     }
-
     pub fn lock_axis(&mut self, axis: Axis) {
         self.client.game.lock_axis(axis);
         self.client.scene.orthographic(axis);
@@ -23,31 +21,63 @@ impl Room {
     pub fn place(&mut self, p: (f64, f64, f64), shape: Shape) -> Result<()> {
         self.client.place(p, shape)
     }
-    /// Spawn a custom local character and follow the first player.
-    pub fn controlled_player(&mut self) -> Result<Key> {
+    /// Add a solid, visible box. The position is its centre in metres.
+    pub fn platform(
+        &mut self,
+        (x, y, z): (f64, f64, f64),
+        (w, h, d): (f64, f64, f64),
+        colour: u32,
+    ) -> Result<()> {
+        let key = self.key();
+        self.client
+            .game
+            .spawn_box(key, LevelBox::metres([x, y, z], [w, h, d])?)?;
+        self.place(
+            (x, y, z),
+            Shape::cuboid((w as f32, h as f32, d as f32), colour),
+        )
+    }
+    fn key(&mut self) -> Key {
         while self.client.game.simulation().contains(Key(self.next_key)) {
             self.next_key += 1;
         }
         let key = Key(self.next_key);
         self.next_key += 1;
-        self.client
-            .game
-            .spawn(key, Walker::default().at(Position::default()))?;
+        key
+    }
+    /// Spawn with feet at the origin and follow the first player.
+    pub fn controlled_player(&mut self) -> Result<Key> {
+        let settings = CharacterSettings::default();
+        self.controlled_player_at(Position::metres(0., settings.height / 2., 0.)?, settings)
+    }
+    pub fn controlled_player_at(
+        &mut self,
+        centre: Position,
+        settings: CharacterSettings,
+    ) -> Result<Key> {
+        let key = self.key();
+        self.client.game.spawn(key, settings.at(centre)?)?;
+        Ok(self.control(key))
+    }
+    fn control(&mut self, key: Key) -> Key {
         if !self.client.devices.has_players() {
             self.client.scene.follow(key);
         }
         let local = self.client.devices.add(Controls::default());
         self.client.sources.possess(key, local);
-        Ok(key)
+        key
     }
     pub fn walking_player(&mut self, colour: u32) -> Result<Key> {
         let key = self.controlled_player()?;
-        let radius = Walker::default().radius() as f32 / latch_core::units::UNITS_PER_METRE as f32;
-        self.client
-            .attach(key, (0., 0.55, 0.), Shape::capsule(radius, 1.1, colour))?;
+        let settings = CharacterSettings::default();
         self.client.attach(
             key,
-            (0., 0.75, 0.25),
+            (0., 0., 0.),
+            Shape::capsule(settings.radius as f32, settings.height as f32, colour),
+        )?;
+        self.client.attach(
+            key,
+            (0., 0.2, 0.25),
             Shape::cuboid((0.39, 0.16, 0.13), 0x193049),
         )?;
         self.client.scene.face_motion(key);

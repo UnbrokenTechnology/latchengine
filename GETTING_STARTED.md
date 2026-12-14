@@ -6,9 +6,9 @@ Use current stable Rust with Cargo and a C toolchain for native dependencies. On
 
 From the repository root, run `cargo run`. Move with the physical WASD positions, arrow keys, D-pad or left stick. Drag with the left or right mouse button or use the right stick to orbit. Connect a pad at any time. Losing focus releases the controls. Close the window to exit.
 
-This first 3D platformer scene lets you walk on one flat terrace. The steps, floating islands and gems are scenery. Space and the south button record Jump. The demo has no gravity, solid platforms, jumping or collection yet.
+Head right across the islands. The orchard robots can run at 6 m/s. Jump with Space or the south button. At full speed take off about a metre before the first edge and hold through the climb. Press again just before landing to jump across the next one. Continue up the ramp and steps and walk under the low canopy. Miss a platform and you return to the start. The green orchard keeper jumps under AI control. The gems are markers.
 
-- `cargo run -- --headless` runs the recorded walk for 16 simulated seconds and prints positions and tick costs.
+- `cargo run -- --headless` runs the recorded course for 16 simulated seconds and prints positions and tick costs.
 - `cargo run -- --verify` compares each of 1,000 ticks with a windowed replay. Leave the window open until it closes automatically.
 - `cargo test --workspace` runs the tests. `cargo build --workspace --examples` builds every example.
 
@@ -21,24 +21,44 @@ use latch_runtime::{Room, Shape};
 
 fn main() -> latch_runtime::Result<()> {
     let mut room = Room::new(10.0, 8.0, 8.0)?;
-    room.place((0.0, -0.25, 0.0), Shape::cuboid((10.0, 0.5, 8.0), 0x69db84))?;
+    room.platform((0.0, -0.25, 0.0), (10.0, 0.5, 8.0), 0x69db84)?;
     room.place((2.0, 0.6, -2.0), Shape::sphere(0.6, 0xff6945))?;
     room.walking_player(0xffad26)?;
     room.run()
 }
 ```
 
-Room dimensions are width, height and depth. Shape positions are centres. Y points up and the default camera looks toward negative Z. Use metres and colours in `0xRRGGBB`. The player starts at the origin and walks at up to 2.5 m/s within the room’s X and Z limits. The floor and sphere are visual.
+Room dimensions are width, height and depth. Shape positions are centres. Y points up and the default camera looks toward negative Z. Use metres and colours in `0xRRGGBB`. The player starts with feet at the origin. Use `platform` for a visible solid box and `place` for scenery such as the sphere. The room dimensions create no invisible floor or walls.
 
 Use `Shape::cylinder(radius, height, colour)` or `Shape::capsule(radius, total_height, colour)` for upright solids. Chain `.rotated(pitch, yaw, roll)` in degrees. For your own character, start with `let player = room.controlled_player()?;` and use `room.client.attach(player, offset, shape)?;`. See [Sky Orchard](crates/latch_runtime/demo/orchard.rs) for limbs that swing with distance walked.
 
 The camera follows automatically. Try `room.client.scene.camera.distance = 6.0;`, `room.client.scene.camera.orbit(30.0, 5.0);` or `room.client.scene.camera.vertical_fov = 55.0;`. Orbit adds degrees to the current angles. The sun, sky colour, ground tint, ambient strength, shadows and distance fog have defaults in [Lighting](crates/latch_render/src/camera.rs). For example, use `room.client.scene.lighting.fog_density = 0.0;` to clear the fog.
 
-Position changes interpolate between ticks. New entities and restores snap. To teleport, queue `room.client.game.input(player, destination)` and call `room.client.scene.mark_teleport(player)` before that tick. Only the position enters the simulation. Use `Position::metres` and `Velocity::metres_per_second` for checked conversion to integer units.
+Position changes interpolate between ticks. For supported characters, the scene averages the last two simulation heights for the model and camera. A jump or real fall uses the exact height. Replace the rule with `room.client.scene.supported_height = |_, exact| exact;` to disable it. New entities and restores snap. To teleport, queue `room.client.game.input(player, destination)` and call `room.client.scene.mark_teleport(player)` before that tick. Only the position enters the simulation. Use `Position::metres` and `Velocity::metres_per_second` for checked conversion to integer units.
+
+## Control a character
+
+`Game::new()` runs the controller before solid movement. Use `game.spawn_character(key, centre)?` for the default capsule, or `game.spawn(key, settings.at(centre)?)?` for your own [settings](crates/latch_core/src/character.rs). In a room use `room.controlled_player_at(centre, settings)?` for a custom local actor. Positions are capsule centres. For jump permission and walking animation use `Body::is_supported()`. It includes assisted stair edges where `ground()` has no walkable normal. The default radius is 0.32 m and total height is 1.8 m.
+
+- Run at 4 m/s. Ground acceleration and braking are 32 and 40 m/s². In air they are 14 and 8 m/s². Step up to 0.30 m and fall at most 24 m/s.
+- Aim for a 1.5 m jump in 0.4 s. Durations round to the nearest 16 ms tick. Integer gravity gives 1.5015 m in 25 ticks. Releasing shortens only the controller’s own jump, once. A tap rises about 0.36 m even when buffered. A pad launch from the floor takes priority over jump and uses up ground grace. The fall limit also applies to deliberate dives.
+- Coyote time covers the next six decisions after losing support (96 ms). An early request can wait eight more decisions (128 ms). The first eligible tick consumes the request and grace together. Holding through landing never repeats. A fresh request requires an intervening tick without a takeoff request.
+- Set `return_below: Some(-5.)` to return to the spawn point if the centre falls below world Y of −5 m. This is optional and off by default.
+
+For a double jump, build a system with the public motor and allow one air jump.
+
+```rust
+let double_jump = character::controller_with(|motor, goal, grounded, state, velocity| {
+    motor.drive(goal, grounded, state, velocity, 1);
+});
+let schedule = Schedule::build(vec![double_jump, level::movement()])?;
+```
+
+Include `character::return_after_fall()` first if the course uses it. For different rules call `Motor::drive` from your own system. See the [working example](crates/latch_core/tests/character.rs).
 
 ## Use 2D as a locked plane
 
-Add `room.lock_axis(latch_runtime::Axis::Z);` before running. The simulation keeps Z position and velocity at zero for the built-in components, including after contact corrections. This also points an orthographic camera down Z. Use X for a YZ plane or Y for a top view. The default walker moves in XZ, so a Z lock leaves horizontal movement.
+Add `room.lock_axis(latch_runtime::Axis::Z);` before running. The simulation keeps Z position and velocity at zero for the built-in components, including after contact corrections. This also points an orthographic camera down Z. Use X for a YZ plane or Y for a top view. A Z lock leaves horizontal movement and jumping.
 
 Run `cargo run --example locked_station`. The [station](crates/latch_runtime/examples/station/mod.rs) uses the same depth buffer, mesh batches and culling as the orchard. Static artwork can sit at different depths behind the locked player.
 
@@ -46,15 +66,16 @@ Run `cargo run --example locked_station`. The [station](crates/latch_runtime/exa
 
 The starter builds a [Client](crates/latch_runtime/src/client.rs) for you. Keep the key returned by `room.walking_player(...)?`. Its first local layout is available through `room.client.devices.controls(0)`. Rebind with `room.client.devices.controls(0).bind_key(Binding::Jump, KeyCode::KeyJ);`. Physical key positions follow the US layout. Both sticks have an 18% radial dead zone. Camera orbit stays local.
 
-Each tick the client resolves movement into a world-space `Locomotion` goal. The three wire bytes carry signed X and Z strengths and a jump request. A tap requests takeoff once. Continued ascent is a separate goal. The flat motor only uses movement. Older action recordings have a different format.
+Each tick the client resolves movement into a world-space `Locomotion` goal. The three wire bytes carry signed X and Z strengths and a jump request. A tap requests takeoff once. Continued ascent is a separate goal. Send `Jump::TAKE_OFF_AND_SUSTAIN` on the first tick of a held jump and `Jump::SUSTAIN` while it continues. Release with `Jump::NONE`. A tap is `Jump::TAKE_OFF`.
 
 A second actor can have its own speed, radius and source. Inside the starter, import `latch_runtime::*` and add this before `room.run()`.
 
 ```rust
 let bot = Key(20);
 let client = &mut room.client;
-client.game.spawn(bot, Walker::new(1.5, 0.3)?.at(Position::metres(-2., 0., -1.)?))?;
-client.attach(bot, (0., 0.5, 0.), Shape::capsule(0.3, 1., 0x6355ee))?;
+let settings = CharacterSettings { speed: 1.5, radius: 0.3, height: 1., ..Default::default() };
+client.game.spawn(bot, settings.at(Position::metres(-2., 0.5, -1.)?)?)?;
+client.attach(bot, (0., 0., 0.), Shape::capsule(0.3, 1., 0x6355ee))?;
 client.sources.possess(bot, ai(|actor, state| {
     let p = state.get::<Position>(actor).unwrap();
     Locomotion::walking(if p.x < 0 { 127 } else { 0 }, 0)
@@ -106,7 +127,7 @@ Use `latch_core` directly for a display-free dependency. Call `game.step()?` for
 
 Use `game.advance_with` to observe every completed tick, including catch-up ticks. Save with `game.simulation().save()`. After `game.restore(&snapshot)?`, queue recorded inputs again starting at `game.next_tick()`. Restore clears frame debt, pending inputs and timing history.
 
-For custom rules, use [the scheduler](docs/system-scheduler.md) and wrap your simulation with `Game::from_simulation`. The standard movement system is available as `latch_core::game::movement()`. Define custom plain-data components without padding using `define_component!(Score, "my_room.Score")`. The registered name determines the component ID across processes. Keep the name stable. Conflicting IDs, types or layouts fail at registration. Explicit IDs remain available for existing schemas.
+For custom rules, use [the scheduler](docs/system-scheduler.md) and wrap your simulation with `Game::from_simulation`. Use `latch_core::level::movement()` for solid levels or `latch_core::game::movement()` for free motion. Define custom plain-data components without padding using `define_component!(Score, "my_room.Score")`. The registered name determines the component ID across processes. Keep the name stable. Conflicting IDs, types or layouts fail at registration. Explicit IDs remain available for existing schemas.
 
 ## Check the view
 

@@ -6,6 +6,7 @@
 //! - Deterministic time and math
 //! - Memory management
 
+pub mod character;
 pub mod collision;
 pub mod ecs;
 pub mod game;

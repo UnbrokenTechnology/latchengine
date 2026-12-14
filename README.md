@@ -8,7 +8,7 @@ Latch is a 3D game engine in Rust. Build a scene in metres, walk through it with
 
 Install stable Rust and a native C toolchain. Linux also needs pkg-config and the libudev development package. From the repository root run `cargo run`.
 
-Walk with WASD, the arrows, the left stick or the D-pad. Drag the mouse or use the right stick to orbit. The robot walks on the central terrace. The floating platforms, steps and gems are scenery. Space and the south button record Jump. Solid ground, gravity, jumping and collecting items are still to come in this demo.
+Walk with WASD, the arrows, the left stick or the D-pad. Drag the mouse or use the right stick to orbit. Press Space or the south button to jump. Hold for height. Cross the two gaps, climb the ramp and stairs and walk under the low canopy. The green robot uses the same [character controller](GETTING_STARTED.md#control-a-character) as the player. Gems mark the route and cannot be collected yet.
 
 ```sh
 cargo run -- --headless         # Play 1,000 recorded ticks without a display

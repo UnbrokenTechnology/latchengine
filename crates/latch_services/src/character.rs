@@ -1,60 +1,12 @@
 //! The standard locomotion vocabulary and a replaceable flat motor.
 use crate::intents::{Intent, WireIntent};
-use latch_core::{
-    ecs::EntityBuilder,
-    scheduler::{Schedule, ScheduleError, Simulation, System},
-    units::UnitError,
-    Game, Position, Velocity,
-};
+use latch_core::{ecs::EntityBuilder, scheduler::System, units::UnitError, Position, Velocity};
 
-/// World-space strength in each horizontal direction. Jump is independent
-/// of movement. Both goals can be issued by any source.
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-#[repr(C)]
-pub struct Locomotion {
-    pub move_x: i8,
-    pub move_z: i8,
-    pub jump: Jump,
-}
-latch_core::define_component!(Locomotion, "latch.Locomotion");
+pub use latch_core::character::{Jump, Locomotion};
 impl Intent for Locomotion {}
-#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
-#[repr(transparent)]
-pub struct Jump(u8);
-impl Jump {
-    pub const NONE: Self = Self(0);
-    pub const TAKE_OFF: Self = Self(1);
-    pub const SUSTAIN: Self = Self(2);
-    pub const TAKE_OFF_AND_SUSTAIN: Self = Self(3);
-    pub fn requests_takeoff(self) -> bool {
-        self.0 & 1 != 0
-    }
-    pub fn sustains_ascent(self) -> bool {
-        self.0 & 2 != 0
-    }
-}
-impl Locomotion {
-    pub fn walking(x: i8, z: i8) -> Self {
-        Self {
-            move_x: x,
-            move_z: z,
-            jump: Jump::NONE,
-        }
-    }
-    pub fn encode(self) -> [u8; 3] {
-        [self.move_x as u8, self.move_z as u8, self.jump.0]
-    }
-}
 impl WireIntent for Locomotion {
     fn decode(bytes: &[u8]) -> Option<Self> {
-        let &[x, z, jump @ 0..=3] = bytes else {
-            return None;
-        };
-        Some(Self {
-            move_x: x as i8,
-            move_z: z as i8,
-            jump: Jump(jump),
-        })
+        Locomotion::decode(bytes)
     }
 }
 
@@ -96,10 +48,7 @@ impl Walker {
     }
     /// Motor seam. A solid level can sweep this displacement instead of clamping it.
     pub fn desired_motion(self, input: Locomotion) -> Velocity {
-        let (x, z) = (i64::from(input.move_x), i64::from(input.move_z));
-        let norm = 1 + ((x * x + z * z).max(127 * 127) * 1_000_000 - 1).isqrt();
-        let step = |v| (v * i64::from(self.speed) * 1000 / norm) as i32;
-        Velocity::new(step(x), 0, step(z))
+        input.at_speed(self.speed)
     }
 }
 #[derive(thiserror::Error, Debug)]
@@ -108,8 +57,6 @@ pub enum WalkerError {
     Units(#[from] UnitError),
     #[error("speed must be nonnegative and radius at least one simulation unit after rounding")]
     Size,
-    #[error(transparent)]
-    Schedule(#[from] ScheduleError),
     #[error("room width and depth must be positive")]
     Bounds,
 }
@@ -140,14 +87,6 @@ pub fn flat_motor(width: f64, depth: f64) -> Result<System, WalkerError> {
             Ok(())
         }))
 }
-pub fn walking_game(width: f64, depth: f64) -> Result<Game, WalkerError> {
-    let schedule = Schedule::build(vec![
-        latch_core::game::movement(),
-        flat_motor(width, depth)?,
-    ])?;
-    Ok(Game::from_simulation(Simulation::new(schedule, 0)))
-}
-
 #[test]
 fn every_recorded_direction_respects_the_speed_limit() {
     let walker = Walker::default();

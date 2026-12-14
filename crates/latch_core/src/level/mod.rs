@@ -155,6 +155,13 @@ impl Body {
         self.slope = (degrees.to_radians().cos() * NORMAL).round().max(1.) as i32;
         Ok(self)
     }
+    /// Whether the feet have support after the last sweep. Includes an
+    /// assisted stair edge even when its steep normal gives no [Self::ground].
+    /// An unsupported drop beyond a ledge is not a step.
+    pub fn is_supported(self) -> bool {
+        self.normal != [0; 3] || self.kind == ON_STEP_EDGE
+    }
+
     pub fn ground(self) -> Option<Ground> {
         (self.normal != [0; 3]).then(|| Ground {
             body: self.support,
