@@ -176,10 +176,13 @@ impl Game {
         self.step_with(|_, _| {})
     }
 
-    fn step_with(&mut self, sample: impl FnOnce(u64, &mut TickInputs)) -> Result<(), SimError> {
+    pub fn step_with(
+        &mut self,
+        sample: impl FnOnce(&Simulation, &mut TickInputs),
+    ) -> Result<(), SimError> {
         let start = Instant::now();
         let mut commands = self.inputs.remove(&self.next_tick()).unwrap_or_default();
-        sample(self.next_tick(), &mut commands);
+        sample(&self.simulation, &mut commands);
         self.simulation.tick(&commands)?;
         if self.costs.len() == HISTORY {
             self.costs.pop_front();
@@ -207,7 +210,7 @@ impl Game {
     pub fn advance_with_input(
         &mut self,
         elapsed: Duration,
-        mut before_tick: impl FnMut(u64, &mut TickInputs),
+        mut before_tick: impl FnMut(&Simulation, &mut TickInputs),
         mut after_tick: impl FnMut(u64, &Simulation),
     ) -> Result<u32, SimError> {
         let count = self.clock.add(elapsed);

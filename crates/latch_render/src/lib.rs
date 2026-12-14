@@ -5,10 +5,8 @@
 pub mod backend;
 pub mod batch;
 pub mod scene;
-pub mod window;
 
 pub use wgpu;
-pub use winit;
 
 /// Rendering backend type
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

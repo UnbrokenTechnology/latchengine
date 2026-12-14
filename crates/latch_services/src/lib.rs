@@ -1,12 +1,6 @@
-//! Latch Services Layer
-//!
-//! Platform abstraction for saves, settings, input, telemetry, etc.
+//! Headless sources, character defaults and service interfaces.
 
-pub mod input;
+pub mod character;
+pub mod intents;
 pub mod save;
 pub mod settings;
-
-/// Service initialization (placeholder)
-pub fn init_services() {
-    // Platform detection and service setup
-}

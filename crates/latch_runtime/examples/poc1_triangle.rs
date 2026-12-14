@@ -7,8 +7,8 @@
 //!
 //! Run with: cargo run --example poc1_triangle
 
-use latch_render::window::{create_event_loop, window_attributes, WindowConfig};
 use std::sync::Arc;
+use winit::event_loop::EventLoop;
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
@@ -34,15 +34,13 @@ impl ApplicationHandler for TriangleApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
             println!("Creating window...");
-            let config = WindowConfig {
-                title: "PoC 1: Triangle Rendering".to_string(),
-                width: 800,
-                height: 600,
-            };
+            let attributes = Window::default_attributes()
+                .with_title("PoC 1: Triangle Rendering")
+                .with_inner_size(winit::dpi::LogicalSize::new(800, 600));
 
             let window = Arc::new(
                 event_loop
-                    .create_window(window_attributes(config))
+                    .create_window(attributes)
                     .expect("Failed to create window"),
             );
 
@@ -324,7 +322,7 @@ fn main() {
     println!("==========================================");
     println!("Testing windowing and GPU rendering...\n");
 
-    let event_loop = create_event_loop();
+    let event_loop = EventLoop::new().expect("Failed to create event loop");
     let mut app = TriangleApp::new();
 
     event_loop

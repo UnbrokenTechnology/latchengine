@@ -1,0 +1,21 @@
+name: Simulation boundaries
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  headless:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Check direct and transitive dependencies on all targets
+        run: bash .github/check-layers.sh
+      - run: cargo test -p latch_services
+      - name: Exercise client assembly without a display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev pkg-config
+          cargo test -p latch_runtime --tests

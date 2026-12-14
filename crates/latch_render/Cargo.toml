@@ -8,7 +8,6 @@ license.workspace = true
 [dependencies]
 latch_core = { workspace = true }
 
-winit = { workspace = true }
 wgpu = { workspace = true }
 bytemuck = { workspace = true }
 glam = { workspace = true }

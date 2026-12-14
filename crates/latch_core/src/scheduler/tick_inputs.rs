@@ -25,6 +25,17 @@ impl TickInputs {
 
     /// Set component `T` of entity `key` to `value` (a plain-data type).
     pub fn set<T: Component + Copy>(&mut self, key: Key, value: T) {
+        self.values.insert((key, T::id()), Self::bytes(value));
+    }
+
+    /// Resolve a fallback only when an explicit command did not claim this slot.
+    pub fn set_if_absent<T: Component + Copy>(&mut self, key: Key, produce: impl FnOnce() -> T) {
+        self.values
+            .entry((key, T::id()))
+            .or_insert_with(|| Self::bytes(produce()));
+    }
+
+    fn bytes<T: Component + Copy>(value: T) -> Box<[u8]> {
         let bytes = {
             // SAFETY: `value` is a live `T`; components are plain data, so
             // viewing its bytes is valid. Padding bytes of `T` would be
@@ -33,7 +44,7 @@ impl TickInputs {
                 slice::from_raw_parts(ptr::from_ref(&value).cast::<u8>(), mem::size_of::<T>())
             }
         };
-        self.values.insert((key, T::id()), bytes.into());
+        bytes.into()
     }
 
     /// Set a component by id from raw bytes (scripts, network).
