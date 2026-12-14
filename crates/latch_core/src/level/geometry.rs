@@ -24,9 +24,9 @@ impl Bounds {
 pub struct Solid {
     pub(super) id: u64,
     pub(super) bounds: Bounds,
-    center: DVec3,
-    axes: DMat3,
-    half: DVec3,
+    pub(super) center: DVec3,
+    pub(super) axes: DMat3,
+    pub(super) half: DVec3,
 }
 #[derive(Clone, Copy)]
 pub struct Contact {

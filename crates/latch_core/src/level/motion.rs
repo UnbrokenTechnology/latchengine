@@ -214,6 +214,49 @@ impl<'a> Scene<'a> {
     /// Carry out one tick of desired velocity, gravity and contact response.
     /// The caller chooses the desired velocity, including any continuing fall.
     pub fn advance(&self, start: Position, desired: Velocity, mut b: Body) -> Motion {
+        let previous = b.lift;
+        b.lift = 0;
+        if b.kind == SPHERE || b.step == 0 || desired.y > 0 || !b.is_supported() {
+            return self.move_on_surfaces(start, desired, b);
+        }
+        let mut base = start;
+        let q = self.query(b);
+        if previous > 0 {
+            base.y = base.y.saturating_sub(previous);
+            // Re-establish the actual supporting pose under the path after
+            // edits. Losing the run must not teleport the mover downward.
+            let contact = q.support(point(base), b.kind == ON_STEP_EDGE, true, true);
+            if contact.and_then(|(_, t)| t) != b.tread()
+                || self.approach(base, b) != previous
+                // Test the same segment outward from the rounded pose.
+                // A unit of normal tolerance is not a unit of Y travel
+                // against an almost vertical edge.
+                || q.cast(point(base), UP * previous as f64).is_some()
+            {
+                return self.move_on_surfaces(start, desired, b);
+            }
+        }
+        let mut m = self.move_on_surfaces(base, desired, b);
+        if !m.body.is_supported() || m.velocity.y != 0 {
+            return m;
+        }
+        // The checked route through the real geometry reaches the lower
+        // pose. Only add lift with a clear upward sweep. No lift on a turn.
+        let lift = if desired == Velocity::default() {
+            previous
+        } else {
+            self.approach(m.position, m.body)
+        };
+        if lift > 0 && q.cast(point(m.position), UP * lift as f64).is_none() {
+            if let Some(y) = m.position.y.checked_add(lift) {
+                m.position.y = y;
+                m.body.lift = lift;
+            }
+        }
+        m
+    }
+
+    fn move_on_surfaces(&self, start: Position, desired: Velocity, mut b: Body) -> Motion {
         let q = self.query(b);
         b.obstacle = 0;
         b.obstacle_normal = [0; 3];

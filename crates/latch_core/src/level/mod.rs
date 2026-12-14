@@ -4,6 +4,7 @@ mod footing;
 pub mod geometry;
 pub mod index;
 pub mod motion;
+mod path;
 
 pub use crate::level_system::movement;
 use crate::{
@@ -13,12 +14,12 @@ use crate::{
 use glam::{DQuat, DVec3, EulerRot};
 
 const SCALE: f64 = UNITS_PER_METRE as f64;
-const SPHERE: i16 = 0;
-const CAPSULE: i16 = 1;
+const SPHERE: i32 = 0;
+const CAPSULE: i32 = 1;
 // A rounded foot can take several ticks to move around a tread edge.
-const ON_STEP_EDGE: i16 = 2;
-const UNSUPPORTED: i16 = 3;
-const SLEEP_TICKS: i16 = 30;
+const ON_STEP_EDGE: i32 = 2;
+const UNSUPPORTED: i32 = 3;
+const SLEEP_TICKS: i32 = 30;
 const NORMAL: f64 = 1_000_000_000.0;
 
 #[derive(Debug, thiserror::Error)]
@@ -93,8 +94,9 @@ pub struct Body {
     gravity: i32,
     step: i32,
     slope: i32,
-    rest: i16,
-    kind: i16,
+    lift: i32,
+    rest: i32,
+    kind: i32,
 }
 
 impl Body {
@@ -115,6 +117,7 @@ impl Body {
             gravity: 0,
             step: 0,
             slope: 0,
+            lift: 0,
             rest: 0,
             kind: SPHERE,
         }
@@ -163,12 +166,19 @@ impl Body {
     pub fn is_supported(self) -> bool {
         self.kind == ON_STEP_EDGE || (self.kind != UNSUPPORTED && self.normal != [0; 3])
     }
+    /// Height above ordinary capsule clearance in position units.
+    pub fn path_lift(self) -> i32 {
+        self.lift
+    }
     /// The load-bearing surface, including the paving behind a kerb.
     pub fn tread(self) -> Option<u64> {
         self.is_supported().then_some(self.tread)
     }
     /// Physical contact passing the normal test, independent of walking support.
     pub fn ground(self) -> Option<Ground> {
+        if self.lift > 0 {
+            return None;
+        }
         (self.normal != [0; 3]).then(|| Ground {
             body: self.support,
             normal: self.normal.map(|a| a as f64 / NORMAL),

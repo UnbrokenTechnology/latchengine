@@ -74,15 +74,22 @@ fn course(name: &str, hidden: bool) -> Course {
                 let y = rise * ((i + 1) as f64).clamp(0., 10.);
                 let tilted = hidden && (-1..9).contains(&i);
                 let pitch = if tilted { rise.atan2(depth) } else { 0. };
+                // Place the upper face through the leading edges of the
+                // overlapping treads. Rotate about the radial axis.
+                let offset = if tilted {
+                    (depth - 0.36) / 2. + 0.02 * pitch.sin()
+                } else {
+                    0.
+                };
                 let orientation = latch_core::glam::DQuat::from_rotation_y(-t)
                     * latch_core::glam::DQuat::from_rotation_z(pitch);
                 let (z, yaw, x) = orientation.to_euler(latch_core::glam::EulerRot::ZYX);
                 boxes.push(
                     LevelBox::metres(
                         [
-                            r * t.sin(),
-                            y - 0.02 + if tilted { rise / 2. } else { 0. },
-                            r * (1. - t.cos()),
+                            r * t.sin() + offset * t.cos(),
+                            y - 0.02 * pitch.cos() + if tilted { rise / 2. } else { 0. },
+                            r * (1. - t.cos()) + offset * t.sin(),
                         ],
                         [
                             if tilted {
@@ -107,7 +114,7 @@ fn course(name: &str, hidden: bool) -> Course {
             boxes.push(slab(-4., 0., 0., 0., 1.4));
             if hidden {
                 boxes.push(ramp(-depth, 4. * depth, 0., 1., 0., 1.4));
-                boxes.push(ramp(-depth, 4. * depth, 2., -1., 2., 1.4));
+                boxes.push(ramp(depth, 6. * depth, 2., -1., 2., 1.4));
             } else {
                 for i in 0..5 {
                     let x = i as f64 * depth;
@@ -122,7 +129,7 @@ fn course(name: &str, hidden: bool) -> Course {
                 1.,
                 3.4,
             ));
-            boxes.push(slab(-4., if hidden { -depth } else { 0. }, 2., 2., 1.4));
+            boxes.push(slab(-4., if hidden { depth } else { 0. }, 2., 2., 1.4));
             route.extend([[2., 0.], [2., 2.], [-0.65, 2.]]);
         }
         _ => {
@@ -290,6 +297,8 @@ fn traces() {
                         let raw = b.ground().is_some();
                         let kind = if supported.is_none() {
                             "air"
+                        } else if b.path_lift() > 0 {
+                            "path"
                         } else if raw {
                             "floor"
                         } else {
@@ -345,4 +354,70 @@ fn cost() {
             std::hint::black_box(&states);
         }
     }
+}
+
+#[test]
+fn path_uses_copies_and_releases_on_jump_or_edit() {
+    let c = course("20-25", false);
+    let full = index(&c.boxes);
+    let scene = Scene::new(&full);
+    let part = |parity| {
+        Index::new(
+            c.boxes
+                .iter()
+                .enumerate()
+                .rev()
+                .filter(|(i, _)| i % 2 == parity)
+                .map(|(i, b)| Solid::new(i as u64, *b)),
+        )
+    };
+    let even = part(0);
+    let odd = part(1);
+    let empty = Index::default();
+    let (mut p, commands) = route(&c, "up", 6.);
+    let mut b = Body::capsule(0.3, 1.8).unwrap();
+    let mut path_ticks = 0;
+    for v in commands {
+        let m = scene.advance(p, v, b);
+        for split in [
+            Scene::new(&even).with_copies(&odd),
+            Scene::new(&odd).with_copies(&even),
+        ] {
+            assert_eq!(m, split.advance(p, v, b));
+        }
+        assert!(m.body.is_supported());
+        if m.body.path_lift() > 0 {
+            path_ticks += 1;
+            assert!(m.body.path_lift() <= 6000);
+            let stopped = scene.advance(m.position, Velocity::default(), m.body);
+            assert_eq!(m.position, stopped.position);
+            let jump = scene.advance(m.position, Velocity::new(0, 5000, 0), m.body);
+            assert!(!jump.body.is_supported());
+            assert_eq!(jump.position.y, m.position.y + 4749);
+            let lost = Scene::new(&empty).advance(m.position, Velocity::default(), m.body);
+            assert_eq!(lost.position.y, m.position.y - 251);
+            assert!(!lost.body.is_supported());
+        }
+        p = m.position;
+        b = m.body;
+    }
+    assert!(path_ticks > 0);
+}
+
+#[test]
+fn a_low_ceiling_rejects_early_lift() {
+    let mut c = course("20-25", false);
+    let (start, _) = route(&c, "up", 3.);
+    let b = Body::capsule(0.3, 1.8).unwrap();
+    let run = |boxes: &[LevelBox]| {
+        let world = index(boxes);
+        let scene = Scene::new(&world);
+        let first = scene.advance(start, Velocity::default(), b);
+        scene.advance(first.position, Velocity::new(35000, 0, 0), first.body)
+    };
+    assert!(run(&c.boxes).body.path_lift() > 0);
+    c.boxes.push(slab(-1., -0.2, 1.85, 0., 2.));
+    let low = run(&c.boxes);
+    assert_eq!(low.body.path_lift(), 0);
+    assert_eq!(low.position.y, 90000);
 }

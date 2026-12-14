@@ -92,3 +92,11 @@ Send the same authored integer components to each server. All motion state, incl
 ## References
 
 [PhysX capsule and box contacts](https://github.com/NVIDIAGameWorks/PhysX/blob/4.1/physx/source/geomutils/src/contact/GuContactCapsuleBox.cpp) distinguish segment distance from penetration. [Box2D collision](https://box2d.org/documentation/md_collision.html) explains spurious internal edge normals. [Rapier character controllers](https://rapier.rs/docs/user_guides/rust/character_controller/) cover step clearance and ground snapping. [Godot CharacterBody3D](https://docs.godotengine.org/en/stable/classes/class_characterbody3d.html) describes slope limits, floor normals and stopping on slopes.
+
+## Experimental automatic path
+
+This branch tries an extra rise before a regular sequence of edges. It is a comparison against ordinary support, with no authored markers. The path is optional by geometry. It requires three adjacent matching horizontal rectangles of equal width and depth with a uniform rise. The short local axis gives the run direction. The body checks owned and copied solids together within six radii horizontally and three step heights vertically around its foot. Supply this additional neighbourhood at borders. Ambiguous runs and more than 24 candidates disable prediction.
+
+For an edge at height H, horizontal position s relative to it (negative on approach), capsule radius R and grade k, the tangent height of the foot is H + ks + R(√(1 + k²) − 1). The grade here is 1.1 times the mean grade, allowing a return to the physical arc. Use this bound only before tangency. Limit the rise above ordinary clearance to just under 6 cm, taper toward the sides and require a clear vertical sweep. Each move verifies the previous lower pose, the ordinary move between lower poses and the new lift. This piecewise path does not guarantee that a straight interpolating chord clears the boxes.
+
+The integer path lift travels with the body. Ground contact is absent while lifted, and the ordinary support underneath supplies the tread. A jump starts at the lifted position. A standing turn keeps its current height. The experiment misses the 35% reduction target on a 30° approach to the 20/25 cm flight at 6 m/s. Treat it as an experiment.
