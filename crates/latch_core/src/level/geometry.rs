@@ -1,0 +1,177 @@
+//! Exact nearest points on a vertical segment and an oriented box. All
+//! distances are in native position units. A sphere is a zero length segment.
+use super::{point, LevelBox, NORMAL};
+use crate::Key;
+use glam::{DMat3, DQuat, DVec3};
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Bounds {
+    pub lo: DVec3,
+    pub hi: DVec3,
+}
+impl Bounds {
+    pub fn overlaps(self, b: Self) -> bool {
+        self.lo.cmple(b.hi).all() && self.hi.cmpge(b.lo).all()
+    }
+    pub fn include(self, b: Self) -> Self {
+        Self {
+            lo: self.lo.min(b.lo),
+            hi: self.hi.max(b.hi),
+        }
+    }
+}
+
+pub(super) struct Solid {
+    pub key: Key,
+    pub bounds: Bounds,
+    center: DVec3,
+    axes: DMat3,
+    half: DVec3,
+}
+#[derive(Clone, Copy)]
+pub(super) struct Contact {
+    pub key: Key,
+    pub gap: f64,
+    pub normal: DVec3,
+}
+
+impl Solid {
+    pub fn new(key: Key, b: LevelBox) -> Self {
+        let center = point(b.center);
+        let half = point(b.size) * 0.5;
+        let rotation = DQuat::from_array(b.rotation.map(|a| a as f64 / NORMAL)).normalize();
+        let axes = DMat3::from_quat(rotation);
+        let span =
+            axes.x_axis.abs() * half.x + axes.y_axis.abs() * half.y + axes.z_axis.abs() * half.z;
+        Self {
+            key,
+            bounds: Bounds {
+                lo: center - span,
+                hi: center + span,
+            },
+            center,
+            axes,
+            half,
+        }
+    }
+
+    pub fn contact(&self, position: DVec3, segment: f64, radius: f64) -> Contact {
+        let local = self.axes.transpose();
+        let p = local * (position - self.center);
+        let up = local.y_axis;
+        let delta = closest(p, up, segment, self.half);
+        let length = delta.length();
+        if length > 1e-7 {
+            return Contact {
+                key: self.key,
+                gap: length - radius,
+                normal: self.axes * (delta / length),
+            };
+        }
+        // The axis itself intersects the box. The box extruded along the
+        // segment has face normals from box faces and edge × segment.
+        let mut result = Contact {
+            key: self.key,
+            gap: f64::NEG_INFINITY,
+            normal: DVec3::ZERO,
+        };
+        for a in [DVec3::Y, DVec3::X, DVec3::Z] {
+            for n in [a, a.cross(up).normalize_or_zero()] {
+                if n == DVec3::ZERO {
+                    continue;
+                }
+                let d = p.dot(n);
+                let gap = d.abs() - self.half.dot(n.abs()) - segment * up.dot(n).abs() - radius;
+                if gap > result.gap {
+                    result.gap = gap;
+                    result.normal = self.axes * if d < 0. { -n } else { n };
+                }
+            }
+        }
+        result
+    }
+
+    // Each closest point defines a separating plane. The whole box lies
+    // behind it, so even a thin box cannot be skipped by this advance.
+    pub fn cast(&self, p: DVec3, step: DVec3, segment: f64, radius: f64) -> Option<(f64, Contact)> {
+        // A shared face plane still separates a mover skimming a flush
+        // join from the entire next tile. Reject it before iterating toward
+        // its rounded edge, where a near-tangent normal can lift the mover.
+        let local = self.axes.transpose();
+        let from = local * (p - self.center);
+        let travel = local * step;
+        let extent = self.half + local.y_axis.abs() * segment + DVec3::splat(radius);
+        for i in 0..3 {
+            if from[i].abs() >= extent[i] - 1e-7 && from[i].signum() * travel[i] >= -1e-8 {
+                return None;
+            }
+        }
+        let mut t = 0.;
+        for _ in 0..48 {
+            let c = self.contact(p + step * t, segment, radius);
+            let closing = -step.dot(c.normal);
+            if closing <= 1e-8 {
+                return None;
+            }
+            if c.gap <= 1e-6 {
+                return Some((t, c));
+            }
+            t += c.gap / closing;
+            if t > 1. + 1e-10 {
+                return None;
+            }
+            t = t.min(1.);
+        }
+        // Conservative stop at the last safe point on grazing approaches.
+        Some((t, self.contact(p + step * t, segment, radius)))
+    }
+}
+
+fn closest(p: DVec3, u: DVec3, h: f64, b: DVec3) -> DVec3 {
+    let delta = |v: DVec3| v - v.clamp(-b, b);
+    if h == 0. {
+        return delta(p);
+    }
+    if u == DVec3::Y {
+        let v = p - DVec3::Y * p.y.clamp(-h, h);
+        return delta(v);
+    }
+    // Distance squared is a quadratic between crossings of the six face
+    // planes. Minimize it on every interval, including its endpoints.
+    let mut cuts = [-h; 8];
+    let mut count = 1;
+    for i in 0..3 {
+        if u[i] == 0. {
+            continue;
+        }
+        for face in [-b[i], b[i]] {
+            let t = (face - p[i]) / u[i];
+            if t > -h && t < h {
+                cuts[count] = t;
+                count += 1;
+            }
+        }
+    }
+    cuts[count] = h;
+    cuts[..=count].sort_unstable_by(f64::total_cmp);
+    let mut best = delta(p - u * h);
+    for pair in cuts[..=count].windows(2) {
+        let mid = (pair[0] + pair[1]) * 0.5;
+        let d = delta(p + u * mid);
+        if d == DVec3::ZERO {
+            return d;
+        }
+        let slope = DVec3::select(d.cmpne(DVec3::ZERO), u, DVec3::ZERO);
+        let denom = slope.length_squared();
+        let t = if denom == 0. {
+            mid
+        } else {
+            (mid - d.dot(slope) / denom).clamp(pair[0], pair[1])
+        };
+        let candidate = delta(p + u * t);
+        if candidate.length_squared() < best.length_squared() {
+            best = candidate;
+        }
+    }
+    best
+}

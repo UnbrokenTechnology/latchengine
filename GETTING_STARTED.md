@@ -50,6 +50,10 @@ Both sticks have a radial 18% dead zone. Movement is resolved against camera yaw
 
 Use `let recording = room.run_recorded()?;` to keep the records in memory until the window closes. For a fresh copy of the same room, keep the key returned by `let player = room.walking_player(0x60f4cb)?;`. Queue each record with `room.game.inputs_at(tick)?.set(player, actions);` starting at tick zero. Queued records take priority over devices. Call `room.game.step()?` per tick without a display, or `room.replay_windowed(recording.len())?` for a bounded window replay.
 
+## Walk on a solid level
+
+See [solid levels](docs/solid-level.md) for boxes, ramps, spheres and upright capsules. Run `cargo run --release -p latch_core --example solid_level` to follow a character across two floor tiles, up a ramp and onto a lower platform without a window.
+
 ## Drive the host yourself
 
 Use `latch_core` directly for a display-free dependency. Call `game.step()?` for one tick or feed elapsed time once per frame to `game.advance(elapsed)?`. The first tick is zero. A local frame accepts up to 192 ms of total backlog, enough to recover a short hitch in three batches of four ticks. It runs at most four ticks and carries up to eight forward. Additional wall time counts as a pause. Tick IDs and queued inputs stay intact. A network client would need to resync with its authority after a long pause. The interpolation fraction stays between zero and one.
