@@ -10,7 +10,7 @@ use winit::{
 };
 
 pub(crate) fn launch(
-    client: Client,
+    mut client: Client,
     limit: Option<usize>,
     cadence: Option<u32>,
 ) -> Result<Vec<u64>> {
@@ -23,6 +23,7 @@ pub(crate) fn launch(
     } else {
         None
     };
+    client.cues.open();
     let start_tick = client.game.next_tick();
     let mut app = App {
         pads,

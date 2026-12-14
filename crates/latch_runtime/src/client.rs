@@ -8,6 +8,7 @@ pub struct Client {
     pub sources: Sources,
     pub devices: Devices,
     pub scene: Scene,
+    pub cues: crate::Cues,
     pub title: String,
 }
 impl Client {
@@ -17,6 +18,7 @@ impl Client {
             scene,
             sources: Sources::default(),
             devices: Devices::default(),
+            cues: Default::default(),
             title: "Latch".into(),
         }
     }
@@ -41,6 +43,7 @@ impl Client {
             || self.devices.publish(heading),
             |id, state| {
                 self.scene.capture(state);
+                self.cues.present(state, &mut self.scene);
                 observe(id, state);
             },
         )?;

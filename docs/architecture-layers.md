@@ -4,6 +4,7 @@
 
 ```
 game or demo → runtime (desktop client, local bindings, Room)
+                     → audio (device and mixer)
                      → render (read-only view) → core
                      → services (sources, wire format) → core
 headless game        → services → core (clock, tick inputs, ECS, schedule, character, level)
@@ -20,6 +21,12 @@ A **queue of commands** fits several ordered casts in a tick. It also needs orde
 Sources read the same pre-tick state. One source owns each (actor, intent type). Possession replaces it at the next boundary, including scheduled changes during catch-up. Scheduled changes apply after immediate ones. The last assignment for that tick wins. Unassigned walkers start idle. Release, timeline gaps and missing packets mean neutral, never repeat last tick. An explicit queued component overrides the source for that tick. Record resolved values, including neutral and overrides. Replay after restore uses those values without sampling devices or AI again. AI callbacks must be pure functions of actor, tick, immutable configuration and simulation state. Put evolving memory in the simulation. Prediction may recompute deterministic AI from corrected state. Live source assignments are host policy outside the core snapshot.
 
 Jump requests takeoff once. A separate sustain goal asks for continued ascent. A short tap requests only takeoff. Sustain alone cannot trigger another jump. Core owns the three-byte goal and [character motor](../crates/latch_core/src/character.rs). Services implements the source and wire traits. The motor reads the last completed contact, applies acceleration and consumes at most one request. JumpState stores grace, buffer, takeoff latch and air jumps used in the actor snapshot and hash. The level pass sweeps the resulting velocity and resolves gravity and support. The optional return rule precedes both. No source implements physics.
+
+## Facts and responses
+
+Intents ask for an action. Events report an outcome. Row systems update saved components for rewards and call `rows.emit(i, event)?`. Each tile collects locally. Successful ticks order events by key, stable kind, system declaration and call order. The tick, key, kind and zero-based occurrence identify a fact. `Simulation::events()` lasts one tick and clears on restore. A custom schedule puts `feedback::pickups()` and `feedback::returns()` before the return rule, controller and level movement. Use `controller_reporting_takeoff` when a custom rule knows whether it jumped.
+
+The client consumes each completed tick, including catch-up. Each session keeps at most 16,384 handled identities across restores. An unseen correction up to eight ticks late can play. Older facts and identities at or below the eviction boundary stay silent, even on a long rewind. A wrong prediction can leave a sound the listener already heard. Restore clears notices and refreshes labels from corrected state. A changed payload with the same identity cannot play again. Start a fresh client for an independent playback. Audio and text never authorize a reward.
 
 ## Actor lifetime
 
