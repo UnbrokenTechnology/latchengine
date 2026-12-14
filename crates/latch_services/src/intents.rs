@@ -1,6 +1,6 @@
 //! One resolved goal per actor, component and simulation tick.
 use latch_core::{
-    ecs::{Component, ComponentId},
+    ecs::{Component, ComponentId, Entity},
     scheduler::{SimError, Simulation, TickInputs},
     Game, Key,
 };
@@ -93,62 +93,175 @@ impl<T: WireIntent> Source<T> for Remote<T> {
     }
 }
 
-type Slot = (Key, ComponentId);
-type Producer = Box<dyn Fn(&Simulation, &mut TickInputs)>;
-type Recorder = Box<dyn Fn(u64, &Simulation)>;
-/// Source identity stays outside simulated state. All assignments take effect
-/// before sampling. Scheduled changes win over immediate changes at that tick.
+/// A slot starts waiting. Once it sees an owned actor, the generation is
+/// part of its identity, even if a replacement gets the same key this tick.
+#[derive(Clone)]
+struct Slot<T> {
+    owner: Option<Entity>,
+    current: Option<Rc<dyn Source<T>>>,
+    scheduled: BTreeMap<u64, Rc<dyn Source<T>>>,
+    tape: Option<Recording<T>>,
+    sampled: Option<T>,
+}
+
+// Erase only the intent type at the map boundary. A slot owns *all* of
+// its callbacks so removing one entry drops even distant future changes.
+trait Route: std::any::Any {
+    fn copy_route(&self) -> Box<dyn Route>;
+    fn bind(&mut self, entity: Option<Entity>);
+    fn sample(&mut self, key: Key, state: &Simulation, inputs: &mut TickInputs) -> bool;
+    fn finish(&mut self, key: Key, tick: u64, state: &Simulation) -> bool;
+}
+impl<T: Intent> Route for Slot<T> {
+    fn copy_route(&self) -> Box<dyn Route> {
+        Box::new(self.clone())
+    }
+    fn bind(&mut self, entity: Option<Entity>) {
+        self.owner = entity;
+    }
+    fn sample(&mut self, key: Key, state: &Simulation, inputs: &mut TickInputs) -> bool {
+        let Some(entity) = state.local_entity(key) else {
+            return self.owner.is_none();
+        };
+        if *self.owner.get_or_insert(entity) != entity {
+            return false;
+        }
+        // A change that came due before the first spawn applies on arrival.
+        while self
+            .scheduled
+            .first_key_value()
+            .is_some_and(|(&at, _)| at <= state.tick_number())
+        {
+            self.current = self.scheduled.pop_first().map(|(_, source)| source);
+        }
+        self.sampled = None;
+        inputs.set_if_absent(key, || {
+            let goal = self
+                .current
+                .as_ref()
+                .map_or_else(T::default, |s| s.intent(key, state));
+            if self.tape.is_some() {
+                self.sampled = Some(goal);
+            }
+            goal
+        });
+        true
+    }
+    fn finish(&mut self, key: Key, tick: u64, state: &Simulation) -> bool {
+        let entity = state.local_entity(key);
+        if self.owner.is_none() {
+            // A spawn command runs after systems. Its first input is next tick.
+            self.owner = entity;
+            return true;
+        }
+        let alive = self.owner == entity;
+        if let Some(tape) = &self.tape {
+            // Keep the final source decision even when the actor died. An
+            // explicit core override can be observed only on a surviving row.
+            let goal = self
+                .sampled
+                .take()
+                .or_else(|| if alive { state.get::<T>(key) } else { None });
+            if let Some(goal) = goal {
+                tape.0.borrow_mut().set(tick, goal);
+            }
+        }
+        alive
+    }
+}
+
+/// In-process rollback point. Retaining it keeps the captured callbacks
+/// alive. It does not rewind device, packet or other external state.
+pub struct Checkpoint {
+    snapshot: latch_core::scheduler::Snapshot,
+    routes: Routes,
+}
+
+type Routes = BTreeMap<(Key, ComponentId), Box<dyn Route>>;
+fn copy_routes(routes: &Routes) -> Routes {
+    routes
+        .iter()
+        .map(|(&id, slot)| (id, slot.copy_route()))
+        .collect()
+}
+
+/// One live or waiting slot per actor and intent type. Scheduled changes
+/// win over immediate assignments at the same boundary.
 #[derive(Default)]
 pub struct Sources {
-    active: BTreeMap<Slot, Producer>,
-    pending: BTreeMap<u64, BTreeMap<Slot, Producer>>,
-    recorders: BTreeMap<Slot, Recorder>,
-}
-fn producer<T: Intent>(actor: Key, source: impl Source<T>) -> Producer {
-    Box::new(move |state, inputs| {
-        inputs.set_if_absent(actor, || source.intent(actor, state));
-    })
+    routes: Routes,
 }
 impl Sources {
+    fn slot<T: Intent>(&mut self, actor: Key) -> &mut Slot<T> {
+        let route = self.routes.entry((actor, T::id())).or_insert_with(|| {
+            Box::new(Slot::<T> {
+                owner: None,
+                current: None,
+                scheduled: BTreeMap::new(),
+                tape: None,
+                sampled: None,
+            })
+        });
+        (route.as_mut() as &mut dyn std::any::Any)
+            .downcast_mut()
+            .expect("component ID must identify one intent type")
+    }
+    /// Live and pre-spawn slots, excluding any explicitly retained checkpoints.
+    pub fn slot_count(&self) -> usize {
+        self.routes.len()
+    }
+
+    /// Cancel a reservation or forget all assignments and recorders for a key.
+    /// Use release instead to keep writing neutral goals to a live actor.
+    pub fn forget(&mut self, actor: Key) {
+        self.routes.retain(|(key, _), _| *key != actor);
+    }
+
+    pub fn save(&self, game: &Game) -> Checkpoint {
+        Checkpoint {
+            snapshot: game.simulation().save(),
+            routes: copy_routes(&self.routes),
+        }
+    }
+    pub fn restore(&mut self, game: &mut Game, saved: &Checkpoint) -> Result<(), SimError> {
+        game.restore(&saved.snapshot)?;
+        self.routes = copy_routes(&saved.routes);
+        // Restoring rebuilds local handles. Match by key only at this boundary.
+        for (&(actor, _), slot) in &mut self.routes {
+            slot.bind(game.simulation().local_entity(actor));
+        }
+        Ok(())
+    }
+
     pub fn possess<T: Intent>(&mut self, actor: Key, source: impl Source<T>) {
-        self.active
-            .insert((actor, T::id()), producer(actor, source));
+        self.slot::<T>(actor).current = Some(Rc::new(source));
     }
-    fn register<T: Intent>(&mut self, actor: Key) {
-        self.active
-            .entry((actor, T::id()))
-            .or_insert_with(|| producer(actor, ai(|_, _| T::default())));
-    }
-    /// At an absolute tick, replace the active source. Until the first
-    /// assignment a scheduled slot receives the neutral goal.
     pub fn possess_at<T: Intent>(&mut self, tick: u64, actor: Key, source: impl Source<T>) {
-        self.register::<T>(actor);
-        self.pending
-            .entry(tick)
-            .or_default()
-            .insert((actor, T::id()), producer(actor, source));
+        self.slot::<T>(actor)
+            .scheduled
+            .insert(tick, Rc::new(source));
     }
-    /// Drop the current source. Keep sending neutral goals until repossessed.
     pub fn release<T: Intent>(&mut self, actor: Key) {
-        self.possess(actor, ai(|_, _| T::default()));
+        self.slot::<T>(actor).current = None;
     }
-    /// Keep a handle after the client takes ownership of the game.
     pub fn record<T: Intent>(&mut self, actor: Key) -> Recording<T> {
-        self.register::<T>(actor);
-        let tape = Recording::<T>::default();
-        let writer = tape.clone();
-        self.recorders.insert(
-            (actor, T::id()),
-            Box::new(move |id, state| {
-                if let Some(goal) = state.get::<T>(actor) {
-                    writer.0.borrow_mut().set(id, goal);
-                }
-            }),
-        );
+        let tape = Recording::default();
+        self.slot::<T>(actor).tape = Some(tape.clone());
         tape
     }
     pub fn stop_recording<T: Intent>(&mut self, actor: Key) {
-        self.recorders.remove(&(actor, T::id()));
+        if self.routes.contains_key(&(actor, T::id())) {
+            self.slot::<T>(actor).tape = None;
+        }
+    }
+
+    fn sample(&mut self, state: &Simulation, inputs: &mut TickInputs) {
+        self.routes
+            .retain(|&(actor, _), slot| slot.sample(actor, state, inputs));
+    }
+    fn finish(&mut self, tick: u64, state: &Simulation) {
+        self.routes
+            .retain(|&(actor, _), slot| slot.finish(actor, tick, state));
     }
 
     /// Publish local samples once per actual tick, including catch-up ticks.
@@ -159,49 +272,25 @@ impl Sources {
         mut publish: impl FnMut(),
         mut observe: impl FnMut(u64, &Simulation),
     ) -> Result<(), SimError> {
-        let Self {
-            active,
-            pending,
-            recorders,
-        } = self;
+        // Game calls the two hooks sequentially for each step.
+        let routes = RefCell::new(self);
         game.advance_with_input(
             elapsed,
             |state, inputs| {
                 publish();
-                Self::sample(active, pending, state, inputs);
+                routes.borrow_mut().sample(state, inputs);
             },
             |id, state| {
-                Self::capture(recorders, id, state);
+                routes.borrow_mut().finish(id, state);
                 observe(id, state);
             },
         )?;
         Ok(())
     }
-    fn sample(
-        active: &mut BTreeMap<Slot, Producer>,
-        pending: &mut BTreeMap<u64, BTreeMap<Slot, Producer>>,
-        state: &Simulation,
-        inputs: &mut TickInputs,
-    ) {
-        if let Some(changes) = pending.remove(&state.tick_number()) {
-            active.extend(changes);
-        }
-        for produce in active.values() {
-            produce(state, inputs);
-        }
-    }
-    fn capture(recorders: &BTreeMap<Slot, Recorder>, id: u64, state: &Simulation) {
-        for record in recorders.values() {
-            record(id, state);
-        }
-    }
-    /// Same boundaries as the desktop client, without a view or device.
     pub fn step(&mut self, game: &mut Game) -> Result<(), SimError> {
         let id = game.next_tick();
-        game.step_with(|state, inputs| {
-            Self::sample(&mut self.active, &mut self.pending, state, inputs)
-        })?;
-        Self::capture(&self.recorders, id, game.simulation());
+        game.step_with(|state, inputs| self.sample(state, inputs))?;
+        self.finish(id, game.simulation());
         Ok(())
     }
 }
