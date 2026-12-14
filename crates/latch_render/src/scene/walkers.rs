@@ -1,6 +1,6 @@
 use super::*;
 use crate::walking::{Event, Pose, Terrain, Travel, Walker};
-use latch_core::{Body, LevelBox, Velocity};
+use latch_core::{Body, LevelBox};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -17,7 +17,9 @@ struct Track {
     actor: Walker,
     entity: Option<Entity>,
     tick: Option<u64>,
-    half: f64,
+    height: f64,
+    shift: [f32; 2],
+    returning: bool,
     colour: Option<u32>,
     bottom: Option<DVec3>,
 }
@@ -87,9 +89,10 @@ impl Scene {
                 continue;
             };
             let entity = state.local_entity(key);
-            let (radius, half) = body.dimensions();
+            let (_, half) = body.dimensions();
             let bottom = xyz(pos) - DVec3::Y * half;
-            let warp = t.entity != entity
+            let warp = t.returning
+                || t.entity != entity
                 || edited
                 || self.teleports.contains(&key)
                 || t.bottom.is_some_and(|p| p.distance(bottom) > 0.6);
@@ -97,21 +100,38 @@ impl Scene {
                 Travel::Warp
             } else if reset {
                 Travel::Correction
-            } else if body.ground().is_some() {
+            } else if body.is_supported() {
                 Travel::Supported
-            } else if state.get::<Velocity>(key).is_some_and(|v| v.y != 0) || radius == half {
-                Travel::Air
             } else {
-                Travel::Uncertain
+                Travel::Air
             };
+            t.returning = state
+                .get::<FallReturn>(key)
+                .is_some_and(|rule| rule.pending(pos));
             t.entity = entity;
-            t.half = half;
             t.bottom = Some(bottom);
             if let Some(event) = t.actor.advance(&w.terrain, bottom, travel) {
                 if !replay {
                     w.events.push((key, event));
                 }
             }
+            let exact = xyz(pos).y;
+            let frame = t.actor.current();
+            let (height, body_y) = if body.is_supported() && !warp {
+                (
+                    (self.supported_height)(frame.eye_base.y + half, exact),
+                    (self.supported_height)(frame.body_base.y + half, exact),
+                )
+            } else {
+                (exact, exact)
+            };
+            t.height = height;
+            let shift = (body_y - height) as f32;
+            t.shift = if reset || warp {
+                [shift; 2]
+            } else {
+                [t.shift[1], shift]
+            };
         }
         // A game which never consumes sounds still has bounded storage.
         if w.events.len() > w.tracks.len() * 16 {
@@ -121,17 +141,17 @@ impl Scene {
 }
 
 impl Walkers {
-    pub(super) fn apply(&self, key: Key, motion: &mut Motion, eye: bool) -> bool {
+    pub(super) fn height(&self, key: Key) -> Option<f64> {
+        self.tracks
+            .get(&key)
+            .filter(|t| t.entity.is_some())
+            .map(|t| t.height)
+    }
+    pub(super) fn shift(&self, key: Key, alpha: f32) -> f32 {
         let Some(t) = self.tracks.get(&key).filter(|t| t.entity.is_some()) else {
-            return false;
+            return 0.;
         };
-        let [a, b] = t
-            .actor
-            .endpoints()
-            .map(|f| t.half + if eye { f.eye_base.y } else { f.body_base.y });
-        motion.previous.y = a;
-        motion.current.y = b;
-        true
+        t.shift[0] + alpha * (t.shift[1] - t.shift[0])
     }
     pub(super) fn draw(&self, alpha: f64, mut draw: impl FnMut(Vec3, Quat, Shape)) {
         for track in self.tracks.values().filter(|t| t.entity.is_some()) {

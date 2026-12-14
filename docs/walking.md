@@ -1,6 +1,6 @@
 # Walking over steps
 
-A client scene follows the real level boxes. Attach a shape to a moving capsule and the camera takes the height of the stair edges while the shape shifts a little with each step. Use `scene.weight_shift(key, false)` to disable the shift and synthetic beats. No markers on the stairs are required.
+The Room preset uses the figure automatically with `room.walking_player(colour)?`. A client scene follows the real level boxes. Attach a shape to a moving capsule and the camera takes the height of the stair edges while the shape shifts a little with each step. Use `scene.weight_shift(key, false)` to disable the shift and synthetic beats. No markers on the stairs are required.
 
 To use the default walking figure instead, give it the length from hip to ankle, in metres, and a shirt colour. The actor already has a [Body and Position](solid-level.md). Register it once.
 
@@ -15,6 +15,8 @@ game.advance_with(elapsed, |_, state| scene.capture(state))?;
 Repeat the last line each frame, including intermediate ticks. The runtime already captures when it owns the scene. Call `scene.mark_teleport(player)` before a warp. Sample `scene.walking_pose(player, alpha)` for custom art. The built-in figure uses a capsule torso, head, visor, two articulated legs and shoes. It faces travel. Its feet alternate on the actual treads. At speed it skips treads and may have both feet airborne.
 
 Consume `scene.footfalls()` after capture. A contact contains the foot index and the sole centre in world metres. A missed plant means the pose could not reach a supported landing. A real landing has its own event. Use these for sound, dust or diagnostics. The queue is bounded to 16 events per tracked actor in aggregate. Restores drop queued events and suppress replay up to the last observed tick. Gameplay rules must run independently of this queue. See [the layer boundary](architecture-layers.md).
+
+The existing `Scene::supported_height` callback still accepts two metres and returns metres. Its first argument now holds the client proposal instead of the previous physical height. Its second argument remains the exact physical centre. The default accepts the proposal. Use `|_, exact| exact` for the unfiltered camera and rigid attachments. The procedural leg solver operates on terrain independently. Explicit takeoff, fall and automatic return use the controller’s support and return facts.
 
 ## Building another view
 

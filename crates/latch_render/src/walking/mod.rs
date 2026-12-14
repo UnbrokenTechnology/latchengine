@@ -90,8 +90,8 @@ impl Walker {
             ..Self::default()
         })
     }
-    pub(crate) fn endpoints(&self) -> [Frame; 2] {
-        [self.previous, self.current]
+    pub(crate) fn current(&self) -> Frame {
+        self.current
     }
 
     pub fn frame(&self, terrain: &Terrain, alpha: f64) -> Frame {
