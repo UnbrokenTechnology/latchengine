@@ -30,6 +30,7 @@ pub struct Simulation {
     ghost_keys: KeyIndex,
     schedule: Schedule,
     tick: u64,
+    restores: u64,
     seed: u64,
     tile_bytes: usize,
     commands: Mutex<Vec<Command>>,
@@ -49,6 +50,7 @@ impl Simulation {
             ghost_keys: KeyIndex::default(),
             schedule,
             tick: 0,
+            restores: 0,
             seed,
             // A tile's working set: about one L1 data cache.
             tile_bytes: Memory::detect().l1.max(16 * 1024),
@@ -60,6 +62,11 @@ impl Simulation {
     /// Number of the next tick to compute.
     pub fn tick_number(&self) -> u64 {
         self.tick
+    }
+
+    /// Local history invalidation, excluded from snapshots and state hashes.
+    pub fn restore_count(&self) -> u64 {
+        self.restores
     }
 
     pub fn seed(&self) -> u64 {
@@ -172,6 +179,7 @@ impl Simulation {
         self.keys = keys;
         self.ghosts = World::with_page_budget(budget);
         self.ghost_keys.clear();
+        self.restores = self.restores.wrapping_add(1);
         self.tick = snapshot.tick;
         self.seed = snapshot.seed;
         Ok(())

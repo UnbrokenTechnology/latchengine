@@ -1,4 +1,4 @@
-//! One input recording, played through the desktop preview or without a display.
+//! Walk the station live or verify the original recording.
 use anyhow::{ensure, Result};
 mod first_room;
 use first_room::{room, PLAYER, TICKS};
@@ -24,7 +24,7 @@ fn headless() -> Result<Vec<u64>> {
 
 fn main() -> Result<()> {
     match std::env::args().nth(1).as_deref() {
-        None => room()?.run(),
+        None => first_room::playable()?.run(),
         Some("--headless") => headless().map(|_| ()),
         Some("--verify") => {
             let reference = headless()?;

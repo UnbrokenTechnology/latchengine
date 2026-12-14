@@ -41,6 +41,10 @@ impl TickInputs {
         self.values.insert((key, component), bytes.into());
     }
 
+    pub fn contains<T: Component>(&self, key: Key) -> bool {
+        self.values.contains_key(&(key, T::id()))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.values.is_empty()
     }
