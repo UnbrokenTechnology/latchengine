@@ -74,15 +74,22 @@ fn course(name: &str, hidden: bool) -> Course {
                 let y = rise * ((i + 1) as f64).clamp(0., 10.);
                 let tilted = hidden && (-1..9).contains(&i);
                 let pitch = if tilted { rise.atan2(depth) } else { 0. };
+                // Place the upper face through the leading edges of the
+                // overlapping treads. Rotate about the radial axis.
+                let offset = if tilted {
+                    (depth - 0.36) / 2. + 0.02 * pitch.sin()
+                } else {
+                    0.
+                };
                 let orientation = latch_core::glam::DQuat::from_rotation_y(-t)
                     * latch_core::glam::DQuat::from_rotation_z(pitch);
                 let (z, yaw, x) = orientation.to_euler(latch_core::glam::EulerRot::ZYX);
                 boxes.push(
                     LevelBox::metres(
                         [
-                            r * t.sin(),
-                            y - 0.02 + if tilted { rise / 2. } else { 0. },
-                            r * (1. - t.cos()),
+                            r * t.sin() + offset * t.cos(),
+                            y - 0.02 * pitch.cos() + if tilted { rise / 2. } else { 0. },
+                            r * (1. - t.cos()) + offset * t.sin(),
                         ],
                         [
                             if tilted {
@@ -107,7 +114,7 @@ fn course(name: &str, hidden: bool) -> Course {
             boxes.push(slab(-4., 0., 0., 0., 1.4));
             if hidden {
                 boxes.push(ramp(-depth, 4. * depth, 0., 1., 0., 1.4));
-                boxes.push(ramp(-depth, 4. * depth, 2., -1., 2., 1.4));
+                boxes.push(ramp(depth, 6. * depth, 2., -1., 2., 1.4));
             } else {
                 for i in 0..5 {
                     let x = i as f64 * depth;
@@ -122,7 +129,7 @@ fn course(name: &str, hidden: bool) -> Course {
                 1.,
                 3.4,
             ));
-            boxes.push(slab(-4., if hidden { -depth } else { 0. }, 2., 2., 1.4));
+            boxes.push(slab(-4., if hidden { depth } else { 0. }, 2., 2., 1.4));
             route.extend([[2., 0.], [2., 2.], [-0.65, 2.]]);
         }
         _ => {
