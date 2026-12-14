@@ -2,7 +2,7 @@
 use crate::{time::TICK_DURATION, Position, Velocity};
 
 pub const UNITS_PER_METRE: i32 = 100_000;
-const UNITS_PER_MPS: i32 =
+pub(crate) const UNITS_PER_MPS: i32 =
     (UNITS_PER_METRE as u128 * TICK_DURATION.as_nanos() / 1_000_000_000) as i32;
 
 #[derive(Debug, thiserror::Error)]

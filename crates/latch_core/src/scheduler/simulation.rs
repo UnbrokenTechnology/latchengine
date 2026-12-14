@@ -74,6 +74,8 @@ pub struct Simulation {
     seed: u64,
     tile_bytes: usize,
     commands: Mutex<Vec<Command>>,
+    pending: Mutex<Vec<crate::events::Occurred>>,
+    events: Vec<crate::events::Occurred>,
     swaps: Vec<(ArchetypeId, ComponentId)>,
 }
 
@@ -100,6 +102,8 @@ impl Simulation {
             // A tile's working set: about one L1 data cache.
             tile_bytes: Memory::detect().l1.max(16 * 1024),
             commands: Mutex::new(Vec::new()),
+            pending: Default::default(),
+            events: Vec::new(),
             swaps: Vec::new(),
         }
     }
@@ -208,6 +212,8 @@ impl Simulation {
     /// Compute one tick: set the inputs, run every stage, apply spawns and
     /// despawns, advance the tick number.
     pub fn tick(&mut self, inputs: &TickInputs) -> Result<(), SimError> {
+        self.events.clear();
+        self.pending.get_mut().unwrap().clear();
         self.apply_inputs(inputs)?;
         if let Some(axis) = self.plane {
             if !inputs.is_empty() {
@@ -226,8 +232,17 @@ impl Simulation {
             }
         }
         self.apply_commands()?;
+        let mut events = std::mem::take(self.pending.get_mut().unwrap());
+        crate::events::finish(&mut events, self);
+        *self.pending.get_mut().unwrap() = std::mem::replace(&mut self.events, events);
         self.tick += 1;
         Ok(())
+    }
+
+    /// Events of the most recent completed tick, in deterministic order.
+    /// Cleared on restore. Copy any needed values before the next tick.
+    pub fn events(&self) -> &[crate::events::Occurred] {
+        &self.events
     }
 
     /// Hash of every owned entity's state, independent of storage order;
@@ -266,6 +281,7 @@ impl Simulation {
         if let Some(axis) = self.plane {
             axis.project(&mut world);
         }
+        self.events.clear();
         self.restored_slots = world.allocated_slots();
         self.world = world;
         self.keys = keys;
@@ -379,6 +395,7 @@ impl Simulation {
             schedule,
             tile_bytes,
             commands,
+            pending,
             swaps,
             ..
         } = self;
@@ -406,6 +423,7 @@ impl Simulation {
                     keys: ghost_keys,
                 },
                 commands,
+                events: pending,
             };
             run_tiles(&shared, &items)?;
         }

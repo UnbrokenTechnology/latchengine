@@ -9,6 +9,8 @@
 pub mod character;
 pub mod collision;
 pub mod ecs;
+pub mod events;
+pub mod feedback;
 pub mod game;
 pub use game::{Game, Position, Velocity};
 pub use scheduler::Key;
