@@ -75,6 +75,10 @@ fn stop_turn_and_restore() {
                     }
                     let jump = scene.advance(at, Velocity::new(0, 5000, 0), b);
                     assert!(!jump.body.is_supported() && jump.velocity.y == 4749);
+                    let forward = scene.advance(at, Velocity::new(9600, 6000, 0), b);
+                    assert!(!forward.body.is_supported());
+                    assert_eq!(forward.velocity.y, 5749);
+                    assert_eq!(forward.position.y - at.y, 5749);
                 }
             }
         }

@@ -179,6 +179,17 @@ fn horizontal(v: V) -> V {
 fn tangent(across: V, n: V) -> V {
     across - UP * (across.dot(n) / n.y)
 }
+// A rising character already has its launch velocity. Resolve only the
+// remaining inward speed against a lip, without redirecting it upward.
+fn clear_lip(v: V, n: V) -> V {
+    let side = horizontal(n);
+    let closing = -v.dot(n);
+    if closing > 0. && side.length_squared() > 0. {
+        v + side * (closing / side.length_squared())
+    } else {
+        v
+    }
+}
 fn slide(v: V, n: V) -> V {
     v - n * v.dot(n).min(0.)
 }
@@ -346,6 +357,9 @@ impl<'a> Scene<'a> {
                 // Keep the controller's horizontal speed on changing grades.
                 v = horizontal(v);
                 delta = tangent(horizontal(delta), n);
+            } else if character && v.y > 0. && n.y >= 0. {
+                v = clear_lip(v, n);
+                delta = clear_lip(delta, n);
             } else if walking && n.y >= 0. && !walkable {
                 let side = horizontal(n).normalize_or_zero();
                 delta = slide(delta, side);
