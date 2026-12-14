@@ -52,7 +52,6 @@ pub(crate) struct Wish {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PlaceWishes {
     /// First contact time and remaining penetration along the normal.
-    /// First contact time and remaining penetration along the normal.
     pub contact: Option<(f32, f32)>,
     /// Moves the start out of an overlap.
     pub start: Option<Wish>,
