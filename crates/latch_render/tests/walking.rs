@@ -234,3 +234,209 @@ fn plain_shape_settles_while_eye_stays_on_the_line() {
     assert!((f.body_base.y - 0.18).abs() < 1e-6);
     assert!((f.eye_base.y - 0.27).abs() < 1e-6);
 }
+
+#[test]
+fn moving_boxes_do_not_change_other_poses_or_contacts() {
+    fn trace(door_distance: Option<f64>) -> Vec<(latch_render::walking::Pose, usize)> {
+        let mut game = Game::new();
+        let mut scene = Scene::new(200., 20., 200.).unwrap();
+        let player = Key(20);
+        for (index, shape) in steps(0.).into_iter().enumerate() {
+            game.spawn_box(Key(index as u64), shape).unwrap();
+        }
+        let door = |tick: f64| {
+            LevelBox::metres(
+                [tick * 0.01, 1., door_distance.unwrap_or(80.)],
+                [0.3, 2., 0.2],
+            )
+            .unwrap()
+        };
+        game.spawn_box(Key(21), door(0.)).unwrap();
+        game.spawn_body(
+            player,
+            Position::metres(-0.9, 0.9, 0.).unwrap(),
+            Body::capsule(0.3, 1.8).unwrap(),
+        )
+        .unwrap();
+        scene.follow(player);
+        scene.walker(player, 0.91, 0).unwrap();
+        (0..260)
+            .map(|tick| {
+                if door_distance.is_some() {
+                    game.input(Key(21), door(tick as f64));
+                }
+                let mut velocity = Velocity::metres_per_second(
+                    if (108..145).contains(&tick) { 0. } else { 1.2 },
+                    0.,
+                    0.,
+                )
+                .unwrap();
+                velocity.y = game.get::<Velocity>(player).unwrap().y;
+                game.input(player, velocity);
+                game.step().unwrap();
+                scene.capture(game.simulation());
+                let pose = scene.walking_pose(player, 0.75).unwrap();
+                (pose, scene.footfalls().count())
+            })
+            .collect()
+    }
+    let reference = trace(None);
+    assert!(reference.iter().map(|sample| sample.1).sum::<usize>() > 6);
+    for distance in [80., 1.8] {
+        for (tick, (expected, actual)) in reference.iter().zip(trace(Some(distance))).enumerate() {
+            assert_eq!(*expected, actual, "tick {tick} at {distance}m");
+        }
+    }
+}
+
+#[test]
+fn sudden_stop_after_a_bound_stands_tall_on_both_soles() {
+    let terrain = Terrain::new(steps(0.));
+    for stop in [1.05, 1.2, 3.55] {
+        let mut walker = Walker::with_legs(0.91).unwrap();
+        for tick in -20..=70 {
+            let x = stop + 0.096 * tick.min(0) as f64;
+            let bottom = V::new(x, ((x / 0.3).floor() + 1.).clamp(0., 10.) * 0.18, 0.);
+            let event = walker.advance(&terrain, bottom, Travel::Supported);
+            if tick > 0 {
+                assert!(event.is_none());
+            }
+        }
+        let pose = walker.frame(&terrain, 1.).pose.unwrap();
+        for leg in pose.legs {
+            assert!(leg.planted, "{stop} {leg:?}");
+            assert!(leg.foot.with_y(0.).distance(leg.hip.with_y(0.)) < 0.13);
+            assert!((terrain.floor(leg.foot, 0.03, 0.03).unwrap() - leg.foot.y).abs() < 0.001);
+            assert!(leg.hip.distance(leg.foot + V::Y * 0.065 * pose.length) > 0.99 * pose.length);
+        }
+    }
+}
+
+#[test]
+fn stacked_flights_and_long_probes_choose_the_correct_storey() {
+    let mut boxes = steps(0.);
+    for index in 0..10 {
+        boxes.push(
+            LevelBox::metres(
+                [
+                    0.15 + 0.3 * index as f64,
+                    6.98 + 0.14 * (index + 1) as f64,
+                    0.,
+                ],
+                [0.3, 0.04, 2.],
+            )
+            .unwrap(),
+        );
+    }
+    boxes.push(LevelBox::metres([-1., 6.98, 0.], [2., 0.04, 2.]).unwrap());
+    let terrain = Terrain::new(boxes);
+    let point = V::new(1.35, 0.9, 0.);
+    assert!((terrain.flight(point).unwrap().rise - 0.18).abs() < 0.001);
+    assert!((terrain.flight(point.with_y(7.7)).unwrap().rise - 0.14).abs() < 0.001);
+    assert!((terrain.floor(point, 10., 0.).unwrap() - 7.7).abs() < 0.001);
+}
+
+#[test]
+fn split_level_stance_extends_only_the_lower_leg() {
+    let terrain = Terrain::new(steps(0.));
+    let mut walker = Walker::with_legs(0.91).unwrap();
+    let bottom = V::new(1.2, 0.9, 0.);
+    for _ in 0..60 {
+        walker.advance(&terrain, bottom, Travel::Supported);
+    }
+    let pose = walker.frame(&terrain, 1.).pose.unwrap();
+    let mut legs = pose.legs;
+    legs.sort_by(|a, b| a.foot.y.total_cmp(&b.foot.y));
+    let [lower, upper] = legs;
+    assert!(lower.planted && upper.planted);
+    assert!((upper.foot.y - lower.foot.y - 0.18).abs() < 0.001);
+    let extension = |leg: latch_render::walking::Leg| {
+        leg.hip.distance(leg.foot + V::Y * pose.ankle_height()) / pose.length
+    };
+    assert!(extension(lower) > 0.99 && extension(upper) < 0.85);
+}
+
+#[test]
+fn custom_figure_blends_in_and_drops_the_despawned_pose() {
+    use latch_core::{
+        ecs::EntityBuilder,
+        scheduler::{Schedule, Simulation, TickInputs},
+    };
+    use latch_render::scene::{Figure, Joint, Side};
+    let mut simulation = Simulation::new(Schedule::build(vec![]).unwrap(), 0);
+    let mut scene = Scene::new(100., 20., 100.).unwrap();
+    let key = Key(9);
+    let mut figure = Figure::default();
+    for side in [Side::Left, Side::Right] {
+        for joint in [Joint::Thigh(side), Joint::Shin(side)] {
+            figure.part(joint, (0., 0., 0.), Shape::capsule(0.08, 0.46, 0));
+        }
+    }
+    scene.figure(key, figure).unwrap();
+    simulation
+        .spawn(
+            key,
+            EntityBuilder::new()
+                .with(Position::default())
+                .with(Body::capsule(0.3, 1.8).unwrap()),
+        )
+        .unwrap();
+    scene.camera.distance = 40.;
+    scene.capture(&simulation);
+    let far = scene.walking_pose(key, 1.).unwrap();
+    assert!((far.length - 0.60).abs() < 0.00001);
+    assert!((far.ankle_height() - 0.08).abs() < 0.00001);
+    scene.camera.distance = 6.;
+    let mut previous = far;
+    for _ in 0..14 {
+        simulation.tick(&TickInputs::new()).unwrap();
+        scene.capture(&simulation);
+        let next = scene.walking_pose(key, 1.).unwrap();
+        assert!(next.hips.distance(previous.hips) < 0.02);
+        previous = next;
+    }
+    assert!(previous.hips.distance(far.hips) > 0.03);
+    simulation.despawn(key).unwrap();
+    simulation.tick(&TickInputs::new()).unwrap();
+    scene.capture(&simulation);
+    assert!(scene.walking_pose(key, 1.).is_none());
+}
+
+#[test]
+fn crossing_cache_boundaries_keeps_the_grade_and_replacing_support_eases() {
+    let flight = |lift: f64| {
+        let approach = LevelBox::metres([-1., lift - 0.02, 0.], [2., 0.04, 2.]).unwrap();
+        Terrain::new(std::iter::once(approach).chain((0..60).map(|index| {
+            LevelBox::metres(
+                [
+                    0.15 + 0.3 * index as f64,
+                    lift + 0.18 * (index + 1) as f64 - 0.02,
+                    0.,
+                ],
+                [0.3, 0.04, 2.],
+            )
+            .unwrap()
+        })))
+    };
+    let terrain = flight(0.);
+    let mut walker = Walker::default();
+    let mut bottom = V::ZERO;
+    for sample in 0..400 {
+        let x = 0.5 + sample as f64 * 0.04;
+        bottom = V::new(x, ((x / 0.3).floor() + 1.) * 0.18, 0.);
+        walker.advance(&terrain, bottom, Travel::Supported);
+        assert!(
+            (walker.frame(&terrain, 1.).eye_base.y - (x + 0.3) * 0.6).abs() < 0.0001,
+            "{x}"
+        );
+    }
+    let raised = flight(0.12);
+    let before = walker.frame(&terrain, 1.).eye_base.y;
+    bottom.y += 0.12;
+    walker.advance(&raised, bottom, Travel::Supported);
+    assert!((0.0..0.025).contains(&(walker.frame(&raised, 1.).eye_base.y - before)));
+    for _ in 0..35 {
+        walker.advance(&raised, bottom, Travel::Supported);
+    }
+    assert!((walker.frame(&raised, 1.).eye_base.y - before - 0.12).abs() < 0.0001);
+}

@@ -36,7 +36,6 @@ fn decorate(mut r: Client, k: Key) -> Result<Client> {
     r.game
         .spawn(keeper, runner().at(Position::metres(1.1, 0., -1.4)?)?)?;
     character(&mut r, keeper, 0x64e8ca)?;
-    r.scene.face_motion(keeper);
     r.sources.possess(
         keeper,
         ai(|actor, state| {
@@ -52,7 +51,6 @@ fn decorate(mut r: Client, k: Key) -> Result<Client> {
             goal
         }),
     );
-    r.scene.face_motion(k);
     character(&mut r, k, MANGO)?;
     Ok(r)
 }
@@ -89,50 +87,64 @@ pub fn route() -> Timeline<Locomotion> {
     route
 }
 
-fn character(r: &mut Client, k: Key, paint: u32) -> Result<()> {
-    let mut part = |(x, y, z): Point, s| r.attach(k, (x, y - 0.9, z), s);
-    part((0., 0.57, 0.), S::capsule(0.31, 0.77, 0x177b9a))?;
-    part((0., 0.63, -0.28), S::cuboid((0.48, 0.52, 0.26), INK))?;
-    part((0., 0.65, -0.42), S::cuboid((0.31, 0.17, 0.04), MANGO))?;
-    part((0., 0.81, 0.), S::cylinder(0.344, 0.14, CORAL))?;
-    part((0., 1.16, 0.), S::sphere(0.49, paint))?;
-    part(
-        (0., 1.15, 0.266),
+fn character(client: &mut Client, key: Key, paint: u32) -> Result<()> {
+    use latch_runtime::{Figure, Joint::*, Side};
+    let mut robot = Figure::default();
+    robot.hip_spacing(0.32);
+    robot.part(Pelvis, (0., 0.08, 0.), S::capsule(0.29, 0.67, 0x177b9a));
+    robot.part(Torso, (0., 0.10, -0.28), S::cuboid((0.48, 0.52, 0.26), INK));
+    robot.part(
+        Torso,
+        (0., 0.12, -0.42),
+        S::cuboid((0.31, 0.17, 0.04), MANGO),
+    );
+    robot.part(Torso, (0., 0.28, 0.), S::cylinder(0.344, 0.14, CORAL));
+    robot.part(Head, (0., 0.63, 0.), S::sphere(0.49, paint));
+    robot.part(
+        Head,
+        (0., 0.62, 0.266),
         S::capsule(0.282, 0.84, INK).rotated(0., 0., 90.),
-    )?;
-    for s in [-1., 1.] {
-        part((s * 0.154, 1.16, 0.544), S::capsule(0.043, 0.154, 0xc6fffe))?;
-        part(
-            (s * 0.475, 1.15, 0.),
+    );
+    robot.part(Head, (0., 1.16, 0.), S::cylinder(0.025, 0.2, INK));
+    robot.part(Head, (0., 1.28, 0.), S::sphere(0.085, CORAL));
+    for (side, sign) in [(Side::Left, 1.), (Side::Right, -1.)] {
+        robot.part(
+            Head,
+            (sign * 0.154, 0.63, 0.544),
+            S::capsule(0.043, 0.154, 0xc6fffe),
+        );
+        robot.part(
+            Head,
+            (sign * 0.475, 0.62, 0.),
             S::cylinder(0.148, 0.118, CREAM).rotated(0., 0., 90.),
-        )?;
-        part(
-            (s * 0.54, 1.15, 0.),
+        );
+        robot.part(
+            Head,
+            (sign * 0.54, 0.62, 0.),
             S::cylinder(0.084, 0.025, CORAL).rotated(0., 0., 90.),
-        )?;
-        part(
-            (s * 0.362, 0.564, 0.),
+        );
+        let swing = sign as f32 * 28.;
+        robot.part(
+            Torso,
+            (sign * 0.362, 0.034, 0.),
             S::capsule(0.115, 0.4, CREAM)
-                .rotated(0., 0., s as f32 * 14.)
-                .swing(-0.19, s as f32 * 28.),
-        )?;
-        part(
-            (s * 0.398, 0.412, 0.02),
-            S::sphere(0.129, INK).swing(-0.19, s as f32 * 28.),
-        )?;
-        part(
-            (s * 0.165, 0.236, 0.),
-            S::capsule(0.106, 0.31, INK).swing(-0.51, -s as f32 * 38.),
-        )?;
-        part(
-            (s * 0.176, 0.122, 0.047),
-            S::capsule(0.125, 0.414, CORAL)
-                .rotated(90., 0., 0.)
-                .swing(-0.51, -s as f32 * 38.),
-        )?;
+                .rotated(0., 0., sign as f32 * 14.)
+                .swing(0.18, swing),
+        );
+        robot.part(
+            Torso,
+            (sign * 0.398, -0.118, 0.02),
+            S::sphere(0.129, INK).swing(0.18, swing),
+        );
+        robot.part(Thigh(side), (0., 0., 0.), S::capsule(0.096, 0.472, INK));
+        robot.part(Shin(side), (0., 0., 0.), S::capsule(0.082, 0.444, INK));
+        robot.part(
+            Foot(side),
+            (0., 0.105, 0.),
+            S::capsule(0.105, 0.34, CORAL).rotated(90., 0., 0.),
+        );
     }
-    part((0., 1.69, 0.), S::cylinder(0.025, 0.2, INK))?;
-    part((0., 1.81, 0.), S::sphere(0.085, CORAL))
+    client.scene.figure(key, robot).map_err(Into::into)
 }
 
 fn island(r: &mut Client, (x, y, z): Point, w: f32, d: f32) -> Result<()> {
@@ -339,5 +351,30 @@ fn same_orchard_from_public_parts() -> Result<()> {
             "tick {id}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn robot_faces_travel_and_plants_both_feet_on_the_return_trip() -> Result<()> {
+    let (mut client, player) = recorded()?;
+    let mut planted = [false; 2];
+    for tick in 0..630 {
+        client.advance(std::time::Duration::from_millis(16), |_, _| {})?;
+        let pose = client.scene.walking_pose(player, 1.).unwrap();
+        if tick == 318 {
+            assert!(pose.forward.x > 0.99);
+        }
+        if (490..620).contains(&tick) {
+            assert!(pose.forward.x < -0.99);
+            for (index, leg) in pose.legs.iter().enumerate() {
+                if leg.planted && (18.0..21.0).contains(&leg.foot.x) {
+                    let tread = ((leg.foot.x - 18.) / 0.6).floor();
+                    assert!((leg.foot.y - (0.25 + tread * 0.15)).abs() < 0.001);
+                    planted[index] = true;
+                }
+            }
+        }
+    }
+    assert_eq!(planted, [true, true]);
     Ok(())
 }

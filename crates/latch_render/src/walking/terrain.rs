@@ -14,7 +14,7 @@ const SCALE: f64 = UNITS_PER_METRE as f64;
 const EPS: f64 = 0.00005;
 
 /// An envelope through the leading edges. Distances are horizontal metres.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flight {
     pub uphill: V,
     pub rise: f64,
@@ -127,16 +127,186 @@ impl Face {
     }
 }
 
-/// Shared immutable level analysis. Rebuild when the solid level changes.
+use glam::IVec3;
+use std::{
+    collections::HashMap,
+    sync::{Arc, RwLock},
+};
+
+// Include one neighbouring cell on each side: even at maximum tread depth
+// the approach, three adjacent steps and the rounded ends fit in the halo.
+const CELL: f64 = 4.;
+const MAX_CELLS_PER_BOX: i64 = 512;
+fn cell(point: V) -> IVec3 {
+    (point / CELL).floor().as_ivec3()
+}
+
+fn cells(low: IVec3, high: IVec3) -> impl Iterator<Item = IVec3> {
+    (low.x..=high.x).flat_map(move |x| {
+        (low.y..=high.y).flat_map(move |y| (low.z..=high.z).map(move |z| IVec3::new(x, y, z)))
+    })
+}
+
+/// Spatially cached analysis of the solid level. Long floors are kept once
+/// instead of allocating a grid proportional to the volume of the room.
 #[derive(Default)]
 pub struct Terrain {
-    index: Index,
-    faces: Vec<Face>,
-    flights: Vec<Flight>,
+    revisions: Vec<Arc<()>>,
     boxes: Vec<LevelBox>,
+    buckets: HashMap<IVec3, Vec<usize>>,
+    large: Vec<usize>,
+    patches: RwLock<HashMap<IVec3, Patch>>,
 }
 
 impl Terrain {
+    pub fn new(boxes: impl IntoIterator<Item = LevelBox>) -> Self {
+        let mut terrain = Self::default();
+        terrain.update(boxes);
+        terrain
+    }
+
+    fn index_box(&mut self, index: usize, shape: LevelBox, insert: bool) {
+        let bounds = Solid::new(index as u64, shape).bounds();
+        let low = cell(bounds.lo / SCALE - V::splat(EPS));
+        let high = cell(bounds.hi / SCALE + V::splat(EPS));
+        let update = |entries: &mut Vec<usize>| {
+            if insert {
+                entries.push(index)
+            } else {
+                entries.retain(|&entry| entry != index)
+            }
+        };
+        let extent = (high - low + IVec3::ONE).as_i64vec3();
+        if extent.x * extent.y * extent.z > MAX_CELLS_PER_BOX {
+            update(&mut self.large);
+        } else {
+            for key in cells(low, high) {
+                let entries = self.buckets.entry(key).or_default();
+                update(entries);
+                if entries.is_empty() {
+                    self.buckets.remove(&key);
+                }
+            }
+        }
+        let patches = self.patches.get_mut().unwrap();
+        if !patches.is_empty() {
+            patches.retain(|key, _| {
+                !key.cmpge(low - IVec3::ONE).all() || !key.cmple(high + IVec3::ONE).all()
+            });
+        }
+    }
+
+    fn update(&mut self, boxes: impl IntoIterator<Item = LevelBox>) {
+        let mut length = 0;
+        for (index, shape) in boxes.into_iter().enumerate() {
+            length = index + 1;
+            if let Some(&old) = self.boxes.get(index) {
+                if old == shape {
+                    continue;
+                }
+                self.index_box(index, old, false);
+                self.boxes[index] = shape;
+            } else {
+                self.boxes.push(shape);
+            }
+            self.index_box(index, shape, true);
+        }
+        while self.boxes.len() > length {
+            let old = self.boxes.pop().unwrap();
+            self.index_box(self.boxes.len(), old, false);
+        }
+    }
+
+    pub(crate) fn refresh(&mut self, state: &Simulation) {
+        let world = state.world();
+        let ids = world.archetypes_with(LevelBox::id());
+        let columns = ids
+            .iter()
+            .map(|&id| world.storage(id).unwrap().column(LevelBox::id()).unwrap());
+        if ids.len() == self.revisions.len()
+            && columns
+                .clone()
+                .zip(&self.revisions)
+                .all(|(column, previous)| Arc::ptr_eq(column.revision(), previous))
+        {
+            return;
+        }
+        self.revisions.clear();
+        self.revisions
+            .extend(columns.clone().map(|column| column.revision().clone()));
+        let pages: Vec<_> = columns
+            .map(|column| column.pages_read_typed::<LevelBox>().unwrap())
+            .collect();
+        self.update(
+            pages
+                .iter()
+                .flat_map(|column| column.pages().iter().flat_map(|page| page.iter().copied())),
+        );
+    }
+
+    fn query<T>(&self, point: V, read: impl FnOnce(&Patch) -> T) -> T {
+        let key = cell(point);
+        if let Some(patch) = self.patches.read().unwrap().get(&key) {
+            return read(patch);
+        }
+        let mut patches = self.patches.write().unwrap();
+        let patch = patches.entry(key).or_insert_with(|| {
+            let mut indices = Vec::new();
+            for neighbour in cells(key - IVec3::ONE, key + IVec3::ONE) {
+                if let Some(entries) = self.buckets.get(&neighbour) {
+                    indices.extend_from_slice(entries);
+                }
+            }
+            for &index in &self.large {
+                let bounds = Solid::new(index as u64, self.boxes[index]).bounds();
+                if cell(bounds.lo / SCALE - V::splat(EPS))
+                    .cmple(key + IVec3::ONE)
+                    .all()
+                    && cell(bounds.hi / SCALE + V::splat(EPS))
+                        .cmpge(key - IVec3::ONE)
+                        .all()
+                {
+                    indices.push(index);
+                }
+            }
+            indices.sort_unstable();
+            indices.dedup();
+            Patch::new(indices.into_iter().map(|index| self.boxes[index]))
+        });
+        read(patch)
+    }
+
+    pub fn flight(&self, bottom: V) -> Option<Flight> {
+        self.query(bottom, |patch| patch.flight(bottom))
+    }
+    pub fn floor(&self, point: V, above: f64, below: f64) -> Option<f64> {
+        self.surface(point, above, below).map(|surface| surface.0)
+    }
+    pub(super) fn surface(&self, point: V, above: f64, below: f64) -> Option<(f64, V)> {
+        if above.max(below) > CELL {
+            // Public callers may request probes longer than the gait halo.
+            return self
+                .boxes
+                .iter()
+                .enumerate()
+                .filter_map(|(index, &shape)| {
+                    let face = Face::top(&Solid::new(index as u64, shape));
+                    let height = face.height(point)?;
+                    (height >= point.y - below - EPS && height <= point.y + above + EPS)
+                        .then_some((height, face.normal))
+                })
+                .max_by(|a, b| a.0.total_cmp(&b.0));
+        }
+        self.query(point, |patch| patch.surface(point, above, below))
+    }
+}
+
+struct Patch {
+    index: Index,
+    faces: Vec<Face>,
+    flights: Vec<Flight>,
+}
+impl Patch {
     pub fn new(boxes: impl IntoIterator<Item = LevelBox>) -> Self {
         let boxes: Vec<_> = boxes.into_iter().collect();
         let solids: Vec<_> = boxes
@@ -148,33 +318,11 @@ impl Terrain {
         let mut result = Self {
             index: Index::new(solids),
             faces,
-            boxes,
+
             flights: vec![],
         };
         result.find_flights();
         result
-    }
-
-    pub(crate) fn refresh(&mut self, state: &Simulation, scratch: &mut Vec<LevelBox>) -> bool {
-        scratch.clear();
-        let world = state.world();
-        for &id in world.archetypes_with(LevelBox::id()) {
-            let column = world.storage(id).unwrap().column(LevelBox::id()).unwrap();
-            let boxes = column.pages_read_typed::<LevelBox>().unwrap();
-            for page in boxes.pages() {
-                scratch.extend_from_slice(page);
-            }
-        }
-        if *scratch == self.boxes {
-            return false;
-        }
-        *self = Self::new(scratch.iter().copied());
-        true
-    }
-
-    /// Nearest walkable patch below the upper limit of this vertical probe.
-    pub fn floor(&self, p: V, above: f64, below: f64) -> Option<f64> {
-        self.surface(p, above, below).map(|s| s.0)
     }
 
     pub(super) fn surface(&self, p: V, above: f64, below: f64) -> Option<(f64, V)> {

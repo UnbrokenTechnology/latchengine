@@ -18,15 +18,39 @@ Consume `scene.footfalls()` after capture. A contact contains the foot index and
 
 The existing `Scene::supported_height` callback still accepts two metres and returns metres. Its first argument now holds the client proposal instead of the previous physical height. Its second argument remains the exact physical centre. The default accepts the proposal. Use `|_, exact| exact` for the unfiltered camera and rigid attachments. The procedural leg solver operates on terrain independently. Explicit takeoff, fall and automatic return use the controller’s support and return facts.
 
+## Giving a walker its own look
+
+Use the same joints as the default figure. This small example uses two 30 cm segments per leg. See the [orchard robot](../crates/latch_runtime/demo/orchard.rs) for a visor, backpack, swinging arms and red shoes.
+
+```rust
+use latch_runtime::{Figure, Joint::*, Side, Shape};
+
+let mut figure = Figure::default();
+figure.part(Torso, (0., 0.20, 0.), Shape::capsule(0.17, 0.50, 0x167f83));
+figure.part(Head, (0., 0.57, 0.), Shape::sphere(0.16, 0xffad26));
+for side in [Side::Left, Side::Right] {
+    figure.part(Thigh(side), (0., 0., 0.), Shape::capsule(0.06, 0.42, 0x193455));
+    figure.part(Shin(side), (0., 0., 0.), Shape::capsule(0.05, 0.40, 0x193455));
+    figure.part(Foot(side), (0., 0.04, 0.), Shape::cuboid((0.11, 0.08, 0.18), 0xff5943));
+}
+scene.figure(player, figure)?;
+```
+
+Offsets use metres. Pelvis, torso and head share a pelvis origin and turn toward movement, with local +Z forward. Thigh and shin shapes are centred between joints with +Y toward the hip. Feet start at the centre of the sole. Use as many parts per joint as needed. The first thigh and shin on one side set the leg length from their local heights, subtracting end caps for capsules. The solver uses equal halves. Use `figure.leg_length(metres)` for decorative shapes and `figure.hip_spacing(metres)` for a wider stance. Shoes enlarge the toe and heel clearance checks. A capsule shin raises the ankle by at least its radius.
+
+The followed actor always gets full detail. Others transition over ten ticks between terrain-aware walking and a rigid distant silhouette outside a padded view or beyond 22 m from the estimated eye. Distant figures retain heading and position but generate no contacts. This is a presentation budget and cannot be used for gameplay audibility. Scene drops missing actors’ motion histories and retains the registered look for a possible return after rollback.
+
 ## Building another view
 
-`latch_render::walking::Terrain::new(boxes)` analyses a set of `LevelBox` values once. Share the result and rebuild it after edits. The default Scene reads the owned world. A streamed custom view can include copied terrain in the same list.
+`latch_render::walking::Terrain::new(boxes)` indexes a set of `LevelBox` values. Share this snapshot and replace it after edits. Scene checks column revisions and invalidates cached 4 m cells near the old and new bounds of changed boxes. A cell includes a one-cell halo in all three dimensions. A streamed custom view can include copied terrain in the same list.
 
 Keep a `Walker::default()` for a plain shape or a `Walker::with_legs(length)?` for a figure. For each new tick call `walker.advance(&terrain, bottom, travel)` with the physical centre minus half the shape height along Y. Pass `Travel::Supported` for ordinary support and verified edge travel, `Air` for actual takeoff or fall, and `Uncertain` when the contact reading disappears on an edge. Use `Warp` to discard history, or `Correction` to replace the previous sample without advancing the beat. Small corrections ease out vertical error. Horizontal corrections take effect immediately. For remote actors, sample the buffered path in tick order. Deliver effects only for new ticks.
 
 At draw time, `walker.frame(&terrain, alpha)` gives the previous-to-current interpolation for alpha in 0 through 1. Add eye height to `eye_base`, a shape offset to `body_base`, or use the returned pose. No pitch or roll is added. The pose includes hip, knee, sole point, surface normal and lock state per leg. Scale feet and leg lengths to match the rig.
 
 Detection requires at least three adjoining parallel treads, a lower approach and 25 cm of shared width. Supported depths are 12–80 cm and rises 3.5–30 cm. Each straight run has an uphill axis. Projecting position onto it makes lateral travel height-neutral. A spatial average over one depth rounds its ends. Isolated kerbs and ambiguous geometry use a critically damped height offset. Continuous sloped surfaces do not make a flight. The leg solver samples the centre and two ends of a narrow sole. It does not certify collision-free volume for arbitrary meshes.
+
+Run `cargo run --release -p latch_render --example walking_crowd` to time full Scene capture including collection in a level with 10,000 boxes. The fixed simulation step and drawing are outside the timer.
 
 ## Replaying stairs without a display
 

@@ -298,7 +298,8 @@ pub struct ComponentColumn {
 }
 
 impl ComponentColumn {
-    pub(crate) fn revision(&self) -> &Arc<()> {
+    /// Identity of the current contents for read-only caches. Compare with Arc::ptr_eq.
+    pub fn revision(&self) -> &Arc<()> {
         self.revision.get_or_init(|| Arc::new(()))
     }
 

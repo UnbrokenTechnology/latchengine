@@ -1,47 +1,57 @@
 use super::*;
-use crate::walking::{Event, Pose, Terrain, Travel, Walker};
-use latch_core::{Body, LevelBox};
-use std::collections::BTreeMap;
+use crate::walking::{Event, Fit, Pose, Terrain, Travel, Walker, TURN_RATE};
+use latch_core::Body;
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+const DETAIL_RADIUS: f64 = 22.;
+const FADE_TICKS: f64 = 10.;
+const TELEPORT_DISTANCE: f64 = 0.6;
 
 #[derive(Default)]
 pub(super) struct Walkers {
     terrain: Terrain,
-    scratch: Vec<LevelBox>,
-    tracks: BTreeMap<Key, Track>,
+    figures: BTreeMap<Key, (Figure, f64, Fit)>,
+    still: HashSet<Key>,
+    tracks: HashMap<Key, Track>,
     events: Vec<(Key, Event)>,
     high_water: Option<u64>,
 }
 
 #[derive(Default)]
 struct Track {
-    actor: Walker,
+    actor: Option<Box<Walker>>,
     entity: Option<Entity>,
     tick: Option<u64>,
     height: f64,
     shift: [f32; 2],
     returning: bool,
-    colour: Option<u32>,
-    bottom: Option<DVec3>,
+    bottom: [DVec3; 2],
+    heading: [f64; 2],
+    detail: [f64; 2],
 }
 
 impl Scene {
-    /// Draw a procedural figure at the given body. Specify hip-to-ankle
-    /// length in metres. No attachments, skeleton or motion clips needed.
+    /// Default look built with the same joints as custom figures.
     pub fn walker(&mut self, key: Key, leg_length: f64, colour: u32) -> Result<(), InvalidSize> {
-        self.walking.tracks.insert(
-            key,
-            Track {
-                actor: Walker::with_legs(leg_length)?,
-                colour: Some(colour),
-                ..Default::default()
-            },
-        );
+        self.figure(key, Figure::mannequin(leg_length, colour))
+    }
+
+    /// Attach a complete look. Equal-length thigh and shin are assumed.
+    pub fn figure(&mut self, key: Key, figure: Figure) -> Result<(), InvalidSize> {
+        let length = figure.measure()?;
+        Walker::with_legs(length)?;
+        let fit = figure.fit(length)?;
+        self.walking.figures.insert(key, (figure, length, fit));
+        self.walking.tracks.remove(&key);
         Ok(())
     }
 
-    /// Disable synthetic beats and weight shift for a plain shape.
     pub fn weight_shift(&mut self, key: Key, enabled: bool) {
-        self.walking.tracks.entry(key).or_default().actor.still = !enabled;
+        if enabled {
+            self.walking.still.remove(&key);
+        } else {
+            self.walking.still.insert(key);
+        }
     }
 
     /// Consume once after capturing all catch-up ticks. Restores discard
@@ -51,51 +61,109 @@ impl Scene {
     }
 
     pub fn walking_pose(&self, key: Key, alpha: f64) -> Option<Pose> {
-        let track = self.walking.tracks.get(&key)?;
-        track.entity?;
-        track.actor.frame(&self.walking.terrain, alpha).pose
+        self.walking
+            .pose(key, alpha, self.walking.figures.get(&key)?.1)
     }
 
     pub(super) fn capture_walkers(&mut self, state: &Simulation, reset: bool, same_tick: bool) {
         let tick = state.tick_number();
-        let w = &mut self.walking;
-        for key in self
+        let focus = self.focus(1.);
+        let (matrix, eye) = self.camera.view(focus, 3., self.half);
+        let view = Frustum::new(matrix);
+        let walking = &mut self.walking;
+        if reset {
+            walking.events.clear();
+            for track in walking.tracks.values_mut() {
+                track.tick = None;
+            }
+        }
+        let replay = walking.high_water.is_some_and(|latest| tick <= latest);
+        walking.high_water = Some(walking.high_water.unwrap_or(0).max(tick));
+        walking.terrain.refresh(state);
+        let keys = self
             .follow
             .into_iter()
-            .chain(self.items.iter().filter_map(|it| it.key))
-        {
-            if state.get::<Body>(key).is_some() {
-                w.tracks.entry(key).or_default();
-            }
-        }
-        if w.tracks.is_empty() {
-            return;
-        }
-        let edited = w.terrain.refresh(state, &mut w.scratch);
-        if reset || edited {
-            w.events.clear();
-        }
-        let replay = w.high_water.is_some_and(|n| tick <= n);
-        w.high_water = Some(w.high_water.unwrap_or(0).max(tick));
-        for (&key, t) in &mut w.tracks {
-            if same_tick && t.tick == Some(tick) && !edited {
+            .chain(walking.figures.keys().copied())
+            .chain(self.items.iter().filter_map(|item| item.key));
+        for key in keys {
+            if walking
+                .tracks
+                .get(&key)
+                .is_some_and(|track| track.tick == Some(tick))
+            {
                 continue;
             }
-            t.tick = Some(tick);
-            let (Some(pos), Some(body)) = (state.get::<Position>(key), state.get::<Body>(key))
+            let (Some(body), Some(position)) = (state.get::<Body>(key), state.get::<Position>(key))
             else {
-                t.entity = None;
-                t.bottom = None;
+                walking.tracks.remove(&key);
                 continue;
             };
+            let track = walking.tracks.entry(key).or_default();
+
             let entity = state.local_entity(key);
             let (_, half) = body.dimensions();
-            let bottom = xyz(pos) - DVec3::Y * half;
-            let warp = t.returning
-                || t.entity != entity
-                || edited
+            let centre = xyz(position);
+            let bottom = centre - DVec3::Y * half;
+            let delta = bottom - track.bottom[1];
+            let warp = track.returning
+                || track.entity != entity
                 || self.teleports.contains(&key)
-                || t.bottom.is_some_and(|p| p.distance(bottom) > 0.6);
+                || delta.length() > TELEPORT_DISTANCE;
+            let near = self.follow == Some(key)
+                || (centre.distance_squared(eye.as_dvec3()) < DETAIL_RADIUS.powi(2)
+                    && view.sees(centre.as_vec3(), Vec3::splat(half as f32 + 2.)));
+            track.tick = Some(tick);
+            track.entity = entity;
+            track.bottom = if warp || reset {
+                [bottom; 2]
+            } else {
+                [track.bottom[1], bottom]
+            };
+            let old = track.heading[1];
+            let angle = delta.x.atan2(delta.z) - old;
+            let yaw = if !warp && !reset && delta.x.hypot(delta.z) > 1e-6 {
+                old + angle.sin().atan2(angle.cos()).clamp(-TURN_RATE, TURN_RATE)
+            } else {
+                old
+            };
+            track.heading = [old, yaw];
+            let previous = track.detail[1];
+            let change = if near { 1. } else { -1. };
+            let detail = if warp {
+                if near {
+                    1.
+                } else {
+                    0.
+                }
+            } else {
+                (previous + change / FADE_TICKS).clamp(0., 1.)
+            };
+            track.detail = if warp {
+                [detail; 2]
+            } else {
+                [previous, detail]
+            };
+            track.height = centre.y;
+            if detail == 0. && track.detail[0] == 0. {
+                track.actor = None;
+                track.shift = [0.; 2];
+                track.returning = false;
+                continue;
+            }
+            track.returning = state
+                .get::<FallReturn>(key)
+                .is_some_and(|rule| rule.pending(position));
+            let actor = track.actor.get_or_insert_with(|| {
+                Box::new(match walking.figures.get(&key) {
+                    Some((_, length, fit)) => {
+                        let mut actor = Walker::with_legs(*length).unwrap();
+                        actor.fit(*fit);
+                        actor
+                    }
+                    None => Walker::default(),
+                })
+            });
+            actor.still = walking.still.contains(&key);
             let travel = if warp {
                 Travel::Warp
             } else if reset {
@@ -105,101 +173,69 @@ impl Scene {
             } else {
                 Travel::Air
             };
-            t.returning = state
-                .get::<FallReturn>(key)
-                .is_some_and(|rule| rule.pending(pos));
-            t.entity = entity;
-            t.bottom = Some(bottom);
-            if let Some(event) = t.actor.advance(&w.terrain, bottom, travel) {
-                if !replay {
-                    w.events.push((key, event));
+            if let Some(event) = actor.advance(&walking.terrain, bottom, travel) {
+                if !replay && near {
+                    walking.events.push((key, event));
                 }
             }
-            let exact = xyz(pos).y;
-            let frame = t.actor.current();
-            let (height, body_y) = if body.is_supported() && !warp {
-                (
-                    (self.supported_height)(frame.eye_base.y + half, exact),
-                    (self.supported_height)(frame.body_base.y + half, exact),
-                )
-            } else {
-                (exact, exact)
-            };
-            t.height = height;
-            let shift = (body_y - height) as f32;
-            t.shift = if reset || warp {
+            let frame = actor.current();
+            let mut shift = 0.;
+            if body.is_supported() && !warp {
+                let height = (self.supported_height)(frame.eye_base.y + half, centre.y);
+                let body_height = (self.supported_height)(frame.body_base.y + half, centre.y);
+                track.height += (height - centre.y) * detail;
+                shift = ((body_height - height) * detail) as f32;
+            }
+            track.shift = if reset || warp {
                 [shift; 2]
             } else {
-                [t.shift[1], shift]
+                [track.shift[1], shift]
             };
         }
-        // A game which never consumes sounds still has bounded storage.
-        if w.events.len() > w.tracks.len() * 16 {
-            w.events.drain(..w.events.len() - w.tracks.len() * 16);
+        if !same_tick {
+            walking.tracks.retain(|_, track| track.tick == Some(tick));
+        }
+        let limit = walking.tracks.len() * 16;
+        if walking.events.len() > limit {
+            walking.events.drain(..walking.events.len() - limit);
         }
     }
 }
 
 impl Walkers {
     pub(super) fn height(&self, key: Key) -> Option<f64> {
-        self.tracks
-            .get(&key)
-            .filter(|t| t.entity.is_some())
-            .map(|t| t.height)
+        self.tracks.get(&key).map(|track| track.height)
     }
     pub(super) fn shift(&self, key: Key, alpha: f32) -> f32 {
-        let Some(t) = self.tracks.get(&key).filter(|t| t.entity.is_some()) else {
-            return 0.;
-        };
-        t.shift[0] + alpha * (t.shift[1] - t.shift[0])
+        self.tracks.get(&key).map_or(0., |track| {
+            track.shift[0] + alpha * (track.shift[1] - track.shift[0])
+        })
+    }
+    fn pose(&self, key: Key, alpha: f64, length: f64) -> Option<Pose> {
+        let track = self.tracks.get(&key)?;
+        let alpha = alpha.clamp(0., 1.);
+        let blend = |values: [f64; 2]| values[0] + (values[1] - values[0]) * alpha;
+        let detail = blend(track.detail);
+        let full = track
+            .actor
+            .as_ref()
+            .and_then(|actor| actor.frame(&self.terrain, alpha).pose);
+        if detail >= 1. {
+            return full;
+        }
+        let bottom = track.bottom[0].lerp(track.bottom[1], alpha);
+        let simple = Pose::standing(
+            bottom,
+            blend(track.heading),
+            length,
+            self.figures.get(&key)?.2,
+        );
+        Some(full.map_or(simple, |pose| simple.interpolate(pose, detail)))
     }
     pub(super) fn draw(&self, alpha: f64, mut draw: impl FnMut(Vec3, Quat, Shape)) {
-        for track in self.tracks.values().filter(|t| t.entity.is_some()) {
-            let Some(colour) = track.colour else {
-                continue;
-            };
-            let Some(pose) = track.actor.frame(&self.terrain, alpha).pose else {
-                continue;
-            };
-            let l = pose.length as f32;
-            let hips = pose.hips.as_vec3();
-            let forward = pose.forward.as_vec3();
-            let yaw = Quat::from_rotation_y(forward.x.atan2(forward.z));
-            let dark = 0x213248;
-            draw(
-                hips + Vec3::Y * 0.265 * l,
-                yaw,
-                Shape::capsule(0.206 * l, 0.69 * l, colour),
-            );
-            draw(
-                hips + Vec3::Y * 0.775 * l,
-                yaw,
-                Shape::sphere(0.18 * l, 0xffcd92),
-            );
-            draw(
-                hips + (Vec3::Y * 0.79 + forward * 0.15) * l,
-                yaw,
-                Shape::cuboid((0.24 * l, 0.075 * l, 0.08 * l), dark),
-            );
-            for leg in pose.legs {
-                let ankle = leg.foot + DVec3::Y * 0.065 * pose.length;
-                for (a, b, r, c) in [
-                    (leg.hip, leg.knee, 0.085, dark),
-                    (leg.knee, ankle, 0.065, colour),
-                ] {
-                    let d = (b - a).as_vec3();
-                    draw(
-                        ((a + b) * 0.5).as_vec3(),
-                        Quat::from_rotation_arc(Vec3::Y, d.normalize()),
-                        Shape::capsule(r * l, d.length() + 2. * r * l, c),
-                    );
-                }
-                draw(
-                    leg.foot.as_vec3() + leg.normal.as_vec3() * 0.052 * l,
-                    Quat::from_rotation_arc(Vec3::Y, leg.normal.as_vec3())
-                        * Quat::from_rotation_y(leg.heading.x.atan2(leg.heading.z) as f32),
-                    Shape::cuboid((0.135 * l, 0.104 * l, 0.208 * l), dark),
-                );
+        for (&key, (figure, length, _)) in &self.figures {
+            if let Some(pose) = self.pose(key, alpha, *length) {
+                figure.draw(pose, &mut draw);
             }
         }
     }

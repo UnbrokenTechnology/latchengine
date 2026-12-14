@@ -1,6 +1,8 @@
 //! World-space solids and presentation history. No camera values enter the simulation.
+mod figure;
 mod walkers;
 use crate::camera::{Camera, Frustum, Lighting};
+pub use figure::{Figure, Joint, Side};
 use glam::{DVec3, Mat3, Quat, Vec3};
 use latch_core::{
     character::{FallReturn, Motor},
@@ -32,6 +34,21 @@ pub struct Shape {
     swing: Option<(f32, f32)>,
 }
 impl Shape {
+    fn validate(&self) -> Result<(), InvalidSize> {
+        let size = self.size;
+        if !size.is_finite()
+            || !self.rotation.is_finite()
+            || self
+                .swing
+                .is_some_and(|(p, a)| !p.is_finite() || !a.is_finite())
+            || size.min_element() < 0.00001
+            || size.max_element() > 42950.
+            || (matches!(self.kind, Primitive::Capsule) && size.y < size.x)
+        {
+            return Err(InvalidSize);
+        }
+        Ok(())
+    }
     fn new(kind: Primitive, size: Vec3, colour: u32) -> Self {
         Self {
             kind,
@@ -202,18 +219,7 @@ impl Scene {
         self.add(Some(key), offset, shape)
     }
     fn add(&mut self, key: Option<Key>, offset: Position, shape: Shape) -> Result<(), InvalidSize> {
-        let size = shape.size;
-        if !size.is_finite()
-            || !shape.rotation.is_finite()
-            || shape
-                .swing
-                .is_some_and(|(p, a)| !p.is_finite() || !a.is_finite())
-            || size.min_element() < 0.00001
-            || size.max_element() > 42950.
-            || (matches!(shape.kind, Primitive::Capsule) && size.y < size.x)
-        {
-            return Err(InvalidSize);
-        }
+        shape.validate()?;
         self.items.push(Item {
             key,
             offset: xyz(offset).as_vec3(),

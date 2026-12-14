@@ -4,6 +4,7 @@ mod legs;
 mod terrain;
 use glam::DVec3 as V;
 use latch_core::time::TICK_DURATION;
+pub(crate) use legs::{Fit, TURN_RATE};
 pub use legs::{Leg, Pose};
 pub use terrain::{Flight, Terrain};
 
@@ -90,6 +91,11 @@ impl Walker {
             ..Self::default()
         })
     }
+    pub(crate) fn fit(&mut self, fit: Fit) {
+        if let Some(legs) = &mut self.legs {
+            legs.fit = fit;
+        }
+    }
     pub(crate) fn current(&self) -> Frame {
         self.current
     }
@@ -145,9 +151,14 @@ impl Walker {
                 self.spring.offset = self.current.eye_base.y - target;
                 self.body_spring.offset = self.current.body_base.y - target;
             }
-        } else if self.current.airborne != airborne || self.line.is_some() != line.is_some() {
+        } else if self.current.airborne != airborne || self.line != line {
             // Preserve the vertical arc when stepping off the envelope.
-            let base = self.current.eye_base.y - self.spring.offset;
+            // Adjacent cells can describe different spans of the same
+            // long grade. Only ease the height error at this position.
+            let base = match (self.line, line) {
+                (Some(previous), Some(_)) if !airborne => previous.height(bottom),
+                _ => self.current.eye_base.y - self.spring.offset,
+            };
             let change = target - base - if airborne { delta.y } else { 0. };
             self.spring.offset -= change;
             self.body_spring.offset -= change;
