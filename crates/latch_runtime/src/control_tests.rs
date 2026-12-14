@@ -78,7 +78,7 @@ fn analog_range_and_disconnect() {
 #[test]
 fn next_tick_at_every_millisecond_phase_and_no_repeated_tap() -> crate::Result<()> {
     for ms in 0..16 {
-        let mut room = Room::new(12., 4.5, 12.)?;
+        let mut room = Room::flat(12., 4.5, 12.)?;
         let player = room.walking_player(0)?;
         let mut room = room.client;
         room.advance(Duration::from_millis(ms), |_, _| panic!())?;
@@ -107,7 +107,7 @@ fn next_tick_at_every_millisecond_phase_and_no_repeated_tap() -> crate::Result<(
 #[test]
 fn live_intents_replay_at_every_display_rate() -> crate::Result<()> {
     assert_eq!(std::mem::size_of::<Locomotion>(), 3);
-    let mut room = Room::new(12., 4.5, 12.)?;
+    let mut room = Room::flat(12., 4.5, 12.)?;
     let player = room.walking_player(0)?;
     let mut room = room.client;
     let mut records = vec![];
@@ -142,7 +142,7 @@ fn live_intents_replay_at_every_display_rate() -> crate::Result<()> {
         }
     }
     for hz in [30u64, 60, 144] {
-        let mut playback = Room::new(12., 4.5, 12.)?;
+        let mut playback = Room::flat(12., 4.5, 12.)?;
         let key = playback.walking_player(0)?;
         let mut playback = playback.client;
         for (id, &a) in records.iter().enumerate() {
@@ -166,7 +166,7 @@ fn live_intents_replay_at_every_display_rate() -> crate::Result<()> {
 
 #[test]
 fn camera_relative_input_is_world_space_and_speed_is_bounded() -> crate::Result<()> {
-    let mut room = crate::Room::new(12., 5., 12.)?;
+    let mut room = crate::Room::flat(12., 5., 12.)?;
     let k = room.walking_player(0)?;
     let mut room = room.client;
     room.scene.camera.orbit(90., 0.);

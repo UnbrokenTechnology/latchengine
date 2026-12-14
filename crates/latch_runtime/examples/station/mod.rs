@@ -1,5 +1,5 @@
 //! The former station, built from boxes and cylinders along the depth axis.
-use latch_runtime::{Axis, Result, Room, Shape};
+use latch_runtime::{Axis, CharacterSettings, Position, Result, Room, Shape};
 pub fn station() -> Result<latch_runtime::Client> {
     let mut room = Room::new(12., 4.5, 12.)?;
     room.lock_axis(Axis::Z);
@@ -107,7 +107,15 @@ pub fn station() -> Result<latch_runtime::Client> {
         panel!((x, -0.09), (0.66, 0.46), 0xb74651)?;
         panel!((x, 0.12), (0.80, 0.14), 0xff9164)?;
     }
-    let player = room.controlled_player()?;
+    room.platform((0., -0.42, 0.), (12., 0.2, 0.12), 0x294165)?;
+    let player = room.controlled_player_at(
+        Position::default(),
+        CharacterSettings {
+            height: 0.64,
+            return_below: Some(-3.),
+            ..Default::default()
+        },
+    )?;
     room.client
         .attach(player, (0., 0., 0.), Shape::sphere(0.32, 0x60f4cb))?;
     for (x, y, depth, r, c) in [

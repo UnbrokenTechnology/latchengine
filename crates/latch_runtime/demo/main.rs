@@ -100,3 +100,45 @@ mod tests {
         Ok(())
     }
 }
+
+#[test]
+fn course_uses_grace_and_buffer_at_every_display_rate() -> Result<()> {
+    use latch_core::{character::JumpState, Key, Velocity};
+    use std::time::Duration;
+    let expected = headless()?;
+    for hz in [30, 60, 144] {
+        let (mut client, k) = recorded()?;
+        let mut previous = Duration::ZERO;
+        let mut hashes = vec![];
+        for frame in 1..=16 * hz {
+            let now = Duration::from_secs_f64(frame as f64 / hz as f64);
+            client.advance(now - previous, |tick, s| {
+                hashes.push(s.state_hash());
+                let v = s.get::<Velocity>(k).unwrap();
+                let jump = s.get::<JumpState>(k).unwrap();
+                match tick {
+                    50 => assert!(s.get::<Position>(Key(2)).unwrap().y > 0),
+                    115 => {
+                        assert!(v.y < 0);
+                        assert!(jump.grace_left > 0);
+                    }
+                    116 | 167 => {
+                        assert!(v.y > 0);
+                        assert_eq!(jump.buffer_left, 0);
+                        assert_eq!(jump.grace_left, 0);
+                    }
+                    161 => {
+                        assert!(v.y < 0);
+                        assert!(jump.buffer_left > 0);
+                    }
+                    166 => assert!(s.get::<latch_core::Body>(k).unwrap().ground().is_some()),
+                    420 => assert_eq!(s.get::<Position>(k).unwrap().y, 175000),
+                    _ => {}
+                }
+            })?;
+            previous = now;
+        }
+        assert_eq!(hashes, expected, "{hz} Hz");
+    }
+    Ok(())
+}

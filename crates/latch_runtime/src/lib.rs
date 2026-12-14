@@ -10,7 +10,9 @@ pub use client::Client;
 pub use controls::{Binding, Controls};
 pub use devices::Devices;
 pub use gilrs::Button;
-pub use latch_core::{game::Axis, Game, Key, Position, Velocity};
+pub use latch_core::{
+    character::CharacterSettings, game::Axis, Game, Key, LevelBox, Position, Velocity,
+};
 pub use latch_render::camera::{Camera, Lighting};
 pub use latch_render::scene::{Scene, Shape};
 pub use latch_services::{
