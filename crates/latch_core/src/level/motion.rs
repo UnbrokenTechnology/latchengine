@@ -1,7 +1,7 @@
 use super::{
     geometry::{Bounds, Contact, Solid},
     index::Index,
-    point, Body, CAPSULE, CLIMBING, NORMAL, SLEEP_TICKS, SPHERE,
+    point, Body, CAPSULE, NORMAL, ON_STEP_EDGE, SLEEP_TICKS, SPHERE,
 };
 use crate::{Position, Velocity};
 use glam::DVec3 as V;
@@ -63,12 +63,15 @@ impl Query<'_> {
     fn walkable(&self, n: V) -> bool {
         n.y > 0. && n.y + 1e-9 >= self.limit
     }
-    fn ground(&self, p: V) -> Option<Contact> {
+    fn ground(&self, p: V, continuing: bool) -> Option<Contact> {
         let mut best: Option<Contact> = None;
         self.nearby(p, V::ZERO, |b| {
             let c = b.contact(p, self.half, self.radius);
             if c.gap.abs() <= SKIN
-                && self.walkable(c.normal)
+                && (self.walkable(c.normal)
+                    || continuing
+                        && c.normal.y > 0.
+                        && self.walkable(b.upward_face(self.foot(p, c))))
                 && best.is_none_or(|old| {
                     c.normal.y > old.normal.y || c.normal.y == old.normal.y && c.id < old.id
                 })
@@ -129,32 +132,59 @@ impl Query<'_> {
         });
         best
     }
-    // Move only the requested horizontal distance. A longer probe checks
-    // that the rounded foot can actually reach a walkable tread. It is not
-    // part of the motion, and cannot move us through a wall or a ceiling.
-    fn stair(&self, p: V, across: V, height: f64, wall: Contact) -> Option<(V, bool)> {
-        if height <= 0. || wall.normal.y < -1e-6 || across.dot(wall.normal) >= 0. {
-            return None;
-        }
+    fn foot(&self, p: V, c: Contact) -> V {
+        p - UP * self.half - (self.radius + c.gap) * c.normal
+    }
+
+    fn upward_face(&self, p: V, c: Contact) -> V {
+        let mut found = V::ZERO;
+        self.nearby(p, V::ZERO, |b| {
+            if b.id() == c.id {
+                found = b.upward_face(self.foot(p, c));
+            }
+        });
+        found
+    }
+
+    // Assist descent around a steep edge only if another walkable
+    // surface lies a step below. At a cliff the character must fall freely.
+    fn lower_tread(&self, p: V, edge: Contact, height: f64) -> bool {
+        let lip = self.foot(p, edge).y;
+        let down = -UP * (height + SKIN);
+        let mut found = false;
+        self.nearby(p, down, |solid| {
+            if found {
+                return;
+            }
+            if let Some((t, c)) = solid.cast(p, down, self.half, self.radius) {
+                let point = self.foot(p + down * t, c);
+                let drop = lip - point.y;
+                found =
+                    drop > SKIN && drop <= height + SKIN && self.walkable(solid.upward_face(point));
+            }
+        });
+        found
+    }
+
+    // Check exactly the requested path. On a rounded edge the centre can
+    // still be below the tread. Compare the two actual surface heights.
+    fn stair(&self, p: V, across: V, height: f64, floor: Contact) -> Option<V> {
         let up = UP * (height + SKIN);
         let rise = up * self.cast(p, up).map_or(1., |hit| hit.0);
-        if rise.y <= SKIN {
+        if rise.y <= SKIN || self.cast(p + rise, across).is_some() {
             return None;
         }
-        let high = p + rise;
-        let reach = across.normalize() * (across.length() + self.radius);
-        if self.cast(high, reach).is_some() {
+        let high = p + rise + across;
+        let (t, foot) = self.cast(high, -rise)?;
+        let end = high - rise * t;
+        if !self.walkable(self.upward_face(end, foot)) {
             return None;
         }
-        let (_, landing) = self.cast(high + reach, -rise)?;
-        if !self.walkable(landing.normal) || landing.id != wall.id {
+        let step = self.foot(end, foot).y - self.foot(p, floor).y;
+        if step > height + 1e-5 || step > rise.y + SKIN {
             return None;
         }
-        let (t, foot) = self.cast(high + across, -rise)?;
-        if foot.id != wall.id || foot.normal.y <= 0. {
-            return None;
-        }
-        Some((high + across - rise * t, !self.walkable(foot.normal)))
+        Some(end)
     }
 }
 
@@ -220,7 +250,7 @@ impl<'a> Scene<'a> {
         let character = b.kind != SPHERE;
         let across = horizontal(v);
         let support = if character && v.y <= 0. && b.gravity <= 0 {
-            q.ground(p)
+            q.ground(p, b.kind == ON_STEP_EDGE)
         } else {
             None
         };
@@ -228,15 +258,15 @@ impl<'a> Scene<'a> {
         let mut stepping = false;
         let mut delta = if let Some(floor) = support {
             v = across;
-            tangent(across, floor.normal)
+            if q.walkable(floor.normal) {
+                tangent(across, floor.normal)
+            } else {
+                across
+            }
         } else {
             v.y += b.gravity as f64;
             v
         };
-        let can_step = character
-            && b.step > 0
-            && across != V::ZERO
-            && (walking || b.kind == CLIMBING && desired.y == 0);
         let mut hit_obstacle = false;
         for pass in 0..MAX_SLIDES {
             if delta.length_squared() < 1e-12 {
@@ -252,22 +282,34 @@ impl<'a> Scene<'a> {
                 b.obstacle_normal = encode(c.normal);
                 hit_obstacle = !q.walkable(c.normal);
             }
-            if pass == 0 && can_step && !q.walkable(c.normal) {
-                if let Some((end, more)) = q.stair(p, across, b.step as f64, c) {
-                    stepping = more;
-                    p = end;
-                    v = across;
-                    break;
+            let mut walkable = q.walkable(c.normal);
+            if let Some(floor) =
+                support.filter(|_| pass == 0 && c.normal.y >= 0. && across.dot(c.normal) < 0.)
+            {
+                let hit = p + delta * time;
+                let face = q.upward_face(hit, c);
+                // A shallow lip can give a walkable radial normal even
+                // when the tread is higher than the configured step.
+                let lip = c.normal.y > 0. && q.walkable(face) && face.dot(c.normal) < 1. - 1e-9;
+                if lip && q.foot(hit, c).y - q.foot(p, floor).y > b.step as f64 + SKIN {
+                    walkable = false;
+                } else if b.step > 0 && !walkable && (lip || c.normal.y == 0.) {
+                    if let Some(end) = q.stair(p, across, b.step as f64, floor) {
+                        stepping = true;
+                        p = end;
+                        v = across;
+                        break;
+                    }
                 }
             }
             p += delta * time;
             delta *= 1. - time;
             let n = c.normal;
-            if character && q.walkable(n) && v.y <= 0. {
+            if character && walkable && v.y <= 0. {
                 // Keep the controller's horizontal speed on changing grades.
                 v = horizontal(v);
                 delta = tangent(horizontal(delta), n);
-            } else if character && walking && n.y >= 0. && !q.walkable(n) {
+            } else if walking && n.y >= 0. && !walkable {
                 let side = horizontal(n).normalize_or_zero();
                 delta = slide(delta, side);
                 v = slide(v, side);
@@ -280,9 +322,14 @@ impl<'a> Scene<'a> {
             // Only a supported, non-jumping character follows a descending
             // surface. Do not pull a falling character down to a platform.
             let slope = (1. - q.limit * q.limit).max(0.).sqrt() / q.limit;
-            let down = -UP * (across.length() * slope + SKIN);
+            let down = -UP * ((across.length() * slope).max(b.step as f64) + SKIN);
             if let Some((t, c)) = q.cast(p, down) {
-                if q.walkable(c.normal) {
+                if q.walkable(c.normal)
+                    || b.step > 0
+                        && q.walkable(q.upward_face(p + down * t, c))
+                        && q.lower_tread(p + down * t, c, b.step as f64)
+                {
+                    stepping = !q.walkable(c.normal);
                     p += down * t;
                 }
             }
@@ -292,7 +339,7 @@ impl<'a> Scene<'a> {
             y: p.y.round() as i32,
             z: p.z.round() as i32,
         };
-        let ground = q.ground(point(end));
+        let ground = q.ground(point(end), false);
         if let Some(c) = ground {
             b.support = c.id;
             b.normal = encode(c.normal);
@@ -304,7 +351,11 @@ impl<'a> Scene<'a> {
             b.normal = [0; 3];
         }
         if character {
-            b.kind = if stepping { CLIMBING } else { CAPSULE };
+            b.kind = if stepping && ground.is_none() {
+                ON_STEP_EDGE
+            } else {
+                CAPSULE
+            };
         }
         let speed = Velocity::new(v.x.round() as i32, v.y.round() as i32, v.z.round() as i32);
         b.rest = if ground.is_some()
