@@ -1,5 +1,7 @@
 # Latch Engine Architecture
 
+See [current implementation layers](architecture-layers.md) for dependency rules and local defaults. This page describes the deployment target.
+
 ## Overview
 
 Latch is a **server-authoritative, deterministic, cross-platform** game engine with distributed world authority.
@@ -13,6 +15,8 @@ Latch is a **server-authoritative, deterministic, cross-platform** game engine w
 5. **Hot Reload First**: Dev iteration speed is paramount
 
 ## System Layers
+
+These are logical responsibilities. The arrows below do not prescribe Rust dependencies.
 
 ```
 ┌────────────────────────────────────────┐

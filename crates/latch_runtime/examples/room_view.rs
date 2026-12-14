@@ -1,7 +1,7 @@
 //! cargo run --release --example room_view -- view3d-images [pictures|video|bench]
 //! The same GPU path as the window. Saving PNGs and MP4 needs ffmpeg.
-#[path = "../src/first_room.rs"]
-mod first_room;
+#[path = "../demo/orchard.rs"]
+mod orchard;
 mod station;
 use anyhow::{ensure, Context, Result};
 use latch_core::{ecs::EntityBuilder, time::TICK_DURATION};
@@ -118,8 +118,8 @@ fn encode(
     Ok(())
 }
 
-fn crowd() -> Result<Room> {
-    let mut r = Room::new(100., 30., 100.)?;
+fn crowd() -> Result<latch_runtime::Client> {
+    let mut r = Room::new(100., 30., 100.)?.client;
     r.scene.camera.distance = 21.;
     r.scene.camera.orbit(22., 18.);
     r.scene.lighting.fog_density = 0.018;
@@ -162,9 +162,9 @@ fn main() -> Result<()> {
     let mut batch = Batch::new(&d, FORMAT);
     if run("pictures") {
         for (name, mut r, yaw, pitch) in [
-            ("demo", first_room::playable()?, 0., 0.),
-            ("behind", first_room::playable()?, 151., 1.),
-            ("side", first_room::playable()?, -70., 2.),
+            ("demo", orchard::playable()?.0, 0., 0.),
+            ("behind", orchard::playable()?.0, 151., 1.),
+            ("side", orchard::playable()?.0, -70., 2.),
             ("locked2d", station::station()?, 0., 0.),
             ("crowd", crowd()?, 0., 0.),
         ] {
@@ -178,8 +178,8 @@ fn main() -> Result<()> {
         }
     }
     if run("video") {
-        let mut r = first_room::room()?;
-        let mut reference = first_room::room()?.game;
+        let mut r = orchard::recorded()?.0;
+        let mut reference = orchard::recorded()?.0;
         let mut previous = Duration::ZERO;
         encode(&dir.join("demo.mp4"), true, |out| {
             for i in 0..600 {
@@ -189,8 +189,8 @@ fn main() -> Result<()> {
                 let pitch = lift((i + 1) as f32) - lift(i as f32);
                 r.scene.camera.orbit(0.6, pitch);
                 r.advance(t - previous, |_, state| {
-                    reference.step().unwrap();
-                    assert_eq!(reference.simulation().state_hash(), state.state_hash());
+                    reference.sources.step(&mut reference.game).unwrap();
+                    assert_eq!(reference.game.simulation().state_hash(), state.state_hash());
                 })?;
                 previous = t;
                 batch.draw(&d, &q, &target, &r.scene, r.game.interpolation_alpha());

@@ -18,7 +18,7 @@ cargo test --workspace
 cargo build --workspace --examples
 ```
 
-The [game host](crates/latch_core/src/game.rs) runs the [scheduler](docs/system-scheduler.md) at exactly 16 ms per tick. [Start a 3D scene](GETTING_STARTED.md#make-your-own-player) with a player, sun, sky and ground light, shadows and fog. The [architecture](docs/architecture.md) describes the broader design.
+The [game host](crates/latch_core/src/game.rs) runs the [scheduler](docs/system-scheduler.md) at exactly 16 ms per tick. [Start a 3D scene](GETTING_STARTED.md#make-your-own-player) with a player, sun, sky and ground light, shadows and fog. Drive the same character with [local controls, AI, a script, a recording or incoming bytes](GETTING_STARTED.md#give-a-character-a-goal). See the [current layers](docs/architecture-layers.md) and [longer-term architecture](docs/architecture.md).
 
 ## License
 
