@@ -165,10 +165,13 @@ impl RegionResolver {
     /// the distance of any of them.
     pub fn copy_distance(&self, largest: u32, max_step: u32) -> u64 {
         let (passes, reach) = (self.config.iterations, self.config.impact_reach);
+        if reach == 0 {
+            return self.copy_distance_for_equal_masses(largest, max_step);
+        }
         let hops = super::order_free::copy_hops(passes, reach);
         // Only strike recognition and the first edge of each of the
         // three fronts use swept paths. Later edges start within the margin.
-        let swept = (passes as u64).saturating_add(if reach == 0 { 0 } else { 4 });
+        let swept = (passes as u64).saturating_add(4);
         self.distance_for_hops(largest, 0, hops).saturating_add(swept.saturating_mul(2 * u64::from(max_step)))
     }
 
@@ -176,7 +179,9 @@ impl RegionResolver {
     /// No contact then needs a joint impact estimate. The rule for copying
     /// linked groups in [`Self::copy_distance`] still applies.
     pub fn copy_distance_for_equal_masses(&self, largest: u32, max_step: u32) -> u64 {
-        self.distance_for_hops(largest, max_step, self.config.iterations as u64)
+        // Waking a sleeper beside a squeezed pair reads two edges.
+        let waking = if self.params.sleep.ticks == 0 { 0 } else { 2 };
+        self.distance_for_hops(largest, max_step, self.config.iterations.max(waking) as u64)
     }
 
     fn distance_for_hops(&self, largest: u32, max_step: u32, hops: u64) -> u64 {

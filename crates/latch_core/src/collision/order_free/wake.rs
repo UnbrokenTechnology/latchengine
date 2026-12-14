@@ -48,10 +48,16 @@ pub(crate) fn find_woken(bodies: &[Body], relations: &Relations, solved: &Solved
             woken[j as usize] |= bodies[j as usize].asleep;
         }
     }
-    for i in (0..bodies.len()).filter(|&i| is_squeezed(i, bodies, relations, params)) {
+    // Without a wave across the gaps, a sleeper pressed too deeply
+    // by an awake body needs to hear from that contact directly.
+    for i in (0..bodies.len()).filter(|&i| !bodies[i].asleep) {
+        let squeezed = is_squeezed(i, bodies, relations, params);
         for &j in relations.of(i) {
             let other = &bodies[j as usize];
-            woken[j as usize] |= other.asleep && overlap(&bodies[i], other) > 0.0;
+            if other.asleep {
+                let allowed = if squeezed { 0.0 } else { most_at_rest(&bodies[i], other, params) };
+                woken[j as usize] |= overlap(&bodies[i], other) > allowed;
+            }
         }
     }
     woken

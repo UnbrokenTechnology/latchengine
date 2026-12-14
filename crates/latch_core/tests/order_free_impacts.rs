@@ -477,3 +477,13 @@ fn a_wake_climbs_a_support_but_does_not_jump_a_gap() {
     assert_eq!(run.state(2).1.rest, REST_WOKEN);
     assert_eq!(run.state(3).1.rest, params.sleep.ticks);
 }
+
+#[test]
+fn disabling_impact_estimates_keeps_the_two_hops_needed_to_wake_a_squeezed_pair() {
+    for passes in [0, 1, 2, 10] {
+        let mut config = order_free(passes);
+        config.impact_reach = 0;
+        let resolver = latch_core::collision::RegionResolver::new(boxed(60_000, 60_000), config);
+        assert_eq!(resolver.copy_distance(7_500, 1_500), passes.max(2) as u64 * 11_000);
+    }
+}

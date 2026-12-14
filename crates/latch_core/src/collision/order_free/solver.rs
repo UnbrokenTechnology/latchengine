@@ -206,13 +206,16 @@ fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactMode
             struck |= sleeps;
         }
         let place = pair.places(model, pass.last);
-        // A large correction across the free path will be clipped
-        // to the search envelope. First shorten travel along the path
-        // to the contact, which always stays inside that envelope.
+        // A correction across the free path can run out of room in
+        // the envelope. Shorten travel along the path until the normal
+        // error fits well inside the margin. Later passes can then
+        // finish the correction. Reserve the final pass for friction.
         if !pass.last {
             if let Some((time, error)) = place.contact {
-                if error > params.contact_margin.max(0) as f32 {
-                    until = until.min(time);
+                let margin = params.contact_margin.max(0) as f32;
+                if error > margin {
+                    let remaining = 0.5 * margin / error;
+                    until = until.min(time + (1. - time) * remaining);
                 }
             }
         }
