@@ -264,3 +264,17 @@ fn longer_rows() {
         }
     }
 }
+
+#[test]
+fn a_push_continues_beyond_the_first_search() {
+    let mut run = impact("floor", 24, 1000, 3000, 10);
+    for tick in 1..=40 {
+        run.tick();
+        assert!(run.overlap().0 < 10.);
+        if tick >= 2 {
+            for (_, v) in run.states().values() {
+                assert!((v.x - 1482).abs() <= 3);
+            }
+        }
+    }
+}

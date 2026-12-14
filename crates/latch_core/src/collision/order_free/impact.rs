@@ -40,6 +40,7 @@ fn strikes(scene: Scene) -> Vec<(usize, f32)> {
             continue;
         }
         let mut time = f32::INFINITY;
+        let mut pushed = false;
         for &j in relations.of(i) {
             let b = &bodies[j as usize];
             if b.immovable || b.mass > a.mass {
@@ -50,12 +51,18 @@ fn strikes(scene: Scene) -> Vec<(usize, f32)> {
                 continue;
             }
             if let Some((t, n)) = hit(a, b) {
-                if dot(n, relative) < -threshold * dot(n, n).sqrt() && dot(n, a.disp.map(|v| v as f32)) < 0. {
-                    time = time.min(t);
+                if dot(n, relative) < -threshold * dot(n, n).sqrt() {
+                    if dot(n, a.disp.map(|v| v as f32)) < 0. {
+                        time = time.min(t);
+                    } else if t == 0. {
+                        pushed = true;
+                    }
                 }
             }
         }
-        if time.is_finite() {
+        // A wave of closing contacts starts at its rear. Making every
+        // pushed body another source would split the wave into pairs.
+        if time.is_finite() && !pushed {
             roots.push((i, time));
         }
     }
@@ -111,7 +118,13 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], passes: usize) {
                     if dot(n, n) == 0. {
                         continue;
                     }
-                    let transmitted = load[i] * (-dot(n, v) / (dot(v, v) * dot(n, n)).sqrt()).clamp(0., 1.);
+                    // Include the load behind the strike while it is
+                    // pressing forward. This lets a wave carry on next tick.
+                    let along = dot(n, v);
+                    if along > 0. && dot(n, offset(bodies[i].disp, bodies[j].disp)) > 0. {
+                        continue;
+                    }
+                    let transmitted = load[i] * (along.abs() / (dot(v, v) * dot(n, n)).sqrt()).clamp(0., 1.);
                     if transmitted <= threshold {
                         continue;
                     }
@@ -139,9 +152,6 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], passes: usize) {
         // shortcut in solve must never decide whether a patch qualifies.
         let needs_help = |&i: &usize| {
             let body = &bodies[i];
-            if !is_light_for(body, &bodies[root]) {
-                return false;
-            }
             let mut heavy = false;
             let mut peer = body.asleep;
             for &j in relations.of(i) {

@@ -164,8 +164,19 @@ impl RegionResolver {
     /// near, copy all of them, the links, and whatever is within the rest of
     /// the distance of any of them.
     pub fn copy_distance(&self, largest: u32, max_step: u32) -> u64 {
+        self.distance_for_hops(largest, max_step, super::order_free::copy_hops(self.config.iterations))
+    }
+
+    /// A tighter bound when every sphere on every server has the same mass.
+    /// No contact then needs a joint impact estimate. The rule for copying
+    /// linked groups in [`Self::copy_distance`] still applies.
+    pub fn copy_distance_for_equal_masses(&self, largest: u32, max_step: u32) -> u64 {
+        self.distance_for_hops(largest, max_step, self.config.iterations as u64)
+    }
+
+    fn distance_for_hops(&self, largest: u32, max_step: u32, hops: u64) -> u64 {
         let touching = u64::from(largest) + self.params.contact_margin.max(0) as u64;
-        super::order_free::copy_hops(self.config.iterations).saturating_mul(touching + 2 * u64::from(max_step))
+        hops.saturating_mul(touching + 2 * u64::from(max_step))
     }
 
     fn run_order_free<G: GrainComponents>(&mut self, world: &mut World, copies: Option<&World>) -> Result<ResolverStats, ResolverError> {

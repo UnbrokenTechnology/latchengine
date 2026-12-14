@@ -1,4 +1,4 @@
-//! Two servers each solve the contacts they care about, from their own
+//! Equal masses. Two servers each solve the contacts they care about, from their own
 //! bodies and copies of the other's, send no results to each other, and end
 //! every tick with the same bits as one server holding everything, if and
 //! only if the copies go as deep as the solver makes passes.
@@ -84,7 +84,7 @@ const PILE_AXIS_SPEED: u16 = 1_000;
 fn a_settling_and_sleeping_pile_agrees() {
     let resolver = RegionResolver::new(wide_pile().1, order_free());
     // Length of the fastest step, with one tick of gravity on top.
-    let distance = resolver.copy_distance(DIAMETER as u32, (f64::from(PILE_AXIS_SPEED + 50) * 3f64.sqrt()) as u32 + 1);
+    let distance = resolver.copy_distance_for_equal_masses(DIAMETER as u32, (f64::from(PILE_AXIS_SPEED + 50) * 3f64.sqrt()) as u32 + 1);
     assert!(distance < 45 * DIAMETER as u64, "the copies would cover the whole pile");
     let (differ, asleep) = pile_differs_at(distance, 600);
     assert_eq!(differ, None);

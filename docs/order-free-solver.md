@@ -66,9 +66,9 @@ A group sleeps and wakes as a whole.
 
 Two light bodies can each give up almost all their speed and still pass very little momentum to the far heavy body. At 1,000:1 with three lights and an initial speed of 300, even 40 passes left the two ends at 200 and 100 after 600 ticks without sleep. With sleeping on, a neighbour can also act as a wall before the strike reaches it.
 
-Before the ordinary passes, `impact.rs` searches from moving bodies closing on neighbours of equal or smaller mass faster than the wake threshold along the contact normal. It starts with the first hit and follows touching contacts forward up to twice the pass count. At each hop the estimated speed is multiplied by the positive projection of the strike direction onto the contact normal. The search stops where this drops to the wake threshold. The nearest strike claims a body, with ties by key and the strongest route from that strike kept. A longer row still gets the solve over the part reached.
+Before the ordinary passes, `impact.rs` searches from moving bodies closing on neighbours of equal or smaller mass faster than the wake threshold along the contact normal. A body being pushed from behind leaves the search to the one pushing it. Starting at the first hit, the search follows touching contacts up to twice the pass count in front of the strike and back through the load behind it while those contacts are not separating. At each hop the estimated speed is multiplied by the absolute projection of the strike direction onto the contact normal. The search stops where this drops to the wake threshold. The nearest strike claims a body, with ties by key and the strongest route from that strike kept. A longer row still gets the solve over the part reached.
 
-A light body with a heavier neighbour and either a comparable neighbour or a sleeping state calls for a joint estimate. The light body must also be light relative to the striker. Other contacts keep their ordinary starting state. The estimate uses the same rule in piles, on the floor and in flight.
+A light body with a heavier neighbour and either a comparable neighbour or a sleeping state calls for a joint estimate. Other contacts keep their ordinary starting state. The estimate uses the same rule in piles, on the floor and in flight.
 
 For each such group, sort bodies and contact pairs by key. Minimize kinetic energy over nonnegative normal impulses using projected conjugate gradients in `f64`. A direction changes both velocities by opposite impulses divided by the true masses. Stop a step at the first impulse that would turn negative and restart there. Each step costs linear time in the bodies and contacts, with at most 128 steps. A touching wall has zero inverse mass. The solver gives each body its estimated velocity, wakes sleepers whose velocity changes and advances from first touch for a common time limited by half the search margin. Round to 1/256 unit and run all the usual passes, including friction, links and sleep checks.
 
@@ -82,7 +82,7 @@ A server runs `RegionResolver::run_with_copies(world, copies)` (through `System:
 
 > **copy distance = (7 × iterations + 1) × (largest diameter + contact margin + 2 × longest step of any body in one tick)**
 
-This is a worst case. Equal masses and queues without joint estimates may still agree at the old depth. Their measured distances below are scene specific.
+This is a worst case. When **all** spheres on **all** servers have equal mass, `copy_distance_for_equal_masses` gives the old P-hop bound because no joint estimate can occur. Their measured distances below are scene specific.
 
 **A linked group counts as one body, however long it is.** If any sphere of it is within the distance, copy all of its spheres and links, and then everything within the rest of the distance of *any* of them. A pull passes through a whole chain within a pass, so no number of links short of all is enough.
 
@@ -177,7 +177,7 @@ Momentum is kept because a body's velocity is its displacement without the movin
 
 ## Not done yet
 
-- **Transmission through light bodies remains local.** Beyond the search radius the far end may receive too little and bodies may still cross. Two scenes identical within the copy distance can have different masses at the unseen end and thus require different common speeds. No finite copy depth can deliver both exact answers on the impact tick. In a bend, light bodies can escape sideways. At 1,000:1 and 3,000 the three-light floor bend reached 16.19% overlap on the following tick, up from 9.09%. Competing strikes split a pile into separate estimates.
+- **Transmission through light bodies remains local.** Beyond the search radius the far end can take more than one tick. At 1,000:1 and 3,000 with 24 lights on the floor the ends reached 1,480 on tick two with 10 passes (3.85% peak overlap) and 1,482 on impact with 20 passes (zero overlap). Two scenes identical within the copy distance can have different masses at the unseen end and thus require different common speeds. No finite copy depth can deliver both exact answers on the impact tick. In a bend, light bodies can escape sideways. At 1,000:1 and 3,000 the three-light floor bend reached 16.19% overlap on the following tick, up from 9.09%. Competing strikes split a pile into separate estimates.
 - **A pile of equal masses and very unequal sizes can tremble for good**: one of three had 1,800 of 2,880 spheres still awake after 3,000 ticks, moving up to 0.4 mm per tick. Making up 0.4 instead of 0.6 of a distance per pass cures it, but then small spheres are pressed in deeper and in one pile some went through.
 - **A falling pile still has deep presses for a moment**, about 30% of the small sphere's width, as it does with spheres that are all alike.
 - **A chain that whips loses energy**: links that turn faster than 64 steps per tick can follow are held together at the expense of energy.
