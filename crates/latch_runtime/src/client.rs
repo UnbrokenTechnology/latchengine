@@ -36,6 +36,7 @@ impl Client {
         elapsed: Duration,
         mut observe: impl FnMut(u64, &Simulation),
     ) -> Result<()> {
+        self.cues.observe(self.game.simulation(), &mut self.scene);
         self.scene.capture(self.game.simulation());
         let heading = self.scene.camera.heading();
         self.sources.advance(

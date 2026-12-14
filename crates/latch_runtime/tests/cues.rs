@@ -420,3 +420,123 @@ fn awards_travel_with_the_actor_to_a_new_level() -> Result<()> {
     assert_eq!(next.score(player), 5);
     Ok(())
 }
+
+#[test]
+fn walking_sounds_are_local_replaceable_and_quiet_during_rollback() -> Result<()> {
+    let mut room = Room::new(60., 10., 20.)?;
+    room.platform((0., -0.25, 0.), (60., 0.5, 20.), 0x55dd66)?;
+    let player = room.walking_player(0xffad26)?;
+    let client = &mut room.client;
+    let log = Log::default();
+    client.cues.output(log.clone());
+    client.sources.possess(
+        player,
+        ai(|_, state| {
+            let mut goal = Locomotion::walking(60, 0);
+            goal.jump = match state.tick_number() {
+                40 => Jump::TAKE_OFF_AND_SUSTAIN,
+                41..=65 => Jump::SUSTAIN,
+                _ => Jump::NONE,
+            };
+            goal
+        }),
+    );
+    let start = client.sources.save(&client.game);
+    let run = |client: &mut Client, ticks| -> Result<Vec<u64>> {
+        let mut hashes = Vec::new();
+        for _ in 0..ticks {
+            let before = log.0.borrow().len();
+            client.advance(Duration::from_millis(16), |_, state| {
+                hashes.push(state.state_hash());
+                assert!(state
+                    .events()
+                    .iter()
+                    .all(|event| event.get::<Footfall>().is_none()));
+                if state
+                    .events()
+                    .iter()
+                    .any(|event| event.get::<Landed>().is_some())
+                {
+                    let sounds = log.0.borrow();
+                    assert_eq!(
+                        sounds[before..]
+                            .iter()
+                            .filter(|play| play.priority == Priority::Detail)
+                            .count(),
+                        0
+                    );
+                }
+            })?;
+        }
+        Ok(hashes)
+    };
+    let reference = run(client, 150)?;
+    let sounds = log.0.borrow().clone();
+    assert_eq!(
+        sounds.iter().filter(|play| play.tone == Tone::LAND).count(),
+        1
+    );
+    let steps: Vec<_> = sounds
+        .iter()
+        .filter(|play| play.priority == Priority::Detail)
+        .collect();
+    assert!(steps.len() > 2);
+    assert!(steps.windows(2).any(|pair| pair[0].tone != pair[1].tone));
+    assert!(steps
+        .iter()
+        .all(|play| play.tone.milliseconds <= 70 && play.gains[0] < 0.15));
+    client.sources.restore(&mut client.game, &start)?;
+    assert_eq!(run(client, 150)?, reference);
+    assert_eq!(log.0.borrow().len(), sounds.len());
+    run(client, 100)?;
+    client.sources.restore(&mut client.game, &start)?;
+    log.0.borrow_mut().clear();
+    let custom = Tone::new(333, 111, 60);
+    client.cues.on::<Footfall>(move |_| Cue::sound(custom));
+    assert_eq!(run(client, 150)?, reference);
+    assert!(log.0.borrow().iter().any(|play| play.tone == custom));
+    client.cues.silence::<Footfall>();
+    client.cues.restart();
+    client.sources.restore(&mut client.game, &start)?;
+    log.0.borrow_mut().clear();
+    assert_eq!(run(client, 150)?, reference);
+    assert_eq!(
+        log.0
+            .borrow()
+            .iter()
+            .map(|play| play.tone)
+            .collect::<Vec<_>>(),
+        [Tone::JUMP, Tone::LAND]
+    );
+    Ok(())
+}
+
+#[test]
+fn nearby_steps_are_panned_and_distant_steps_are_silent() -> Result<()> {
+    let mut room = Room::new(60., 12., 50.)?;
+    room.platform((0., -0.25, 0.), (60., 0.5, 50.), 0x55dd66)?;
+    room.walking_player(0xffad26)?;
+    let client = &mut room.client;
+    let log = Log::default();
+    client.cues.output(log.clone());
+    for (actor, x, z) in [(Key(20), 2., 0.), (Key(21), -2., -10.)] {
+        client
+            .game
+            .spawn_character(actor, Position::metres(x, 0.9, z)?)?;
+        client.scene.walker(actor, 0.91, 0x334455)?;
+        client
+            .sources
+            .possess(actor, ai(|_, _| Locomotion::walking(0, -60)));
+    }
+    client.cues.on::<Footfall>(|step| {
+        assert_eq!(step.actor, Key(20));
+        Cue::sound(Tone::new(218, 72, 58))
+    });
+    for _ in 0..30 {
+        client.advance(Duration::from_millis(64), |_, _| {})?;
+    }
+    let sounds = log.0.borrow();
+    assert!(sounds.len() >= 2);
+    assert!(sounds.iter().all(|play| play.gains[1] > play.gains[0]));
+    Ok(())
+}

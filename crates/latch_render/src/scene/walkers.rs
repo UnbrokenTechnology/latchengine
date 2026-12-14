@@ -1,4 +1,5 @@
 use super::*;
+use crate::history::{PresentationHistory, Sample};
 use crate::walking::{Event, Fit, Pose, Terrain, Travel, Walker, TURN_RATE};
 use latch_core::Body;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -14,7 +15,7 @@ pub(super) struct Walkers {
     still: HashSet<Key>,
     tracks: HashMap<Key, Track>,
     events: Vec<(Key, Event)>,
-    high_water: Option<u64>,
+    history: PresentationHistory,
 }
 
 #[derive(Default)]
@@ -60,6 +61,12 @@ impl Scene {
         self.walking.events.drain(..)
     }
 
+    /// Start an independent playback even if it is close to the last tick.
+    pub fn restart_footfalls(&mut self) {
+        self.walking.history = Default::default();
+        self.walking.events.clear();
+    }
+
     pub fn walking_pose(&self, key: Key, alpha: f64) -> Option<Pose> {
         self.walking
             .pose(key, alpha, self.walking.figures.get(&key)?.1)
@@ -77,8 +84,11 @@ impl Scene {
                 track.tick = None;
             }
         }
-        let replay = walking.high_water.is_some_and(|latest| tick <= latest);
-        walking.high_water = Some(walking.high_water.unwrap_or(0).max(tick));
+        let sample = walking.history.observe(state);
+        if sample == Sample::Fresh {
+            walking.tracks.clear();
+        }
+        let replay = sample == Sample::Replay;
         walking.terrain.refresh(state);
         let keys = self
             .follow

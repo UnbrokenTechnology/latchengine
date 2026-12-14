@@ -43,8 +43,19 @@ impl Tone {
     pub const LAND: Self = Self::new(170, 57, 125);
     pub const RETURN: Self = Self::new(490, 196, 300);
 }
+/// Detail voices can be displaced by gameplay, even with the same tone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Priority {
+    Normal,
+    Detail,
+}
+const VOICES: usize = 16;
+pub(crate) const DETAIL_LIMIT: usize = 4;
+const PER_TONE: usize = 4;
+
 #[derive(Debug, Clone, Copy)]
 pub struct Play {
+    pub priority: Priority,
     pub tone: Tone,
     pub gains: [f32; 2],
 }
@@ -68,6 +79,7 @@ impl Play {
         let level = volume.master.clamp(0., 1.) * bus.clamp(0., 1.) * strength.clamp(0., 1.)
             / (1. + 0.15 * distance);
         Self {
+            priority: Priority::Normal,
             tone,
             gains: [
                 level * (0.5 - 0.45 * pan).sqrt(),
@@ -86,8 +98,8 @@ struct Voice {
     frames: u32,
 }
 
-/// No unbounded queue or replacement clicks. Drop a fifth copy of a sound
-/// or a seventeenth concurrent voice. A soft limiter bounds the stereo sum.
+/// Up to four details can borrow free slots. Normal sounds can always
+/// reclaim them. A soft limiter bounds the stereo sum.
 pub struct Mixer {
     rate: u32,
     voices: Vec<Voice>,
@@ -96,7 +108,7 @@ impl Mixer {
     pub fn new(rate: u32) -> Self {
         Self {
             rate,
-            voices: Vec::with_capacity(16),
+            voices: Vec::with_capacity(VOICES),
         }
     }
     pub fn next_frame(&mut self) -> [f32; 2] {
@@ -122,21 +134,36 @@ impl Mixer {
 }
 impl Output for Mixer {
     fn play(&mut self, sound: Play) -> bool {
-        if self.voices.len() >= 16
-            || self
-                .voices
-                .iter()
-                .filter(|v| v.play.tone == sound.tone)
-                .count()
-                >= 4
-            || !sound.gains.iter().all(|x| x.is_finite())
-            || sound.gains == [0., 0.]
-        {
+        if !sound.gains.iter().all(|gain| gain.is_finite()) || sound.gains == [0.; 2] {
             return false;
         }
         let frames = (u64::from(self.rate) * u64::from(sound.tone.milliseconds) / 1000) as u32;
         if frames < 2 {
             return false;
+        }
+        let detail = |voice: &Voice| voice.play.priority == Priority::Detail;
+        if sound.priority == Priority::Detail {
+            if self.voices.len() == VOICES
+                || self.voices.iter().filter(|voice| detail(voice)).count() >= DETAIL_LIMIT
+            {
+                return false;
+            }
+        } else {
+            if self
+                .voices
+                .iter()
+                .filter(|voice| !detail(voice) && voice.play.tone == sound.tone)
+                .count()
+                >= PER_TONE
+            {
+                return false;
+            }
+            if self.voices.len() == VOICES {
+                let Some(oldest) = self.voices.iter().position(detail) else {
+                    return false;
+                };
+                self.voices.remove(oldest);
+            }
         }
         self.voices.push(Voice {
             play: sound,
@@ -175,4 +202,32 @@ fn positional_limits_groups_and_envelope() {
     }
     assert_eq!(mixer.next_frame(), [0.; 2]);
     assert!(mixer.voices.is_empty());
+}
+
+#[test]
+fn detail_cannot_displace_or_block_normal_sounds() {
+    let mut mixer = Mixer::new(48000);
+    let mut sound = Play {
+        tone: Tone::PICKUP,
+        gains: [0.2; 2],
+        priority: Priority::Detail,
+    };
+    assert_eq!(
+        (0..10000).filter(|_| mixer.play(sound)).count(),
+        DETAIL_LIMIT
+    );
+    sound.priority = Priority::Normal;
+    for tone in [Tone::RETURN, Tone::JUMP, Tone::LAND, Tone::PICKUP] {
+        sound.tone = tone;
+        for _ in 0..4 {
+            assert!(mixer.play(sound));
+        }
+    }
+    sound.priority = Priority::Detail;
+    assert!(!mixer.play(sound));
+    assert_eq!(mixer.voices.len(), VOICES);
+    assert!(mixer
+        .voices
+        .iter()
+        .all(|voice| voice.play.priority == Priority::Normal));
 }

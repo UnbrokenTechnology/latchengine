@@ -1,4 +1,4 @@
-use super::{Mixer, Output, Play};
+use super::{Mixer, Output, Play, Priority, DETAIL_LIMIT};
 use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
     FromSample, SampleFormat, SizedSample, Stream, StreamConfig,
@@ -20,6 +20,7 @@ const QUEUE_CAPACITY: usize = 32;
 #[derive(Clone)]
 struct Sender {
     queue: Arc<ArrayQueue<(Instant, Play)>>,
+    details: Arc<ArrayQueue<(Instant, Play)>>,
     lost: Arc<AtomicBool>,
     running: Arc<AtomicBool>,
 }
@@ -27,6 +28,7 @@ impl Sender {
     fn new() -> Self {
         Self {
             queue: Arc::new(ArrayQueue::new(QUEUE_CAPACITY)),
+            details: Arc::new(ArrayQueue::new(DETAIL_LIMIT)),
             lost: Arc::new(AtomicBool::new(false)),
             running: Arc::new(AtomicBool::new(true)),
         }
@@ -39,12 +41,14 @@ impl Sender {
     }
     fn drain(&self, mixer: &mut Mixer) {
         self.running.store(true, Ordering::Relaxed);
-        for _ in 0..QUEUE_CAPACITY {
-            let Some((created, sound)) = self.queue.pop() else {
-                break;
-            };
-            if !self.lost.load(Ordering::Relaxed) && created.elapsed() <= MAX_AGE {
-                mixer.play(sound);
+        for queue in [&self.queue, &self.details] {
+            for _ in 0..queue.capacity() {
+                let Some((created, sound)) = queue.pop() else {
+                    break;
+                };
+                if !self.lost.load(Ordering::Relaxed) && created.elapsed() <= MAX_AGE {
+                    mixer.play(sound);
+                }
             }
         }
     }
@@ -58,8 +62,11 @@ impl Output for Route {
             return false;
         };
         route.as_ref().is_some_and(|sender| {
-            !sender.lost.load(Ordering::Relaxed)
-                && sender.queue.push((Instant::now(), sound)).is_ok()
+            let queue = match sound.priority {
+                Priority::Normal => &sender.queue,
+                Priority::Detail => &sender.details,
+            };
+            !sender.lost.load(Ordering::Relaxed) && queue.push((Instant::now(), sound)).is_ok()
         })
     }
 }
@@ -217,6 +224,7 @@ fn lost_device_drops_requests() {
     };
     let play = Play {
         tone: super::Tone::PICKUP,
+        priority: Priority::Normal,
         gains: [0.5; 2],
     };
     let open = |_: &u8, sender: &Sender| Some(sender.clone());
@@ -251,4 +259,24 @@ fn lost_device_drops_requests() {
     assert_eq!(mixer.voices.len(), 1);
     let _busy = monitor.route.0.lock().unwrap();
     assert!(!route.play(play));
+}
+
+#[test]
+fn details_never_fill_the_gameplay_queue() {
+    let mut route = Route::default();
+    *route.0.lock().unwrap() = Some(Sender::new());
+    let mut sound = Play {
+        tone: super::Tone::LAND,
+        gains: [0.1; 2],
+        priority: Priority::Detail,
+    };
+    assert_eq!(
+        (0..10000).filter(|_| route.play(sound)).count(),
+        DETAIL_LIMIT
+    );
+    sound.priority = Priority::Normal;
+    assert_eq!(
+        (0..100).filter(|_| route.play(sound)).count(),
+        QUEUE_CAPACITY
+    );
 }

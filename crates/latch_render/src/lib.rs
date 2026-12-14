@@ -36,6 +36,7 @@ pub struct DeviceCapabilities {
     pub supports_instancing: bool,
 }
 pub mod camera;
+pub mod history;
 mod meshes;
 pub mod text;
 mod text_batch;

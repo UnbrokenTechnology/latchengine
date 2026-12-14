@@ -1,6 +1,7 @@
 //! A client's heard history belongs to one game session. It survives rollback.
+use crate::footsteps::{step_sound, Footfall, Footsteps};
 use crate::{Client, Key, Position, Result, Shape};
-use latch_audio::{Group, Output, Play, Tone, Volumes};
+use latch_audio::{Group, Output, Play, Priority, Tone, Volumes};
 use latch_core::{
     events::{Event, EventId},
     feedback::{Collected, Jumped, Landed, Pickup, Returned},
@@ -8,6 +9,7 @@ use latch_core::{
     units::UNITS_PER_METRE,
 };
 use latch_render::{
+    history::{PresentationHistory, Sample},
     scene::Scene,
     text::{Anchor, Label},
 };
@@ -19,7 +21,6 @@ use std::{
 
 const LATE_TICKS: u64 = 8;
 const HISTORY_LIMIT: usize = 16_384;
-const ROLLBACK_TICKS: u64 = 125; // Two seconds at 16 ms per tick.
 const FULL_LANDING_MPS: f32 = 7.;
 
 #[derive(Clone)]
@@ -63,10 +64,11 @@ impl Cue {
 
 type Rule = Box<dyn Fn(Key, &dyn Any) -> (Key, Cue)>;
 pub struct Cues {
+    pub(crate) steps: Footsteps,
     rules: BTreeMap<&'static str, Rule>,
     heard: BTreeSet<EventId>,
-    world: Option<(u64, u64)>,
-    latest: u64,
+    history: PresentationHistory,
+    restarting: bool,
     retired: Option<EventId>,
     output: Option<Box<dyn Output>>,
     pub volumes: Volumes,
@@ -74,15 +76,17 @@ pub struct Cues {
 impl Default for Cues {
     fn default() -> Self {
         let mut cues = Self {
+            steps: Default::default(),
             rules: BTreeMap::new(),
             heard: BTreeSet::new(),
-            world: None,
-            latest: 0,
+            history: Default::default(),
+            restarting: false,
             retired: None,
             output: None,
             volumes: Volumes::default(),
         };
         cues.on::<Collected>(|pickup| Cue::pickup().message(format!("+{}", pickup.points)));
+        cues.on::<Footfall>(step_sound);
         cues.on::<Jumped>(|_| Cue::sound(Tone::JUMP));
         cues.on::<Returned>(|_| Cue::sound(Tone::RETURN).message("Back at start"));
         cues.on::<Landed>(|landing| {
@@ -106,6 +110,9 @@ impl Cues {
             }),
         );
     }
+    pub fn enabled<E: Event>(&self) -> bool {
+        self.rules.contains_key(E::KIND)
+    }
     pub fn silence<E: Event>(&mut self) {
         self.rules.remove(E::KIND);
     }
@@ -120,7 +127,7 @@ impl Cues {
 
     // An ID below the eviction frontier can never become eligible again.
     fn first(&mut self, id: EventId) -> bool {
-        if self.latest.saturating_sub(id.tick) > LATE_TICKS
+        if self.history.latest_tick().saturating_sub(id.tick) > LATE_TICKS
             || self.retired.is_some_and(|old| id <= old)
             || !self.heard.insert(id)
         {
@@ -134,30 +141,28 @@ impl Cues {
 
     /// Start a new playthrough explicitly, including a restart near tick zero.
     pub fn restart(&mut self) {
-        self.latest = 0;
-        self.retired = None;
-        self.heard.clear();
-        self.world = None;
+        self.history = Default::default();
+        self.restarting = true;
     }
-    fn observe(&mut self, state: &Simulation) {
-        let world = state.local_world_id();
-        let tick = state.tick_number().saturating_sub(1);
-        if self.world.is_some_and(|previous| {
-            previous.0 != world.0
-                || (previous != world && self.latest.abs_diff(tick) > ROLLBACK_TICKS)
-        }) {
-            self.restart();
+    pub(crate) fn observe(&mut self, state: &Simulation, scene: &mut Scene) {
+        if self.restarting {
+            scene.restart_footfalls();
+            self.restarting = false;
         }
-        self.world = Some(world);
-        self.latest = self.latest.max(tick);
+        if self.history.observe(state) == Sample::Fresh {
+            self.steps = Default::default();
+            self.retired = None;
+            self.heard.clear();
+        }
     }
 
     /// Present after each completed tick, including catch-up.
     pub fn present(&mut self, state: &Simulation, scene: &mut Scene) {
-        self.observe(state);
+        self.observe(state, scene);
         for event in state.events() {
-            self.respond(state, scene, event.id, event.payload());
+            self.respond(state, scene, event.id, event.payload(), Priority::Normal);
         }
+        self.footsteps(state, scene);
     }
 
     /// Report a view-only fact for the last completed tick. Number repeated
@@ -170,17 +175,24 @@ impl Cues {
         occurrence: u32,
         event: E,
     ) {
-        self.observe(state);
+        self.observe(state, scene);
         let id = EventId {
             tick: state.tick_number().saturating_sub(1),
             entity: actor,
             kind: E::KIND,
             occurrence,
         };
-        self.respond(state, scene, id, &event);
+        self.respond(state, scene, id, &event, Priority::Detail);
     }
 
-    fn respond(&mut self, state: &Simulation, scene: &mut Scene, id: EventId, payload: &dyn Any) {
+    fn respond(
+        &mut self,
+        state: &Simulation,
+        scene: &mut Scene,
+        id: EventId,
+        payload: &dyn Any,
+        priority: Priority,
+    ) {
         if !self.rules.contains_key(id.kind) || !self.first(id) {
             return;
         }
@@ -205,14 +217,16 @@ impl Cues {
             .map(|(source, listener)| {
                 (i64::from(source) - i64::from(listener)) as f32 / UNITS_PER_METRE as f32
             });
-            output.play(Play::spatial(
+            let mut play = Play::spatial(
                 tone,
                 cue.group,
                 self.volumes,
                 cue.strength,
                 delta,
                 [cos, 0., -sin],
-            ));
+            );
+            play.priority = priority;
+            output.play(play);
         }
     }
 }
@@ -256,10 +270,12 @@ impl Client {
 
 #[test]
 fn late_events_and_capacity_have_a_permanent_cutoff() {
-    let mut cues = Cues {
-        latest: 20,
-        ..Default::default()
-    };
+    let mut cues = Cues::default();
+    let mut game = crate::Game::new();
+    for _ in 0..21 {
+        game.step().unwrap();
+    }
+    cues.history.observe(game.simulation());
     let event = |tick, entity| EventId {
         tick,
         entity: Key(entity),

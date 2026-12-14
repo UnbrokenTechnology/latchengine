@@ -52,7 +52,9 @@ Room players start with a score. A regular AI character can opt in at spawn with
 
 Call `show_score` for each player, or `room.client.show_score_named(player, "Mango")` for a custom label. Labels at one anchor stack. Use `Cue::pickup().message(format!("+{}", pickup.points)).tell_everybody()` in a handler for a public reward. A game-defined event can implement `Event::subject` to direct notices and sound to an actor other than its emitter.
 
-The client already responds to pickup, takeoff, landing and return. Use `room.client.cues.silence::<latch_runtime::Jumped>()` to mute one kind or change `room.client.cues.volumes.effects`. For your own facts, define a small type with a unique stable name and emit it from a system after changing the reward in simulation state.
+Walking characters make quiet positional footsteps automatically. To replace the sound use `room.client.cues.on::<Footfall>(|_| Cue::sound(Tone::new(180, 60, 65)))`. To turn it off use `room.client.cues.silence::<Footfall>()`. Import `Footfall`, `Cue` and `Tone` from `latch_runtime`.
+
+The client also responds to pickup, takeoff, landing and return. Use `room.client.cues.silence::<latch_runtime::Jumped>()` to mute one kind or change `room.client.cues.volumes.effects`. For your own facts, define a small type with a unique stable name and emit it from a system after changing the reward in simulation state.
 
 ```rust
 use latch_runtime::{Cue, Event, Tone};
@@ -66,7 +68,7 @@ room.client.cues.on::<Finished>(|_| Cue::sound(Tone::PICKUP).message("Finish!"))
 
 For other labels, push a `Label::new(Anchor::TopRight, "Lap")` or `Label::bound(Anchor::TopRight, "Tick ", |s| s.tick_number())` into `room.client.scene.hud.labels`. The last simultaneous notice occupies bottom centre for 40 ticks. The bundled [Atkinson Hyperlegible Bold](https://github.com/google/fonts/tree/main/ofl/atkinsonhyperlegible) covers Latin text including English, Spanish, French and German. Keep the [OFL licence](crates/latch_render/font/OFL.txt) with distributions. Unsupported characters display as `?`. Labels use a single line without complex shaping.
 
-The default synthesiser uses the followed actor as the listener and the view heading for stereo pan. It samples positions when a sound starts. It mixes up to 16 voices, four per tone. A worker checks the default output once a second, retries after loss and starts a new stream with an empty queue. Supply a nonblocking `Output` with `room.client.cues.output(backend)` to record or replace playback. Headless simulation needs no audio device.
+The default synthesiser uses the followed actor as the listener and the view heading for stereo pan. It samples positions when a sound starts. It mixes up to 16 voices with four normal copies per tone. Up to four local sounds can borrow slots that gameplay sounds can reclaim. A worker checks the default output once a second, retries after loss and starts a new stream with an empty queue. Supply a nonblocking `Output` with `room.client.cues.output(backend)` to record or replace playback. Headless simulation needs no audio device.
 
 ## Control a character
 

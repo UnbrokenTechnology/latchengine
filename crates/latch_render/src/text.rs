@@ -131,7 +131,7 @@ fn glyph(font: &FontRef, character: char) -> GlyphId {
     }
 }
 
-/// R8 coverage for pixel single line. Long lines fit the safe width.
+/// R8 coverage for a single line. Long lines fit the safe width.
 pub(crate) fn raster(
     font: &FontRef,
     text: &str,
