@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Position, Room};
+use crate::Position;
 use std::time::Duration;
 use KeyCode::*;
 
@@ -78,9 +78,7 @@ fn analog_range_and_disconnect() {
 #[test]
 fn next_tick_at_every_millisecond_phase_and_no_repeated_tap() -> crate::Result<()> {
     for ms in 0..16 {
-        let mut room = Room::flat(12., 4.5, 12.)?;
-        let player = room.walking_player(0)?;
-        let mut room = room.client;
+        let (mut room, player) = fixed_speed_fixture(4.5)?;
         room.advance(Duration::from_millis(ms), |_, _| panic!())?;
         room.devices.controls(0).key(KeyD, true);
         room.devices.controls(0).key(KeyD, false);
@@ -107,9 +105,7 @@ fn next_tick_at_every_millisecond_phase_and_no_repeated_tap() -> crate::Result<(
 #[test]
 fn live_intents_replay_at_every_display_rate() -> crate::Result<()> {
     assert_eq!(std::mem::size_of::<Locomotion>(), 3);
-    let mut room = Room::flat(12., 4.5, 12.)?;
-    let player = room.walking_player(0)?;
-    let mut room = room.client;
+    let (mut room, player) = fixed_speed_fixture(4.5)?;
     let mut records = vec![];
     let mut hashes = vec![];
     for id in 0..1000 {
@@ -142,9 +138,7 @@ fn live_intents_replay_at_every_display_rate() -> crate::Result<()> {
         }
     }
     for hz in [30u64, 60, 144] {
-        let mut playback = Room::flat(12., 4.5, 12.)?;
-        let key = playback.walking_player(0)?;
-        let mut playback = playback.client;
+        let (mut playback, key) = fixed_speed_fixture(4.5)?;
         for (id, &a) in records.iter().enumerate() {
             playback.game.inputs_at(id as u64)?.set(key, a);
         }
@@ -166,9 +160,7 @@ fn live_intents_replay_at_every_display_rate() -> crate::Result<()> {
 
 #[test]
 fn camera_relative_input_is_world_space_and_speed_is_bounded() -> crate::Result<()> {
-    let mut room = crate::Room::flat(12., 5., 12.)?;
-    let k = room.walking_player(0)?;
-    let mut room = room.client;
+    let (mut room, k) = fixed_speed_fixture(5.)?;
     room.scene.camera.orbit(90., 0.);
     room.devices.controls(0).key(KeyCode::KeyW, true);
     room.advance(std::time::Duration::from_millis(16), |_, _| {})?;
@@ -202,4 +194,21 @@ fn stick_mouse_and_dpad_orbit_and_move() {
     c.focus(false);
     c.mouse(300., 200., &mut camera);
     assert!((camera.heading() - 180.).abs() < 0.001);
+}
+
+// Exact displacement is part of these input timing assertions. Supply an
+// instantaneous rule explicitly so acceleration cannot mask a dropped tick.
+fn fixed_speed_fixture(height: f64) -> crate::Result<(crate::Client, crate::Key)> {
+    use crate::{flat_motor, Client, Game, Key, Scene, Walker};
+    use latch_core::scheduler::{Schedule, Simulation};
+    let k = Key(1);
+    let schedule = Schedule::build(vec![flat_motor(12., 12.)?])?;
+    let mut game = Game::from_simulation(Simulation::new(schedule, 0));
+    game.spawn(k, Walker::default().at(Position::default()))?;
+    let mut client = Client::new(game, Scene::new(12., height, 12.)?);
+    client.scene.follow(k);
+    client
+        .sources
+        .possess(k, client.devices.add(Controls::default()));
+    Ok((client, k))
 }

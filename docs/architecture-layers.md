@@ -48,4 +48,4 @@ For rollback across a death or source swap, use `let saved = sources.save(&game)
 | Runtime source owned orchard art, route, title and verification | Now put the application beside examples and use public parts. |
 | Legacy PoC examples still run private loops and mix input with drawing | Later migrate or archive these experiments independently. |
 
-Framework means the host, typed sources, schedule, scene and client. Locomotion, the controller, the optional flat motor, keyboard and pad mappings, follow camera and Room are replaceable defaults. The orchard is a consumer.
+Framework means the host, typed sources, schedule, scene and client. Locomotion, the controller, keyboard and pad mappings, follow camera and Room are replaceable defaults. The orchard is a consumer. Room constructs Game::new, where intents feed the controller before level movement. A flat motor is available only as an explicit custom system. Assisted stair edges count as support. The client smooths supported height for the mesh and camera together, outside the snapshot and hash.

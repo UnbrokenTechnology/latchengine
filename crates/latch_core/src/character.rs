@@ -226,13 +226,13 @@ impl Motor {
     pub fn drive(
         self,
         goal: Locomotion,
-        grounded: bool,
+        supported: bool,
         state: &mut JumpState,
         v: &mut Velocity,
         air_jumps: u16,
     ) -> bool {
         let target = goal.at_speed(self.speed);
-        let rate = match (grounded, target.x == 0 && target.z == 0) {
+        let rate = match (supported, target.x == 0 && target.z == 0) {
             (true, false) => self.acceleration,
             (true, true) => self.braking,
             (false, false) => self.air_acceleration,
@@ -252,22 +252,22 @@ impl Motor {
         }
         let fresh = goal.jump.requests_takeoff() && state.requesting == 0;
         state.requesting = u16::from(goal.jump.requests_takeoff());
-        if grounded {
+        if supported {
             state.grace_left = self.grace;
             state.air_jumps_used = 0;
         }
-        let supported = grounded || state.grace_left > 0;
+        let can_jump = supported || state.grace_left > 0;
         let jump =
-            (fresh || state.buffer_left > 0) && (supported || state.air_jumps_used < air_jumps);
+            (fresh || state.buffer_left > 0) && (can_jump || state.air_jumps_used < air_jumps);
         if jump {
-            if !supported {
+            if !can_jump {
                 state.air_jumps_used += 1;
             }
             state.grace_left = 0;
             state.buffer_left = 0;
             v.y = self.launch;
         } else {
-            if !grounded {
+            if !supported {
                 state.grace_left = state.grace_left.saturating_sub(1);
             }
             state.buffer_left = if fresh {
@@ -285,8 +285,8 @@ impl Motor {
 }
 
 pub fn controller() -> System {
-    controller_with(|motor, goal, grounded, state, velocity| {
-        motor.drive(goal, grounded, state, velocity, 0);
+    controller_with(|motor, goal, supported, state, velocity| {
+        motor.drive(goal, supported, state, velocity, 0);
     })
 }
 
@@ -310,7 +310,7 @@ pub fn controller_with(
                 rule(
                     settings[i],
                     goals[i],
-                    body[i].ground().is_some(),
+                    body[i].is_supported(),
                     &mut jumps[i],
                     v,
                 );
@@ -328,6 +328,13 @@ pub struct FallReturn {
 }
 crate::define_component!(FallReturn, "latch.FallReturn");
 
+impl FallReturn {
+    /// A scene can snap on the next tick when this rule is installed.
+    pub fn pending(self, position: Position) -> bool {
+        position.y < self.limit
+    }
+}
+
 /// Optional course rule. Run before the controller so a missed platform
 /// cannot leave an actor falling forever or carrying a buffered jump home.
 pub fn return_after_fall() -> System {
@@ -343,7 +350,7 @@ pub fn return_after_fall() -> System {
             let jumps = rows.write::<JumpState>()?;
             let velocity = rows.write::<Velocity>()?;
             for (i, p) in rows.write::<Position>()?.iter_mut().enumerate() {
-                if p.y < starts[i].limit {
+                if starts[i].pending(*p) {
                     *p = starts[i].centre;
                     body[i] = starts[i].body;
                     jumps[i] = JumpState::default();

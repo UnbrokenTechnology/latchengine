@@ -1,12 +1,14 @@
 //! cargo run --release --example intent_cost
 use latch_core::{Key, Position};
 use latch_services::{
-    character::{walking_game, Locomotion, Walker},
+    character::{flat_motor, Locomotion, Walker},
     intents::{ai, Sources},
 };
 use std::time::Instant;
 fn main() -> anyhow::Result<()> {
-    let mut game = walking_game(100., 100.)?;
+    use latch_core::scheduler::{Schedule, Simulation};
+    let schedule = Schedule::build(vec![flat_motor(100., 100.)?])?;
+    let mut game = latch_core::Game::from_simulation(Simulation::new(schedule, 0));
     let mut sources = Sources::default();
     for i in 0..10000 {
         let actor = Key(i);

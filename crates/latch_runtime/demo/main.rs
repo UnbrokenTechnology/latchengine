@@ -132,6 +132,11 @@ fn course_uses_grace_and_buffer_at_every_display_rate() -> Result<()> {
                         assert!(jump.buffer_left > 0);
                     }
                     166 => assert!(s.get::<latch_core::Body>(k).unwrap().ground().is_some()),
+                    318 | 550 => {
+                        assert!(s.get::<latch_core::Body>(k).unwrap().is_supported());
+                        assert_eq!(v.x, if tick == 318 { 9600 } else { -2418 });
+                        assert_eq!(v.y, 0);
+                    }
                     420 => assert_eq!(s.get::<Position>(k).unwrap().y, 175000),
                     _ => {}
                 }

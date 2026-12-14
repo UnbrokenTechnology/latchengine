@@ -15,6 +15,7 @@ const CORAL: u32 = 0xff5943;
 
 fn runner() -> CharacterSettings {
     CharacterSettings {
+        speed: 6.,
         return_below: Some(-5.),
         ..Default::default()
     }
@@ -68,15 +69,19 @@ pub fn route() -> Timeline<Locomotion> {
     for tick in 0..TICKS {
         let mut goal = Locomotion::walking(
             match tick {
-                60..=421 => 127,
-                500..=930 => -127,
+                60..=82 => 84,
+                83..=249 => 85,
+                250..=361 => 127, // run up the stairs at 6 m/s
+                443..=463 => -127,
+                464..=637 => -32, // walk back down at about 1.5 m/s
+                638..=960 => -85,
                 _ => 0,
             },
             0,
         );
         goal.jump = match tick {
-            116 | 161 | 715 | 771 => Jump::TAKE_OFF_AND_SUSTAIN,
-            117..=143 | 162..=194 | 716..=743 | 772..=798 => Jump::SUSTAIN,
+            116 | 161 | 760 | 816 => Jump::TAKE_OFF_AND_SUSTAIN,
+            117..=143 | 162..=194 | 761..=788 | 817..=844 => Jump::SUSTAIN,
             _ => Jump::NONE,
         };
         route.set(tick as u64, goal);

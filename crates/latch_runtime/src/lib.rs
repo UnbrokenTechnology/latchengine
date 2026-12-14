@@ -16,7 +16,7 @@ pub use latch_core::{
 pub use latch_render::camera::{Camera, Lighting};
 pub use latch_render::scene::{Scene, Shape};
 pub use latch_services::{
-    character::{flat_motor, walking_game, Jump, Locomotion, Walker},
+    character::{flat_motor, Jump, Locomotion, Walker},
     intents::{ai, Intent, Recording, Remote, Source, Sources, Timeline, WireIntent},
 };
 pub use room::Room;

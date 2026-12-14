@@ -3,7 +3,9 @@ use std::time::Duration;
 
 const HERO: Key = Key(42);
 fn world() -> Result<Client> {
-    let mut game = walking_game(16., 12.)?;
+    use latch_core::scheduler::{Schedule, Simulation};
+    let schedule = Schedule::build(vec![flat_motor(16., 12.)?])?;
+    let mut game = latch_core::Game::from_simulation(Simulation::new(schedule, 0));
     game.spawn(HERO, Walker::default().at(Position::default()))?;
     Ok(Client::new(game, Scene::new(16., 6., 12.)?))
 }

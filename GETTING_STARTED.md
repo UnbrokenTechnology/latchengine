@@ -6,7 +6,7 @@ Use current stable Rust with Cargo and a C toolchain for native dependencies. On
 
 From the repository root, run `cargo run`. Move with the physical WASD positions, arrow keys, D-pad or left stick. Drag with the left or right mouse button or use the right stick to orbit. Connect a pad at any time. Losing focus releases the controls. Close the window to exit.
 
-Head right across the islands. Jump with Space or the south button. Take a running start and hold through the climb to cross the first gap. Press again just before landing to jump across the next one. Continue up the ramp and steps and walk under the low canopy. Miss a platform and you return to the start. The green orchard keeper jumps under AI control. The gems are markers.
+Head right across the islands. The orchard robots can run at 6 m/s. Jump with Space or the south button. At full speed take off about a metre before the first edge and hold through the climb. Press again just before landing to jump across the next one. Continue up the ramp and steps and walk under the low canopy. Miss a platform and you return to the start. The green orchard keeper jumps under AI control. The gems are markers.
 
 - `cargo run -- --headless` runs the recorded course for 16 simulated seconds and prints positions and tick costs.
 - `cargo run -- --verify` compares each of 1,000 ticks with a windowed replay. Leave the window open until it closes automatically.
@@ -34,11 +34,11 @@ Use `Shape::cylinder(radius, height, colour)` or `Shape::capsule(radius, total_h
 
 The camera follows automatically. Try `room.client.scene.camera.distance = 6.0;`, `room.client.scene.camera.orbit(30.0, 5.0);` or `room.client.scene.camera.vertical_fov = 55.0;`. Orbit adds degrees to the current angles. The sun, sky colour, ground tint, ambient strength, shadows and distance fog have defaults in [Lighting](crates/latch_render/src/camera.rs). For example, use `room.client.scene.lighting.fog_density = 0.0;` to clear the fog.
 
-Position changes interpolate between ticks. New entities and restores snap. To teleport, queue `room.client.game.input(player, destination)` and call `room.client.scene.mark_teleport(player)` before that tick. Only the position enters the simulation. Use `Position::metres` and `Velocity::metres_per_second` for checked conversion to integer units.
+Position changes interpolate between ticks. For supported characters, the scene averages the last two simulation heights for the model and camera. A jump or real fall uses the exact height. Replace the rule with `room.client.scene.supported_height = |_, exact| exact;` to disable it. New entities and restores snap. To teleport, queue `room.client.game.input(player, destination)` and call `room.client.scene.mark_teleport(player)` before that tick. Only the position enters the simulation. Use `Position::metres` and `Velocity::metres_per_second` for checked conversion to integer units.
 
 ## Control a character
 
-`Game::new()` runs the controller before solid movement. Use `game.spawn_character(key, centre)?` for the default capsule, or `game.spawn(key, settings.at(centre)?)?` for your own [settings](crates/latch_core/src/character.rs). In a room use `room.controlled_player_at(centre, settings)?` for a custom local actor. Positions are capsule centres. The default radius is 0.32 m and total height is 1.8 m.
+`Game::new()` runs the controller before solid movement. Use `game.spawn_character(key, centre)?` for the default capsule, or `game.spawn(key, settings.at(centre)?)?` for your own [settings](crates/latch_core/src/character.rs). In a room use `room.controlled_player_at(centre, settings)?` for a custom local actor. Positions are capsule centres. For jump permission and walking animation use `Body::is_supported()`. It includes assisted stair edges where `ground()` has no walkable normal. The default radius is 0.32 m and total height is 1.8 m.
 
 - Run at 4 m/s. Ground acceleration and braking are 32 and 40 m/s². In air they are 14 and 8 m/s². Step up to 0.30 m and fall at most 24 m/s.
 - Aim for a 1.5 m jump in 0.4 s. Durations round to the nearest 16 ms tick. Integer gravity gives 1.5015 m in 25 ticks. Releasing cuts upward speed to at most half the launch speed. A tap rises about 0.36 m.
@@ -54,7 +54,7 @@ let double_jump = character::controller_with(|motor, goal, grounded, state, velo
 let schedule = Schedule::build(vec![double_jump, level::movement()])?;
 ```
 
-Include `character::return_after_fall()` first if the course uses it. For different rules call `Motor::drive` from your own system. See the [working example](crates/latch_core/tests/character.rs). Use `Room::flat` for bounded walking without gravity.
+Include `character::return_after_fall()` first if the course uses it. For different rules call `Motor::drive` from your own system. See the [working example](crates/latch_core/tests/character.rs).
 
 ## Use 2D as a locked plane
 

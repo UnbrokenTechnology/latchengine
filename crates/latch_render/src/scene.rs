@@ -2,7 +2,12 @@
 use crate::camera::{Camera, Frustum, Lighting};
 use glam::{DVec3, Mat3, Quat, Vec3};
 use latch_core::{
-    ecs::Entity, game::Axis, scheduler::Simulation, units::UNITS_PER_METRE, Key, Position,
+    character::{FallReturn, Motor},
+    ecs::Entity,
+    game::Axis,
+    scheduler::Simulation,
+    units::UNITS_PER_METRE,
+    Body, Key, Position,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -79,24 +84,53 @@ fn xyz(p: Position) -> DVec3 {
     DVec3::new(p.x as f64, p.y as f64, p.z as f64) / f64::from(UNITS_PER_METRE)
 }
 
+/// Client-only height rule, applied to each supported sample.
+/// Arguments are the previous and current simulation heights in metres.
+/// Use a pure function so the camera and attached parts get the same result.
+pub type HeightRule = fn(f64, f64) -> f64;
+
+/// Two-sample moving average. Split the rise across two ticks, with only
+/// half a tick of delay at steady speed and no residual drift on the landing.
+pub fn smooth_steps(previous: f64, exact: f64) -> f64 {
+    previous + (exact - previous) * 0.5
+}
+
 #[derive(Default, Clone, Copy)]
 struct Motion {
     entity: Option<Entity>,
     previous: DVec3,
     current: DVec3,
+    exact_y: f64,
+    character: bool,
+    supported: bool,
+    returning: bool,
 }
 
 impl Motion {
-    fn sample(&mut self, state: &Simulation, key: Key, reset: bool) -> bool {
+    fn sample(&mut self, state: &Simulation, key: Key, reset: bool, height: HeightRule) -> bool {
         let Some(p) = state.get::<Position>(key) else {
             *self = Self::default();
             return true;
         };
         let entity = state.local_entity(key);
         let next = xyz(p);
-        let continuous = !reset && entity == self.entity;
+        let continuous = !reset && !self.returning && entity == self.entity;
+        self.character = state.get::<Motor>(key).is_some();
+        let supported = self.character
+            && state
+                .get::<Body>(key)
+                .is_some_and(|body| body.is_supported());
+        self.returning = self.character
+            && state
+                .get::<FallReturn>(key)
+                .is_some_and(|rule| rule.pending(p));
         self.previous = if continuous { self.current } else { next };
         self.current = next;
+        if continuous && supported && self.supported {
+            self.current.y = height(self.exact_y, next.y);
+        }
+        self.exact_y = next.y;
+        self.supported = supported;
         self.entity = entity;
         !continuous
     }
@@ -116,6 +150,8 @@ struct Item {
 pub struct Scene {
     pub camera: Camera,
     pub lighting: Lighting,
+    /// Override with `|_, exact| exact` for unfiltered steps.
+    pub supported_height: HeightRule,
     pub(crate) half: Vec3,
     items: Vec<Item>,
     follow: Option<Key>,
@@ -142,6 +178,7 @@ impl Scene {
         Ok(Self {
             camera: Camera::default(),
             lighting: Lighting::default(),
+            supported_height: smooth_steps,
             half: size.as_vec3() * 0.5,
             items: vec![],
             follow: None,
@@ -215,15 +252,22 @@ impl Scene {
         self.sampled = Some(tick);
         for item in &mut self.items[start..] {
             if let Some(key) = item.key {
-                item.motion
-                    .sample(state, key, reset || self.teleports.contains(&key));
+                item.motion.sample(
+                    state,
+                    key,
+                    reset || self.teleports.contains(&key),
+                    self.supported_height,
+                );
             }
         }
         let snap = self.follow.is_some_and(|key| {
             (!same_tick || self.target.entity.is_none())
-                && self
-                    .target
-                    .sample(state, key, reset || self.teleports.contains(&key))
+                && self.target.sample(
+                    state,
+                    key,
+                    reset || self.teleports.contains(&key),
+                    self.supported_height,
+                )
         });
         if !same_tick && !reset {
             self.teleports.clear();
@@ -247,6 +291,11 @@ impl Scene {
             let old = self.centre.current;
             self.centre.previous = if snap { goal } else { old };
             self.centre.current = self.centre.previous.lerp(goal, 0.2);
+            // Follow the same height once. A second filter would trail the
+            // actor up steps and keep drifting on a jump or real fall.
+            if self.target.character {
+                self.centre.current.y = goal.y;
+            }
             if snap {
                 self.angles = [0.; 2];
                 self.stride = 0.;

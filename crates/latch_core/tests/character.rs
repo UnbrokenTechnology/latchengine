@@ -57,6 +57,7 @@ fn leave_an_actual_ledge_and_jump_on_the_last_grace_tick() {
             }
         }
         assert!(pos(&g).x > 100000 && g.ground(HERO).is_none());
+        assert!(!g.get::<latch_core::Body>(HERO).unwrap().is_supported());
         assert_eq!(state(&g).grace_left, 6);
         for _ in 0..delay {
             tick(&mut g, 127, Jump::NONE);
@@ -197,6 +198,8 @@ fn ramps_and_steps_keep_support_in_both_directions() -> Result {
                     pos(&g)
                 );
                 assert!((pos(&g).y - previous.y) * i32::from(dir.signum()) >= 0);
+                assert!(g.get::<latch_core::Body>(HERO).unwrap().is_supported());
+                assert_eq!(state(&g).grace_left, 6);
                 if steps != 5 {
                     assert!(
                         g.ground(HERO).is_some(),
@@ -286,5 +289,93 @@ fn authored_arc_and_air_control_are_per_actor() -> Result {
         tick(&mut g, 0, Jump::NONE);
     }
     assert_eq!(velocity(&g), Velocity::default());
+    Ok(())
+}
+
+#[test]
+fn jump_from_every_tick_on_each_flight() -> Result {
+    use latch_core::Body;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    for (rise, tread) in [(0.30, 0.20), (0.15, 0.28)] {
+        for speed in [1.5, 6.] {
+            for down in [false, true] {
+                let launches = Arc::new(AtomicUsize::new(0));
+                let counter = launches.clone();
+                let observe = controller_with(move |motor, goal, supported, state, v| {
+                    if motor.drive(goal, supported, state, v, 0) {
+                        counter.fetch_add(1, Ordering::Relaxed);
+                    }
+                });
+                let mut g = Game::from_simulation(Simulation::new(
+                    Schedule::build(vec![observe, latch_core::level::movement()])?,
+                    0,
+                ));
+                let length = 10. * tread;
+                floor(&mut g, 0, -6., 0., 0.);
+                for i in 0..10 {
+                    let x = i as f64 * tread;
+                    let top = (i + 1) as f64 * rise;
+                    g.spawn_box(
+                        Key(2 + i),
+                        LevelBox::metres([x + tread / 2., top / 2., 0.], [tread, top, 4.])?,
+                    )?;
+                }
+                floor(&mut g, 12, length, length + 6., 10. * rise);
+                let (x, y, dir) = if down {
+                    (length + 1., 0.9 + 10. * rise, -127)
+                } else {
+                    (-1., 0.9, 127)
+                };
+                // No grace or buffer to hide a missed decision.
+                let settings = CharacterSettings {
+                    speed,
+                    coyote_time: 0.,
+                    jump_buffer: 0.,
+                    ..Default::default()
+                };
+                g.spawn(HERO, settings.at(Position::metres(x, y, 0.)?)?)?;
+                tick(&mut g, 0, Jump::NONE);
+                let mut edges = 0;
+                let mut presses = 0;
+                loop {
+                    let p = pos(&g);
+                    let body = g.get::<Body>(HERO).unwrap();
+                    assert!(
+                        body.is_supported(),
+                        "{rise}/{tread} speed {speed} down {down} {p:?}"
+                    );
+                    edges += usize::from(body.ground().is_none());
+                    let save = g.simulation().save();
+                    tick(&mut g, dir, Jump::TAKE_OFF_AND_SUSTAIN);
+                    let launch = velocity(&g).y;
+                    assert!(
+                        launch > 0 && pos(&g).y > p.y,
+                        "{rise}/{tread} speed {speed} down {down} {p:?} {launch}"
+                    );
+                    assert_eq!(state(&g).buffer_left, 0);
+                    assert_eq!(state(&g).grace_left, 0);
+                    tick(&mut g, dir, Jump::TAKE_OFF_AND_SUSTAIN);
+                    // A tread can redirect horizontal speed upward. Count actual takeoffs.
+                    assert_eq!(launches.swap(0, Ordering::Relaxed), 1);
+                    g.restore(&save)?;
+                    tick(&mut g, dir, Jump::NONE);
+                    presses += 1;
+                    assert!(presses < 220);
+                    let x = f64::from(pos(&g).x) / 100000.;
+                    let finished = if down { x < -0.65 } else { x > length + 0.65 };
+                    if finished {
+                        break;
+                    }
+                }
+                assert!(edges > 0);
+                println!(
+                    "{rise}/{tread} speed {speed} down {down}: {presses} presses, {edges} on edges"
+                );
+            }
+        }
+    }
     Ok(())
 }
