@@ -157,14 +157,15 @@ impl RegionResolver {
     /// needs border copies in `order_free` mode, if no sphere is wider than
     /// `largest` and none moves farther than `max_step` in a tick: each pass
     /// reaches one neighbour, and two neighbours start at most their two
-    /// radii, the margin and both steps apart.
+    /// radii, the margin and both steps apart. Allow another six passes
+    /// per iteration plus one to gather and distribute impact estimates.
     ///
     /// Spheres joined by links count as one body: if one of them is that
     /// near, copy all of them, the links, and whatever is within the rest of
     /// the distance of any of them.
     pub fn copy_distance(&self, largest: u32, max_step: u32) -> u64 {
         let touching = u64::from(largest) + self.params.contact_margin.max(0) as u64;
-        self.config.iterations as u64 * (touching + 2 * u64::from(max_step))
+        super::order_free::copy_hops(self.config.iterations).saturating_mul(touching + 2 * u64::from(max_step))
     }
 
     fn run_order_free<G: GrainComponents>(&mut self, world: &mut World, copies: Option<&World>) -> Result<ResolverStats, ResolverError> {

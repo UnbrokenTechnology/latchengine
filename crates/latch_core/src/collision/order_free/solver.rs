@@ -44,7 +44,7 @@ pub(crate) struct PassState {
     pub end_pushes: u32,
     pub off_pushes: u32,
     /// Touched something in some pass.
-    touched: bool,
+    pub(super) touched: bool,
     /// A body that began the tick asleep was struck, and moves.
     pub struck: bool,
     /// Something kept the body from falling freely in this pass.
@@ -69,7 +69,7 @@ pub(crate) struct Scene<'a> {
 }
 
 /// Run `passes` passes. After pass `k` a body's state depends on the bodies
-/// at most `k` relations away, and on nothing else. A linked group counts
+/// at most `k` relations away from the initial impact estimates. A linked group counts
 /// as one body.
 pub(crate) fn solve(scene: Scene, passes: usize) -> Solved {
     let Scene { bodies, links, params, .. } = scene;
@@ -80,6 +80,9 @@ pub(crate) fn solve(scene: Scene, passes: usize) -> Solved {
     // One entry per body and relation, if any pair is unequal enough.
     let unequal = |i: usize| scene.relations.of(i).iter().any(|&j| is_light_for(&bodies[i], &bodies[j as usize]));
     let entries = if (0..bodies.len()).into_par_iter().any(unequal) { scene.relations.first(bodies.len()) } else { 0 };
+    if entries > 0 {
+        super::impact::seed(scene, &mut before, passes);
+    }
     let mut presses_before = vec![Press::default(); entries];
     let mut presses = presses_before.clone();
     for pass in 0..passes {

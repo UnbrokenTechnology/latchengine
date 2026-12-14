@@ -4,8 +4,8 @@
 #[derive(Clone, Copy, Debug)]
 pub struct ResolverConfig {
     /// Gauss-Seidel sweeps over each region per tick; with `order_free`,
-    /// passes over all grains, and so the number of neighbours a push (and
-    /// the need for border copies) reaches per tick.
+    /// passes over all grains. Use `RegionResolver::copy_distance` for
+    /// border copies, since impact estimates need additional neighbours.
     pub iterations: usize,
     /// A block is `2^block_shift` cells along each axis (cells are one
     /// diameter wide). 3 gives 8³ = 512 cells, about 600 packed grains.
