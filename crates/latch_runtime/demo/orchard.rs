@@ -1,7 +1,6 @@
 //! Sky Orchard. Only the central terrace is walkable. All scenery is visual.
-use latch_runtime::{Actions, Key, Result, Room, Shape as S};
+use latch_runtime::{Client, Key, Locomotion, Result, Room, Shape as S, Timeline};
 
-pub const PLAYER: Key = Key(1);
 pub const TICKS: usize = 1000;
 type Point = (f64, f64, f64);
 const LEAF: u32 = 0x69db84;
@@ -11,18 +10,29 @@ const CREAM: u32 = 0xffefc2;
 const MANGO: u32 = 0xffad26;
 const CORAL: u32 = 0xff5943;
 
-pub fn playable() -> Result<Room> {
+pub fn playable() -> Result<(Client, Key)> {
     let mut r = Room::new(10., 8., 8.)?;
-    garden(&mut r)?;
     let k = r.controlled_player()?;
+    Ok((decorate(r.client, k)?, k))
+}
+
+fn decorate(mut r: Client, k: Key) -> Result<Client> {
+    r.title = "Latch • Sky Orchard".into();
+    garden(&mut r)?;
     r.scene.face_motion(k);
     character(&mut r, k)?;
     Ok(r)
 }
 
 /// Closed route in world space. No view input is needed for replay.
-pub fn room() -> Result<Room> {
-    let mut r = playable()?;
+pub fn recorded() -> Result<(Client, Key)> {
+    let (mut r, player) = playable()?;
+    r.sources.possess(player, route());
+    Ok((r, player))
+}
+
+pub fn route() -> Timeline<Locomotion> {
+    let mut route = Timeline::default();
     for tick in 0..TICKS {
         let (x, z) = match tick % 500 {
             0..=34 | 435..=499 => (0, 0),
@@ -33,14 +43,12 @@ pub fn room() -> Result<Room> {
             335..=384 => (127, 0),
             _ => (0, -127),
         };
-        r.game
-            .inputs_at(tick as u64)?
-            .set(PLAYER, Actions::walking(x, z));
+        route.set(tick as u64, Locomotion::walking(x, z));
     }
-    Ok(r)
+    route
 }
 
-fn character(r: &mut Room, k: Key) -> Result<()> {
+fn character(r: &mut Client, k: Key) -> Result<()> {
     let mut part = |p, s| r.attach(k, p, s);
     part((0., 0.57, 0.), S::capsule(0.31, 0.77, 0x177b9a))?;
     part((0., 0.63, -0.28), S::cuboid((0.48, 0.52, 0.26), INK))?;
@@ -86,7 +94,7 @@ fn character(r: &mut Room, k: Key) -> Result<()> {
     part((0., 1.81, 0.), S::sphere(0.085, CORAL))
 }
 
-fn island(r: &mut Room, (x, y, z): Point, w: f32, d: f32) -> Result<()> {
+fn island(r: &mut Client, (x, y, z): Point, w: f32, d: f32) -> Result<()> {
     for (dy, h, inset, c) in [
         (-0.115, 0.23, 0., LEAF),
         (-0.29, 0.12, 0.06, 0x36a987),
@@ -105,7 +113,7 @@ fn island(r: &mut Room, (x, y, z): Point, w: f32, d: f32) -> Result<()> {
     Ok(())
 }
 
-fn fruit_tree(r: &mut Room, (x, y, z): Point, h: f64) -> Result<()> {
+fn fruit_tree(r: &mut Client, (x, y, z): Point, h: f64) -> Result<()> {
     r.place(
         (x, y + h * 0.43, z),
         S::cylinder(0.19, h as f32 * 0.86, 0x995544),
@@ -132,7 +140,7 @@ fn fruit_tree(r: &mut Room, (x, y, z): Point, h: f64) -> Result<()> {
     Ok(())
 }
 
-fn gem(r: &mut Room, (x, y, z): Point) -> Result<()> {
+fn gem(r: &mut Client, (x, y, z): Point) -> Result<()> {
     r.place(
         (x, y, z),
         S::cuboid((0.41, 0.41, 0.41), 0xff8617).rotated(32., 22., 45.),
@@ -143,7 +151,7 @@ fn gem(r: &mut Room, (x, y, z): Point) -> Result<()> {
     )
 }
 
-fn windmill(r: &mut Room, (x, y, z): Point) -> Result<()> {
+fn windmill(r: &mut Client, (x, y, z): Point) -> Result<()> {
     r.place((x, y + 1.45, z), S::cylinder(0.91, 2.9, CREAM))?;
     r.place((x, y + 2.97, z), S::cylinder(1.08, 0.26, CORAL))?;
     r.place((x, y + 3.12, z), S::sphere(0.88, CORAL))?;
@@ -170,7 +178,7 @@ fn windmill(r: &mut Room, (x, y, z): Point) -> Result<()> {
     r.place((x, y + 2.87, z + 1.35), S::sphere(0.32, MANGO))
 }
 
-fn garden(r: &mut Room) -> Result<()> {
+fn garden(r: &mut Client) -> Result<()> {
     island(r, (0., 0., 0.), 10., 8.)?;
     for (x, y, z, w, d) in [
         (-2.22, 0.55, -6.55, 3.45, 3.),
@@ -265,6 +273,31 @@ fn garden(r: &mut Room) -> Result<()> {
                 )?;
             }
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn same_orchard_from_public_parts() -> Result<()> {
+    use latch_core::scheduler::{Schedule, Simulation};
+    use latch_runtime::{flat_motor, Client, Game, Position, Scene, Walker};
+    let (mut preset, player) = recorded()?;
+    let schedule = Schedule::build(vec![latch_core::game::movement(), flat_motor(10., 8.)?])?;
+    let mut game = Game::from_simulation(Simulation::new(schedule, 0));
+    game.spawn(player, Walker::default().at(Position::default()))?;
+    let mut scene = Scene::new(10., 8., 8.)?;
+    scene.follow(player);
+    let mut built = decorate(Client::new(game, scene), player)?;
+    built.sources.possess(player, route());
+    for id in 0..TICKS {
+        for client in [&mut built, &mut preset] {
+            client.advance(std::time::Duration::from_millis(16), |_, _| {})?;
+        }
+        assert_eq!(
+            built.game.simulation().state_hash(),
+            preset.game.simulation().state_hash(),
+            "tick {id}"
+        );
     }
     Ok(())
 }

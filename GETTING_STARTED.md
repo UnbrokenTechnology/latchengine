@@ -30,11 +30,11 @@ fn main() -> latch_runtime::Result<()> {
 
 Room dimensions are width, height and depth. Shape positions are centres. Y points up and the default camera looks toward negative Z. Use metres and colours in `0xRRGGBB`. The player starts at the origin and walks at up to 2.5 m/s within the room’s X and Z limits. The floor and sphere are visual.
 
-Use `Shape::cylinder(radius, height, colour)` or `Shape::capsule(radius, total_height, colour)` for upright solids. Chain `.rotated(pitch, yaw, roll)` in degrees. For your own character, start with `let player = room.controlled_player()?;` and use `room.attach(player, offset, shape)?;`. See [Sky Orchard](crates/latch_runtime/src/first_room.rs) for limbs that swing with distance walked.
+Use `Shape::cylinder(radius, height, colour)` or `Shape::capsule(radius, total_height, colour)` for upright solids. Chain `.rotated(pitch, yaw, roll)` in degrees. For your own character, start with `let player = room.controlled_player()?;` and use `room.client.attach(player, offset, shape)?;`. See [Sky Orchard](crates/latch_runtime/demo/orchard.rs) for limbs that swing with distance walked.
 
-The camera follows automatically. Try `room.scene.camera.distance = 6.0;`, `room.scene.camera.orbit(30.0, 5.0);` or `room.scene.camera.vertical_fov = 55.0;`. Orbit adds degrees to the current angles. The sun, sky colour, ground tint, ambient strength, shadows and distance fog have defaults in [Lighting](crates/latch_render/src/camera.rs). For example, use `room.scene.lighting.fog_density = 0.0;` to clear the fog.
+The camera follows automatically. Try `room.client.scene.camera.distance = 6.0;`, `room.client.scene.camera.orbit(30.0, 5.0);` or `room.client.scene.camera.vertical_fov = 55.0;`. Orbit adds degrees to the current angles. The sun, sky colour, ground tint, ambient strength, shadows and distance fog have defaults in [Lighting](crates/latch_render/src/camera.rs). For example, use `room.client.scene.lighting.fog_density = 0.0;` to clear the fog.
 
-Position changes interpolate between ticks. New entities and restores snap. To teleport, queue `room.game.input(player, destination)` and call `room.scene.mark_teleport(player)` before that tick. Only the position enters the simulation. Use `Position::metres` and `Velocity::metres_per_second` for checked conversion to integer units.
+Position changes interpolate between ticks. New entities and restores snap. To teleport, queue `room.client.game.input(player, destination)` and call `room.client.scene.mark_teleport(player)` before that tick. Only the position enters the simulation. Use `Position::metres` and `Velocity::metres_per_second` for checked conversion to integer units.
 
 ## Use 2D as a locked plane
 
@@ -42,13 +42,57 @@ Add `room.lock_axis(latch_runtime::Axis::Z);` before running. The simulation kee
 
 Run `cargo run --example locked_station`. The [station](crates/latch_runtime/examples/station/mod.rs) uses the same depth buffer, mesh batches and culling as the orchard. Static artwork can sit at different depths behind the locked player.
 
-## Bind and replay actions
+## Give a character a goal
 
-Import `Action`, `KeyCode` and `Button` from `latch_runtime`. Before running, use `room.controls.bind_key(Action::Jump, KeyCode::KeyJ);` or `room.controls.bind_button(Action::Jump, Button::East);`. Each replaces that action’s bindings on one device type. Key names refer to physical positions on a US keyboard.
+The starter builds a [Client](crates/latch_runtime/src/client.rs) for you. Keep the key returned by `room.walking_player(...)?`. Its first local layout is available through `room.client.devices.controls(0)`. Rebind with `room.client.devices.controls(0).bind_key(Binding::Jump, KeyCode::KeyJ);`. Physical key positions follow the US layout. Both sticks have an 18% radial dead zone. Camera orbit stays local.
 
-Both sticks have a radial 18% dead zone. Movement is resolved against camera yaw before the tick. Each four-byte `Actions` record contains signed world directions `move_x` and `move_z` (−127 to 127) and button flags for `held`, `pressed` and `released`. Diagonal speed is capped. A tap between ticks keeps both edges. Repeated same-kind edges in one tick share a bit. Playback never needs the original camera orientation. Earlier one-axis recordings use a different component schema.
+Each tick the client resolves movement into a world-space `Locomotion` goal. The three wire bytes carry signed X and Z strengths and a jump request. A tap requests takeoff once. Continued ascent is a separate goal. The flat motor only uses movement. Older action recordings have a different format.
 
-Use `let recording = room.run_recorded()?;` to keep the records in memory until the window closes. For a fresh copy of the same room, keep the key returned by `let player = room.walking_player(0x60f4cb)?;`. Queue each record with `room.game.inputs_at(tick)?.set(player, actions);` starting at tick zero. Queued records take priority over devices. Call `room.game.step()?` per tick without a display, or `room.replay_windowed(recording.len())?` for a bounded window replay.
+A second actor can have its own speed, radius and source. Inside the starter, import `latch_runtime::*` and add this before `room.run()`.
+
+```rust
+let bot = Key(20);
+let client = &mut room.client;
+client.game.spawn(bot, Walker::new(1.5, 0.3)?.at(Position::metres(-2., 0., -1.)?))?;
+client.attach(bot, (0., 0.5, 0.), Shape::capsule(0.3, 1., 0x6355ee))?;
+client.sources.possess(bot, ai(|actor, state| {
+    let p = state.get::<Position>(actor).unwrap();
+    Locomotion::walking(if p.x < 0 { 127 } else { 0 }, 0)
+}));
+```
+
+To replace the AI at tick 120 with a second keyboard layout, add the following. The first player keeps the default keys.
+
+```rust
+let mut keys = Controls::keyboard();
+keys.bind_key(Binding::MoveLeft, KeyCode::KeyJ);
+keys.bind_key(Binding::MoveRight, KeyCode::KeyL);
+client.sources.possess_at(120, bot, client.devices.add(keys));
+```
+
+Only one source owns an actor's intent type. `possess` replaces it for the next sample. Scheduled changes apply just before sampling and the last assignment at a given tick wins. `client.sources.release::<Locomotion>(bot)` makes the actor idle. Missing packets and gaps in a `Timeline` also produce the default for that tick. An explicit `game.inputs_at(tick)?.set(actor, goal)` overrides a managed source once. Plain core component writes persist when no router manages them.
+
+## Add a game verb
+
+Add `latch_core` as a path dependency. Define a padding-free component with a stable name and a neutral default. Spawn the actor with `Walker::default().at(position).with(Cast::default())`. Include a system that reads `Cast` in your schedule. Only the source should write the intent component.
+
+```rust
+#[repr(transparent)]
+#[derive(Clone, Copy, Default)]
+struct Cast(u8);
+latch_core::define_component!(Cast, "orchard.Cast");
+impl latch_runtime::Intent for Cast {}
+```
+
+For a custom key, use `client.sources.possess(actor, client.devices.bind(KeyCode::KeyQ, Cast(2)));`. This requests the goal on each active tick, including a tap between ticks. It runs alongside locomotion. The [complete Cast test](crates/latch_runtime/tests/custom_intent.rs) runs this alongside AI movement and replays from a snapshot. Implement `WireIntent::decode` to accept your own validated packet format.
+
+## Replay and restore
+
+Record with `let tape = room.client.sources.record::<Locomotion>(player);` before launching. Keep the handle after the window closes. In a fresh copy of the game, use `client.sources.possess(player, tape);`. Recordings use absolute ticks and include the resolved result of possession changes. Step with `client.sources.step(&mut client.game)?` headless or `client.advance(elapsed, |_, state| {})?` for a view. The headless parts live in `latch_services::intents` and `latch_services::character`.
+
+Use deterministic AI callbacks that read the pre-tick simulation. Keep any evolving AI memory in components. After restoring a snapshot, install recorded sources on a fresh `Sources` for replay. Source assignments, camera and incoming packets stay outside the simulation. See the [layer rules](docs/architecture-layers.md), [five-source test](crates/latch_runtime/tests/intent_sources.rs) and [orchard assembled without Room](crates/latch_runtime/demo/orchard.rs).
+
+Use `cargo run -- --verify 30`, `60` or `144` to feed fixed frame durations to a real window. Use `cargo run --release --example intent_cost` for 10,000 AI actors.
 
 ## Drive the host yourself
 

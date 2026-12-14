@@ -1,11 +1,11 @@
 //! The former station, built from boxes and cylinders along the depth axis.
 use latch_runtime::{Axis, Result, Room, Shape};
-pub fn station() -> Result<Room> {
+pub fn station() -> Result<latch_runtime::Client> {
     let mut room = Room::new(12., 4.5, 12.)?;
     room.lock_axis(Axis::Z);
-    room.scene.lighting.fog_density = 0.;
-    room.scene.lighting.sun_direction = [-0.12, 0.15, 1.];
-    room.scene.lighting.shadows = false;
+    room.client.scene.lighting.fog_density = 0.;
+    room.client.scene.lighting.sun_direction = [-0.12, 0.15, 1.];
+    room.client.scene.lighting.shadows = false;
     let mut z = -3.6;
     macro_rules! panel {
         (($x:expr,$y:expr),($w:expr,$h:expr),$c:expr $(,)?) => {{
@@ -108,18 +108,19 @@ pub fn station() -> Result<Room> {
         panel!((x, 0.12), (0.80, 0.14), 0xff9164)?;
     }
     let player = room.controlled_player()?;
-    room.attach(player, (0., 0., 0.), Shape::sphere(0.32, 0x60f4cb))?;
+    room.client
+        .attach(player, (0., 0., 0.), Shape::sphere(0.32, 0x60f4cb))?;
     for (x, y, depth, r, c) in [
         (0., 0.045, 0.29, 0.218, 0x14314a),
         (-0.078, 0.065, 0.36, 0.036, 0xfff4c5),
         (0.078, 0.065, 0.36, 0.036, 0xfff4c5),
         (0., 0.385, 0., 0.057, 0xffce58),
     ] {
-        room.attach(
+        room.client.attach(
             player,
             (x, y, depth),
             Shape::cylinder(r, 0.07, c).rotated(90., 0., 0.),
         )?;
     }
-    Ok(room)
+    Ok(room.client)
 }
