@@ -11,8 +11,45 @@ use super::{EntityRecord, Key, Schedule, SimError, TickInfo, TickInputs};
 use crate::ecs::{
     ArchetypeId, ArchetypeLayout, Component, ComponentId, EntityBuilder, PageBudget, World,
 };
+use crate::{game::Axis, Position, Velocity};
 use latch_env::memory::Memory;
 use std::sync::Mutex;
+
+impl Axis {
+    fn project(self, world: &mut World) {
+        for id in [Position::id(), Velocity::id()] {
+            world.for_each(&[id], |storage| {
+                let col = storage.column_mut(id).expect("matched column");
+                for page in 0..col.page_count() {
+                    let rows = col.page_range(page);
+                    if !rows.is_empty() {
+                        self.clear(col, rows);
+                    }
+                }
+            });
+        }
+    }
+
+    fn clear(self, col: &mut crate::ecs::storage::ComponentColumn, rows: std::ops::Range<usize>) {
+        if col.plan().component_id == Position::id() {
+            for p in col.current_mut::<Position>(rows).expect("matched position") {
+                match self {
+                    Self::X => p.x = 0,
+                    Self::Y => p.y = 0,
+                    Self::Z => p.z = 0,
+                }
+            }
+        } else {
+            for v in col.current_mut::<Velocity>(rows).expect("matched velocity") {
+                match self {
+                    Self::X => v.x = 0,
+                    Self::Y => v.y = 0,
+                    Self::Z => v.z = 0,
+                }
+            }
+        }
+    }
+}
 
 /// One server's simulation.
 ///
@@ -30,6 +67,8 @@ pub struct Simulation {
     ghost_keys: KeyIndex,
     schedule: Schedule,
     tick: u64,
+    restores: u64,
+    plane: Option<Axis>,
     seed: u64,
     tile_bytes: usize,
     commands: Mutex<Vec<Command>>,
@@ -49,6 +88,8 @@ impl Simulation {
             ghost_keys: KeyIndex::default(),
             schedule,
             tick: 0,
+            restores: 0,
+            plane: None,
             seed,
             // A tile's working set: about one L1 data cache.
             tile_bytes: Memory::detect().l1.max(16 * 1024),
@@ -57,9 +98,34 @@ impl Simulation {
         }
     }
 
+    /// Like the schedule this constraint is a rule, retained across restores.
+    pub fn lock_axis(&mut self, axis: Axis) {
+        self.plane = Some(axis);
+        axis.project(&mut self.world);
+        axis.project(&mut self.ghosts);
+    }
+
+    fn project_spawn(&mut self, entity: crate::ecs::Entity) -> Result<(), SimError> {
+        if let Some(axis) = self.plane {
+            let loc = self.world.locate(entity)?;
+            let storage = self.world.storage_mut(loc.archetype).unwrap();
+            for id in [Position::id(), Velocity::id()] {
+                if let Ok(col) = storage.column_mut(id) {
+                    axis.clear(col, loc.index..loc.index + 1);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Number of the next tick to compute.
     pub fn tick_number(&self) -> u64 {
         self.tick
+    }
+
+    /// Local history invalidation, excluded from snapshots and state hashes.
+    pub fn restore_count(&self) -> u64 {
+        self.restores
     }
 
     pub fn seed(&self) -> u64 {
@@ -107,6 +173,7 @@ impl Simulation {
             return Err(SimError::DuplicateKey { key });
         }
         let entity = self.world.spawn(builder.with(key))?;
+        self.project_spawn(entity)?;
         self.keys.insert(key, entity);
         Ok(())
     }
@@ -123,12 +190,21 @@ impl Simulation {
     /// despawns, advance the tick number.
     pub fn tick(&mut self, inputs: &TickInputs) -> Result<(), SimError> {
         self.apply_inputs(inputs)?;
+        if let Some(axis) = self.plane {
+            if !inputs.is_empty() {
+                axis.project(&mut self.world);
+                axis.project(&mut self.ghosts);
+            }
+        }
         let info = TickInfo {
             tick: self.tick,
             seed: self.seed,
         };
         for stage in 0..self.schedule.stages.len() {
             self.run_stage(stage, &info)?;
+            if let Some(axis) = self.plane {
+                axis.project(&mut self.world);
+            }
         }
         self.apply_commands()?;
         self.tick += 1;
@@ -168,10 +244,14 @@ impl Simulation {
                 }
             }
         }
+        if let Some(axis) = self.plane {
+            axis.project(&mut world);
+        }
         self.world = world;
         self.keys = keys;
         self.ghosts = World::with_page_budget(budget);
         self.ghost_keys.clear();
+        self.restores = self.restores.wrapping_add(1);
         self.tick = snapshot.tick;
         self.seed = snapshot.seed;
         Ok(())
@@ -208,6 +288,7 @@ impl Simulation {
             return Err(SimError::DuplicateKey { key: record.key });
         }
         let entity = spawn_record(&mut self.world, record)?;
+        self.project_spawn(entity)?;
         self.keys.insert(record.key, entity);
         Ok(())
     }
@@ -226,6 +307,9 @@ impl Simulation {
             }
             let entity = spawn_record(&mut ghosts, record)?;
             ghost_keys.insert(record.key, entity);
+        }
+        if let Some(axis) = self.plane {
+            axis.project(&mut ghosts);
         }
         self.ghosts = ghosts;
         self.ghost_keys = ghost_keys;
@@ -337,6 +421,7 @@ impl Simulation {
                     return Err(SimError::DuplicateKey { key });
                 }
                 let entity = self.world.spawn(builder)?;
+                self.project_spawn(entity)?;
                 self.keys.insert(key, entity);
             }
         }

@@ -43,6 +43,10 @@ impl FrameClock {
         (self.lag.as_nanos() / TICK_DURATION.as_nanos()).min(u128::from(u64::MAX)) as u64
     }
 
+    pub fn until_tick(&self) -> Duration {
+        TICK_DURATION.saturating_sub(self.lag)
+    }
+
     pub fn alpha(&self) -> f32 {
         self.lag.min(TICK_DURATION).as_secs_f32() / TICK_DURATION_SECS
     }

@@ -477,6 +477,18 @@ impl ComponentColumn {
         Ok(Self::cast_bytes::<T>(bytes, local.len()))
     }
 
+    /// In-place constraint at a stage boundary, while no systems are running.
+    pub(crate) fn current_mut<T: crate::ecs::Component>(
+        &mut self,
+        range: Range<usize>,
+    ) -> Result<&mut [T], ColumnError> {
+        assert_eq!(self.plan.component_id, T::id());
+        self.validate_typed::<T>()?;
+        let (page, local) = self.localize_range(range)?;
+        let bytes = self.cur_pages[page].slice_bytes_mut(local.start, local.len());
+        Ok(Self::cast_bytes_mut::<T>(bytes, local.len()))
+    }
+
     pub fn slice_write_typed<T>(&mut self, range: Range<usize>) -> Result<&mut [T], ColumnError> {
         self.validate_typed::<T>()?;
         let (page_idx, local) = self.localize_range(range)?;

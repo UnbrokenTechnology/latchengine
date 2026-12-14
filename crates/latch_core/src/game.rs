@@ -16,6 +16,14 @@ use crate::time::FrameClock;
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
+/// A simulation plane through the origin, named for its normal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    X,
+    Y,
+    Z,
+}
+
 /// World coordinates in units of 10 micrometers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
@@ -109,6 +117,10 @@ impl Game {
         }
     }
 
+    pub fn lock_axis(&mut self, axis: Axis) {
+        self.simulation.lock_axis(axis);
+    }
+
     pub fn simulation(&self) -> &Simulation {
         &self.simulation
     }
@@ -161,8 +173,13 @@ impl Game {
     /// Execute exactly one tick independent of frame pacing. As for Simulation,
     /// restore a snapshot after a failed tick before continuing.
     pub fn step(&mut self) -> Result<(), SimError> {
+        self.step_with(|_, _| {})
+    }
+
+    fn step_with(&mut self, sample: impl FnOnce(u64, &mut TickInputs)) -> Result<(), SimError> {
         let start = Instant::now();
-        let commands = self.inputs.remove(&self.next_tick()).unwrap_or_default();
+        let mut commands = self.inputs.remove(&self.next_tick()).unwrap_or_default();
+        sample(self.next_tick(), &mut commands);
         self.simulation.tick(&commands)?;
         if self.costs.len() == HISTORY {
             self.costs.pop_front();
@@ -181,16 +198,31 @@ impl Game {
     pub fn advance_with(
         &mut self,
         elapsed: Duration,
+        after_tick: impl FnMut(u64, &Simulation),
+    ) -> Result<u32, SimError> {
+        self.advance_with_input(elapsed, |_, _| {}, after_tick)
+    }
+
+    /// Sample live input once per actual step, including catch-up steps.
+    pub fn advance_with_input(
+        &mut self,
+        elapsed: Duration,
+        mut before_tick: impl FnMut(u64, &mut TickInputs),
         mut after_tick: impl FnMut(u64, &Simulation),
     ) -> Result<u32, SimError> {
         let count = self.clock.add(elapsed);
         for _ in 0..count {
             let id = self.next_tick();
-            self.step()?;
+            self.step_with(&mut before_tick)?;
             self.clock.consume();
             after_tick(id, &self.simulation);
         }
         Ok(count)
+    }
+
+    /// Wake a live host at the next tick even on a slower display.
+    pub fn time_until_tick(&self) -> Duration {
+        self.clock.until_tick()
     }
 
     pub fn interpolation_alpha(&self) -> f32 {

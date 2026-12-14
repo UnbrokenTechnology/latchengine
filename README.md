@@ -1,21 +1,24 @@
 # Latch Engine
 
-Latch is a Rust game engine in development. Start with a moving player and replay the same inputs with or without a display.
+Latch is a 3D game engine in Rust. Build a scene in metres, walk through it with a following camera and replay the same world-space inputs without a display. For a side view, lock one simulation axis and use the same 3D meshes with an orthographic camera.
 
 [Getting started](GETTING_STARTED.md) · [Principles for engine changes](docs/principles.md)
 
-## Run the first room
+## Walk through Sky Orchard
 
-Install current stable Rust and a native C toolchain. From the checkout root, run `cargo run`. A small robot crosses a station and turns on recorded ticks. The camera follows it to both ends of the room. Close the window to exit.
+Install stable Rust and a native C toolchain. Linux also needs pkg-config and the libudev development package. From the repository root run `cargo run`.
+
+Walk with WASD, the arrows, the left stick or the D-pad. Drag the mouse or use the right stick to orbit. The robot walks on the central terrace. The floating platforms, steps and gems are scenery. Space and the south button record Jump. Solid ground, gravity, jumping and collecting items are still to come in this demo.
 
 ```sh
-cargo run -- --headless       # Run 1,000 ticks without a display
-cargo run -- --verify         # Compare each tick with the desktop window
+cargo run -- --headless         # Play 1,000 recorded ticks without a display
+cargo run -- --verify           # Compare every tick to a windowed replay
+cargo run --example locked_station
 cargo test --workspace
 cargo build --workspace --examples
 ```
 
-The [game host](crates/latch_core/src/game.rs) runs the [scheduler](docs/system-scheduler.md) at exactly 16 ms per tick. Build a room in metres with [coloured shapes and a following camera](GETTING_STARTED.md#make-your-own-player). Input devices, jumping, online play, packaging and hot reload are future work. The [architecture](docs/architecture.md) describes the broader design.
+The [game host](crates/latch_core/src/game.rs) runs the [scheduler](docs/system-scheduler.md) at exactly 16 ms per tick. [Start a 3D scene](GETTING_STARTED.md#make-your-own-player) with a player, sun, sky and ground light, shadows and fog. The [architecture](docs/architecture.md) describes the broader design.
 
 ## License
 

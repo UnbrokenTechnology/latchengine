@@ -37,3 +37,5 @@ pub struct DeviceCapabilities {
     pub supports_compute: bool,
     pub supports_instancing: bool,
 }
+pub mod camera;
+mod meshes;

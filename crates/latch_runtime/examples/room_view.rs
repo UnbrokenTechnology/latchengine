@@ -1,7 +1,8 @@
-//! cargo run --release --example room_view -- [image-directory]
-//! Runs the offscreen benchmark. With a directory, also saves PNGs via ffmpeg.
+//! cargo run --release --example room_view -- view3d-images [pictures|video|bench]
+//! The same GPU path as the window. Saving PNGs and MP4 needs ffmpeg.
 #[path = "../src/first_room.rs"]
 mod first_room;
+mod station;
 use anyhow::{ensure, Context, Result};
 use latch_core::{ecs::EntityBuilder, time::TICK_DURATION};
 use latch_render::batch::Batch;
@@ -32,11 +33,11 @@ fn target(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture {
     })
 }
 
-fn save(
+fn readback(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     image: &wgpu::Texture,
-    file: &Path,
+    input: &mut impl Write,
 ) -> Result<()> {
     let (w, h) = (image.width(), image.height());
     let pitch = (w * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
@@ -67,158 +68,169 @@ fn save(
     });
     device.poll(wgpu::Maintain::Wait);
     rx.recv()??;
-    let mut png = Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-loglevel",
-            "error",
-            "-f",
-            "rawvideo",
-            "-pixel_format",
-            "rgba",
-            "-video_size",
-            &format!("{w}x{h}"),
-            "-i",
-            "-",
-            "-frames:v",
-            "1",
-        ])
-        .arg(file)
-        .stdin(Stdio::piped())
-        .spawn()?;
-    let mut input = png.stdin.take().unwrap();
-    let write = slice
-        .get_mapped_range()
-        .chunks_exact(pitch as usize)
-        .try_for_each(|row| input.write_all(&row[..4 * w as usize]));
-    drop(input);
-    let status = png.wait()?;
-    write?;
-    ensure!(status.success(), "ffmpeg failed for {}", file.display());
-    Ok(())
-}
-
-fn pictures(device: &wgpu::Device, queue: &wgpu::Queue, dir: &Path) -> Result<()> {
-    std::fs::create_dir_all(dir)?;
-    let mut batch = Batch::new(device, FORMAT);
-    let mut room = first_room::room()?;
-    let mut reference = first_room::room()?.game;
-    for tick in 0..=first_room::TICKS {
-        if tick != 0 {
-            reference.step()?;
-            room.advance(TICK_DURATION, |_, _| {})?;
-            ensure!(
-                reference.simulation().state_hash() == room.game.simulation().state_hash(),
-                "tick {tick}"
-            );
-        } else {
-            room.advance(Duration::ZERO, |_, _| {})?;
-        }
-        if let Some((w, h, name)) = match tick {
-            0 => Some((800, 450, "centre")),
-            100 => Some((1440, 540, "right")),
-            300 => Some((768, 768, "left")),
-            600 => Some((1600, 900, "retina")),
-            _ => None,
-        } {
-            let frame = target(device, w, h);
-            let stats = batch.draw(
-                device,
-                queue,
-                &frame,
-                &room.scene,
-                room.game.interpolation_alpha(),
-            );
-            println!(
-                "{name} {w}x{h} player {:?} {stats:?}",
-                room.game.get::<Position>(first_room::PLAYER)
-            );
-            save(device, queue, &frame, &dir.join(format!("{name}.png")))?;
-        }
+    for row in slice.get_mapped_range().chunks_exact(pitch as usize) {
+        input.write_all(&row[..4 * w as usize])?;
     }
     Ok(())
 }
 
-fn rss() -> Option<u64> {
-    let output = Command::new("ps")
-        .args(["-o", "rss=", "-p", &std::process::id().to_string()])
-        .output()
-        .ok()?;
-    String::from_utf8(output.stdout).ok()?.trim().parse().ok()
+fn encode(
+    path: &Path,
+    video: bool,
+    write: impl FnOnce(&mut std::process::ChildStdin) -> Result<()>,
+) -> Result<()> {
+    let mut cmd = Command::new("ffmpeg");
+    cmd.args([
+        "-y",
+        "-loglevel",
+        "error",
+        "-f",
+        "rawvideo",
+        "-pixel_format",
+        "rgba",
+        "-video_size",
+        "1600x900",
+        "-framerate",
+        "60",
+        "-i",
+        "-",
+    ]);
+    if video {
+        cmd.args([
+            "-an",
+            "-c:v",
+            "libx264",
+            "-crf",
+            "16",
+            "-pix_fmt",
+            "yuv420p",
+            "-movflags",
+            "+faststart",
+        ]);
+    } else {
+        cmd.args(["-frames:v", "1"]);
+    }
+    let mut child = cmd.arg(path).stdin(Stdio::piped()).spawn()?;
+    let result = write(&mut child.stdin.take().unwrap());
+    let status = child.wait()?;
+    result?;
+    ensure!(status.success(), "ffmpeg failed for {}", path.display());
+    Ok(())
 }
 
-fn stress(device: &wgpu::Device, queue: &wgpu::Queue) -> Result<()> {
-    let mut room = Room::new(128., 6.)?;
-    let velocity = Velocity::metres_per_second(0.1, 0., 0.)?;
-    for id in 0..10_000 {
-        let key = Key(id);
-        let p = Position::metres(
-            (id % 500) as f64 * 0.2 - 50.,
-            (id / 500) as f64 * 0.2 - 1.9,
-            0.,
-        )?;
-        room.game
-            .spawn(key, EntityBuilder::new().with(p).with(velocity))?;
-        let shape = if id % 2 == 0 {
-            Shape::Circle {
-                radius: 0.07,
-                colour: 0x44edd1,
-            }
-        } else {
-            Shape::Rectangle {
-                width: 0.14,
-                height: 0.14,
-                colour: 0xfb976a,
-            }
+fn crowd() -> Result<Room> {
+    let mut r = Room::new(100., 30., 100.)?;
+    r.scene.camera.distance = 21.;
+    r.scene.camera.orbit(22., 18.);
+    r.scene.lighting.fog_density = 0.018;
+    r.place((0., -0.4, 0.), Shape::cuboid((82., 0.8, 82.), 0x48717d))?;
+    let colours = [0xff665a, 0xffc340, 0xffefcd, 0x41dacc, 0x338dca, 0x8c68c8];
+    for i in 0..10_000 {
+        let k = Key(i);
+        let (x, z) = ((i % 100) as f64 - 49.5, (i / 100) as f64 - 49.5);
+        let h = (x * 0.21 + z * 0.15).sin() * 0.48 + 0.52;
+        let p = Position::metres(x * 0.8, 0.43 + h, z * 0.8)?;
+        let v = Velocity::metres_per_second(0.13, 0.03, -0.18)?;
+        r.game.spawn(k, EntityBuilder::new().with(p).with(v))?;
+        let c = colours[((i / 500 + i % 100 / 8) % 6) as usize];
+        let shape = match (i * 13 + i / 100) % 4 {
+            0 => Shape::cuboid((0.5, 0.68, 0.5), c).rotated(0., 18., 0.),
+            1 => Shape::sphere(0.32, c),
+            2 => Shape::capsule(0.23, 0.84, c),
+            _ => Shape::cylinder(0.27, 0.62, c),
         };
-        room.scene.attach(key, Position::default(), shape)?;
+        r.scene.attach(k, Position::default(), shape)?;
     }
-    // Follow the centre row so all 20 rows and 41 columns intersect the view.
-    room.scene.follow(Key(5250));
-    let frame = target(device, 1280, 720);
-    let mut batch = Batch::new(device, FORMAT);
-    let mut costs = Vec::with_capacity(600);
-    for n in 1..=780 {
-        let start = Instant::now();
-        room.advance(TICK_DURATION, |_, _| {})?;
-        let stats = batch.draw(
-            device,
-            queue,
-            &frame,
-            &room.scene,
-            room.game.interpolation_alpha(),
-        );
-        device.poll(wgpu::Maintain::Wait);
-        let elapsed = start.elapsed();
-        if n > 180 {
-            costs.push(elapsed);
-        }
-        if n >= 180 && (n - 180) % 150 == 0 {
-            println!("frame {n}, {stats:?}, RSS KiB {:?}", rss());
-        }
-        ensure!(
-            stats.instances == 820 && stats.draws == 1,
-            "unexpected visibility {stats:?}"
-        );
-    }
-    let hidden = room.game.get::<Position>(Key(0)).unwrap();
-    ensure!(
-        hidden.x == -5_000_000 + velocity.x * 780,
-        "offscreen entity stopped"
-    );
-    costs.sort_unstable();
-    println!("600 frames including tick, extraction, upload and GPU completion. Median {:?}, p95 {:?}, p99 {:?}, worst {:?}. Offscreen x {}",costs[299],costs[569],costs[593],costs[599],hidden.x);
-    Ok(())
+    Ok(r)
 }
 
 fn main() -> Result<()> {
     let instance = wgpu::Instance::default();
-    let adapter = pollster::block_on(instance.request_adapter(&Default::default()))
-        .context("no graphics adapter")?;
+    let adapter =
+        pollster::block_on(instance.request_adapter(&Default::default())).context("no adapter")?;
     println!("{:?}", adapter.get_info());
-    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default(), None))?;
-    if let Some(dir) = std::env::args_os().nth(1) {
-        pictures(&device, &queue, Path::new(&dir))?;
+    let (d, q) = pollster::block_on(adapter.request_device(&Default::default(), None))?;
+    let dir = std::path::PathBuf::from(
+        std::env::args()
+            .nth(1)
+            .unwrap_or_else(|| "view3d-images".into()),
+    );
+    std::fs::create_dir_all(&dir)?;
+    let mode = std::env::args().nth(2);
+    let run = |s: &str| mode.as_deref().is_none_or(|m| m == s);
+    let target = target(&d, 1600, 900);
+    let mut batch = Batch::new(&d, FORMAT);
+    if run("pictures") {
+        for (name, mut r, yaw, pitch) in [
+            ("demo", first_room::playable()?, 0., 0.),
+            ("behind", first_room::playable()?, 151., 1.),
+            ("side", first_room::playable()?, -70., 2.),
+            ("locked2d", station::station()?, 0., 0.),
+            ("crowd", crowd()?, 0., 0.),
+        ] {
+            r.scene.camera.orbit(yaw, pitch);
+            r.advance(Duration::ZERO, |_, _| {})?;
+            let stats = batch.draw(&d, &q, &target, &r.scene, 0.);
+            println!("{name} {stats:?}");
+            encode(&dir.join(format!("{name}.png")), false, |out| {
+                readback(&d, &q, &target, out)
+            })?;
+        }
     }
-    stress(&device, &queue)
+    if run("video") {
+        let mut r = first_room::room()?;
+        let mut reference = first_room::room()?.game;
+        let mut previous = Duration::ZERO;
+        encode(&dir.join("demo.mp4"), true, |out| {
+            for i in 0..600 {
+                let t = Duration::from_nanos(i * 1_000_000_000 / 60);
+                let phase = std::f32::consts::TAU / 600.;
+                let lift = |t: f32| 36. * (t * phase).sin().powi(2);
+                let pitch = lift((i + 1) as f32) - lift(i as f32);
+                r.scene.camera.orbit(0.6, pitch);
+                r.advance(t - previous, |_, state| {
+                    reference.step().unwrap();
+                    assert_eq!(reference.simulation().state_hash(), state.state_hash());
+                })?;
+                previous = t;
+                batch.draw(&d, &q, &target, &r.scene, r.game.interpolation_alpha());
+                readback(&d, &q, &target, out)?;
+            }
+            Ok(())
+        })?;
+    }
+    if run("bench") {
+        for shadows in [false, true] {
+            let mut r = crowd()?;
+            r.scene.lighting.shadows = shadows;
+            let mut times = Vec::with_capacity(300);
+            for i in 0..360 {
+                let start = Instant::now();
+                r.advance(TICK_DURATION, |_, _| {})?;
+                let stats = batch.draw(&d, &q, &target, &r.scene, r.game.interpolation_alpha());
+                d.poll(wgpu::Maintain::Wait);
+                let cost = start.elapsed();
+                if i >= 60 {
+                    times.push(cost);
+                }
+                if i == 60 || i == 359 {
+                    println!("frame {i} {stats:?}");
+                }
+                ensure!(
+                    stats.instances < 10001 && stats.instances > 1000,
+                    "unexpected culling"
+                );
+            }
+            times.sort_unstable();
+            println!(
+                "shadows {shadows} median {:?} p95 {:?} p99 {:?} max {:?}",
+                times[149], times[284], times[296], times[299]
+            );
+            ensure!(
+                r.game.get::<Position>(Key(0)).unwrap().x == -3_960_000 + 208 * 360,
+                "hidden body stopped"
+            );
+        }
+    }
+    Ok(())
 }

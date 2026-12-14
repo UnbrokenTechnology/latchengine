@@ -1,4 +1,4 @@
-//! One input recording, played through the desktop preview or without a display.
+//! Walk Sky Orchard or verify the recorded route.
 use anyhow::{ensure, Result};
 mod first_room;
 use first_room::{room, PLAYER, TICKS};
@@ -24,7 +24,7 @@ fn headless() -> Result<Vec<u64>> {
 
 fn main() -> Result<()> {
     match std::env::args().nth(1).as_deref() {
-        None => room()?.run(),
+        None => first_room::playable()?.run(),
         Some("--headless") => headless().map(|_| ()),
         Some("--verify") => {
             let reference = headless()?;
@@ -61,9 +61,25 @@ mod tests {
                 .inputs_at(tick)?
                 .set(PLAYER, Velocity::new(x, 0, 0));
         }
-        for expected in &reference {
+        let mut metric = Game::new();
+        metric.spawn_mover(PLAYER, Velocity::metres_per_second(2.5, 0., 0.)?)?;
+        for tick in 0..TICKS {
+            if tick % 200 == 100 {
+                metric.input(
+                    PLAYER,
+                    Velocity::metres_per_second(
+                        if tick % 400 == 100 { -2.5 } else { 2.5 },
+                        0.,
+                        0.,
+                    )?,
+                );
+            }
+            metric.step()?;
             original.step()?;
-            assert_eq!(original.simulation().state_hash(), *expected);
+            assert_eq!(
+                original.simulation().state_hash(),
+                metric.simulation().state_hash()
+            );
         }
         let mut view = room()?;
         let mut observed = Vec::new();
