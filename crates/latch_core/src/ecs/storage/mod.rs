@@ -7,6 +7,7 @@ mod paged_slices;
 mod paged_slices_mut;
 mod tile_mut;
 
+pub(crate) use archetype_storage::ComponentColumn;
 pub use archetype_storage::{
     plan_archetype, ArchetypePlan, ArchetypeStorage, ColumnError, PageBudget, PlanError,
     StorageError,

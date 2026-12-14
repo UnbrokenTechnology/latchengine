@@ -1,13 +1,15 @@
-# Start a game with Latch
+# Start a 3D game with Latch
 
 Use current stable Rust with Cargo and a C toolchain for native dependencies. On macOS, install the Xcode command line tools. On Debian or Ubuntu, install `pkg-config` and `libudev-dev` for gamepads. On Windows, use the MSVC Rust toolchain with C++ build tools. The desktop preview needs a display and a wgpu adapter. You can run the simulation headless.
 
-## Try the first room
+## Try Sky Orchard
 
-From the repository root, run `cargo run`. The robot starts idle. Walk with Left/Right, the physical A/D positions, the D-pad or the left stick. Connect a pad at any time. Losing focus releases all controls. Space, the W position, Up and the south button send Jump. Jump has no effect on movement yet. Close the window to exit.
+From the repository root, run `cargo run`. Move with the physical WASD positions, arrow keys, D-pad or left stick. Drag with the left or right mouse button or use the right stick to orbit. Connect a pad at any time. Losing focus releases the controls. Close the window to exit.
 
-- `cargo run -- --headless` plays the original recording and prints player positions, 16 seconds of simulated time and tick costs. It runs as fast as the machine allows.
-- `cargo run -- --verify` plays the same 1,000 ticks headless and in a window. Leave the window open until it closes automatically and reports that all hashes matched.
+This first 3D platformer scene lets you walk on one flat terrace. The steps, floating islands and gems are scenery. Space and the south button record Jump. The demo has no gravity, solid platforms, jumping or collection yet.
+
+- `cargo run -- --headless` runs the recorded walk for 16 simulated seconds and prints positions and tick costs.
+- `cargo run -- --verify` compares each of 1,000 ticks with a windowed replay. Leave the window open until it closes automatically.
 - `cargo test --workspace` runs the tests. `cargo build --workspace --examples` builds every example.
 
 ## Make your own player
@@ -15,27 +17,36 @@ From the repository root, run `cargo run`. The robot starts idle. Walk with Left
 Create a sibling project with `cargo new ../my-room`. From that project, run `cargo add latch_runtime --path ../latchengine/crates/latch_runtime`. Substitute your checkout directory for `latchengine` if needed. Replace `src/main.rs` with this program and run `cargo run`.
 
 ```rust
-use latch_runtime::Room;
+use latch_runtime::{Room, Shape};
 
 fn main() -> latch_runtime::Result<()> {
-    let mut room = Room::new(12.0, 4.5)?;
-    room.rectangle((0.0, -0.42), (12.0, 0.2), 0xffb566)?;
-    room.walking_player(0x60f4cb)?;
+    let mut room = Room::new(10.0, 8.0, 8.0)?;
+    room.place((0.0, -0.25, 0.0), Shape::cuboid((10.0, 0.5, 8.0), 0x69db84))?;
+    room.place((2.0, 0.6, -2.0), Shape::sphere(0.6, 0xff6945))?;
+    room.walking_player(0xffad26)?;
     room.run()
 }
 ```
 
-The player walks at up to 2.5 metres per second and stops at the room edges. The floor is artwork. Draw in order with `room.rectangle(centre, size, colour)` and `room.circle(centre, radius, colour)`. Use metres, positive y up and colours in `0xRRGGBB`. See [the station](crates/latch_runtime/src/first_room.rs) for attached artwork and scripted movement with `room.player(velocity, colour)`.
+Room dimensions are width, height and depth. Shape positions are centres. Y points up and the default camera looks toward negative Z. Use metres and colours in `0xRRGGBB`. The player starts at the origin and walks at up to 2.5 m/s within the room’s X and Z limits. The floor and sphere are visual.
 
-The camera follows within an 8 by 4.5 metre view, scaled down to fit smaller rooms. Extra space becomes dark bars. Position changes interpolate between ticks, including corrections and large moves. New entities and restores snap. For a teleport, queue the new position with `room.game.input(player, destination)` and call `room.scene.mark_teleport(player)` before that tick. Only the position enters the simulation.
+Use `Shape::cylinder(radius, height, colour)` or `Shape::capsule(radius, total_height, colour)` for upright solids. Chain `.rotated(pitch, yaw, roll)` in degrees. For your own character, start with `let player = room.controlled_player()?;` and use `room.attach(player, offset, shape)?;`. See [Sky Orchard](crates/latch_runtime/src/first_room.rs) for limbs that swing with distance walked.
 
-Use `Position::metres` and `Velocity::metres_per_second` for checked conversion to integer coordinates and displacement per tick. Halfway values round away from zero.
+The camera follows automatically. Try `room.scene.camera.distance = 6.0;`, `room.scene.camera.orbit(30.0, 5.0);` or `room.scene.camera.vertical_fov = 55.0;`. Orbit adds degrees to the current angles. The sun, sky colour, ground tint, ambient strength, shadows and distance fog have defaults in [Lighting](crates/latch_render/src/camera.rs). For example, use `room.scene.lighting.fog_density = 0.0;` to clear the fog.
+
+Position changes interpolate between ticks. New entities and restores snap. To teleport, queue `room.game.input(player, destination)` and call `room.scene.mark_teleport(player)` before that tick. Only the position enters the simulation. Use `Position::metres` and `Velocity::metres_per_second` for checked conversion to integer units.
+
+## Use 2D as a locked plane
+
+Add `room.lock_axis(latch_runtime::Axis::Z);` before running. The simulation keeps Z position and velocity at zero for the built-in components, including after contact corrections. This also points an orthographic camera down Z. Use X for a YZ plane or Y for a top view. The default walker moves in XZ, so a Z lock leaves horizontal movement.
+
+Run `cargo run --example locked_station`. The [station](crates/latch_runtime/examples/station/mod.rs) uses the same depth buffer, mesh batches and culling as the orchard. Static artwork can sit at different depths behind the locked player.
 
 ## Bind and replay actions
 
 Import `Action`, `KeyCode` and `Button` from `latch_runtime`. Before running, use `room.controls.bind_key(Action::Jump, KeyCode::KeyJ);` or `room.controls.bind_button(Action::Jump, Button::East);`. Each replaces that action’s bindings on one device type. Key names refer to physical positions on a US keyboard.
 
-The left stick ignores the central 18% and scales the rest to full speed. Each tick carries four bytes of `Actions`. Read `move_x` (−127 to 127), `held`, `pressed` and `released`. A tap between ticks sets both edges on the next tick. Repeated transitions of the same kind within one tick share a bit.
+Both sticks have a radial 18% dead zone. Movement is resolved against camera yaw before the tick. Each four-byte `Actions` record contains signed world directions `move_x` and `move_z` (−127 to 127) and button flags for `held`, `pressed` and `released`. Diagonal speed is capped. A tap between ticks keeps both edges. Repeated same-kind edges in one tick share a bit. Playback never needs the original camera orientation. Earlier one-axis recordings use a different component schema.
 
 Use `let recording = room.run_recorded()?;` to keep the records in memory until the window closes. For a fresh copy of the same room, keep the key returned by `let player = room.walking_player(0x60f4cb)?;`. Queue each record with `room.game.inputs_at(tick)?.set(player, actions);` starting at tick zero. Queued records take priority over devices. Call `room.game.step()?` per tick without a display, or `room.replay_windowed(recording.len())?` for a bounded window replay.
 
@@ -51,7 +62,7 @@ For custom rules, use [the scheduler](docs/system-scheduler.md) and wrap your si
 
 ## Check the view
 
-Run `cargo run --release --example room_view` to measure 10,000 movers on a GPU without opening a window. Append `-- view-images` to save four PNGs with ffmpeg and compare the room against headless replay. The frame times include GPU completion and exclude display refresh.
+Run `cargo run --release --example room_view -- view3d-images bench` to measure 10,000 moving bodies with shadows off and on. Frame times include one tick, culling, upload, drawing and GPU completion. They exclude display refresh. Replace `bench` with `pictures` or `video` to save five PNGs or a ten-second orbit from recorded inputs. Omit the final mode to do all three. Captures require ffmpeg with libx264.
 
 ## Other examples
 

@@ -16,6 +16,14 @@ use crate::time::FrameClock;
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
 
+/// A simulation plane through the origin, named for its normal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    X,
+    Y,
+    Z,
+}
+
 /// World coordinates in units of 10 micrometers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
@@ -107,6 +115,10 @@ impl Game {
             inputs: BTreeMap::new(),
             costs: VecDeque::with_capacity(HISTORY),
         }
+    }
+
+    pub fn lock_axis(&mut self, axis: Axis) {
+        self.simulation.lock_axis(axis);
     }
 
     pub fn simulation(&self) -> &Simulation {

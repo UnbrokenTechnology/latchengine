@@ -1,47 +1,89 @@
-//! Presentation only. Shapes and camera history never enter simulation hashes.
-use glam::DVec2;
-use latch_core::{ecs::Entity, scheduler::Simulation, units::UNITS_PER_METRE, Key, Position};
-
-/// Sizes are in metres. Colours are opaque sRGB 0xRRGGBB. Draw in insertion order.
-#[derive(Clone, Copy, Debug)]
-pub enum Shape {
-    Rectangle {
-        width: f64,
-        height: f64,
-        colour: u32,
-    },
-    Circle {
-        radius: f64,
-        colour: u32,
-    },
-}
+//! World-space solids and presentation history. No camera values enter the simulation.
+use crate::camera::{Camera, Frustum, Lighting};
+use glam::{DVec3, Mat3, Quat, Vec3};
+use latch_core::{
+    ecs::Entity, game::Axis, scheduler::Simulation, units::UNITS_PER_METRE, Key, Position,
+};
 
 #[derive(Debug, thiserror::Error)]
-#[error(
-    "room and shape dimensions must be finite, at least 0.00001 metres and within the world range"
-)]
+#[error("dimensions must be positive finite metres within world range and rotation must be finite")]
 pub struct InvalidSize;
 
-fn size(width: f64, height: f64) -> Result<DVec2, InvalidSize> {
-    let v = DVec2::new(width, height);
-    if !v.is_finite()
-        || v.min_element() < 1. / f64::from(UNITS_PER_METRE)
-        || v.max_element() > f64::from(u32::MAX) / f64::from(UNITS_PER_METRE)
-    {
-        return Err(InvalidSize);
-    }
-    Ok(v)
+#[derive(Clone, Copy, Debug)]
+pub enum Primitive {
+    Box,
+    Sphere,
+    Capsule,
+    Cylinder,
 }
 
-fn xy(p: Position) -> DVec2 {
-    DVec2::new(f64::from(p.x), f64::from(p.y)) / f64::from(UNITS_PER_METRE)
+#[derive(Clone, Copy, Debug)]
+pub struct Shape {
+    kind: Primitive,
+    size: Vec3,
+    rotation: Quat,
+    colour: u32,
+    swing: Option<(f32, f32)>,
+}
+impl Shape {
+    fn new(kind: Primitive, size: Vec3, colour: u32) -> Self {
+        Self {
+            kind,
+            size,
+            colour,
+            rotation: Quat::IDENTITY,
+            swing: None,
+        }
+    }
+    pub fn cuboid((x, y, z): (f32, f32, f32), colour: u32) -> Self {
+        Self::new(Primitive::Box, Vec3::new(x, y, z), colour)
+    }
+    pub fn sphere(radius: f32, colour: u32) -> Self {
+        Self::new(Primitive::Sphere, Vec3::splat(radius * 2.), colour)
+    }
+    /// Total height includes both hemispheres.
+    pub fn capsule(radius: f32, height: f32, colour: u32) -> Self {
+        Self::new(
+            Primitive::Capsule,
+            Vec3::new(2. * radius, height, 2. * radius),
+            colour,
+        )
+    }
+    pub fn cylinder(radius: f32, height: f32, colour: u32) -> Self {
+        Self::new(
+            Primitive::Cylinder,
+            Vec3::new(2. * radius, height, 2. * radius),
+            colour,
+        )
+    }
+    /// Swing an attachment around a horizontal joint as its owner walks.
+    /// Use opposite signs for opposite limbs. Distances are in metres.
+    pub fn swing(mut self, joint_height: f32, degrees: f32) -> Self {
+        self.swing = Some((joint_height, degrees.to_radians()));
+        self
+    }
+
+    /// Local pitch, yaw and roll in degrees.
+    pub fn rotated(mut self, x: f32, y: f32, z: f32) -> Self {
+        self.rotation = Quat::from_euler(
+            glam::EulerRot::YXZ,
+            y.to_radians(),
+            x.to_radians(),
+            z.to_radians(),
+        );
+        self
+    }
+}
+
+fn xyz(p: Position) -> DVec3 {
+    DVec3::new(p.x as f64, p.y as f64, p.z as f64) / f64::from(UNITS_PER_METRE)
 }
 
 #[derive(Default, Clone, Copy)]
 struct Motion {
     entity: Option<Entity>,
-    previous: DVec2,
-    current: DVec2,
+    previous: DVec3,
+    current: DVec3,
 }
 
 impl Motion {
@@ -51,7 +93,7 @@ impl Motion {
             return true;
         };
         let entity = state.local_entity(key);
-        let next = xy(p);
+        let next = xyz(p);
         let continuous = !reset && entity == self.entity;
         self.previous = if continuous { self.current } else { next };
         self.current = next;
@@ -59,89 +101,99 @@ impl Motion {
         !continuous
     }
 
-    fn at(self, alpha: f64) -> DVec2 {
+    fn at(self, alpha: f64) -> DVec3 {
         self.previous.lerp(self.current, alpha)
     }
 }
 
 struct Item {
     key: Option<Key>,
-    offset: DVec2,
+    offset: Vec3,
     motion: Motion,
-    half: DVec2,
-    colour_kind: [u8; 4],
+    shape: Shape,
 }
 
-/// One camera, one ordered list of artwork. The origin is the room centre.
-/// The default view is eight metres wide, shrunk to fit small rooms.
 pub struct Scene {
-    bounds: DVec2,
-    half_view: DVec2,
+    pub camera: Camera,
+    pub lighting: Lighting,
+    pub(crate) half: Vec3,
     items: Vec<Item>,
     follow: Option<Key>,
     target: Motion,
-    camera: Motion,
+    centre: Motion,
+    facing: Option<Key>,
+    angles: [f32; 2],
+    stride: f32,
+    swing: [f32; 2],
     sampled: Option<u64>,
     sampled_items: usize,
     restores: u64,
     teleports: Vec<Key>,
 }
-
 impl Scene {
-    pub fn new(width: f64, height: f64) -> Result<Self, InvalidSize> {
-        let bounds = size(width, height)? * 0.5;
-        let aspect = DVec2::new(16., 9.);
-        let half_view = aspect * (bounds / aspect).min_element().min(0.25);
+    pub fn new(width: f64, height: f64, depth: f64) -> Result<Self, InvalidSize> {
+        let size = DVec3::new(width, height, depth);
+        if !size.is_finite()
+            || size.min_element() < 0.00001
+            || size.max_element() > u32::MAX as f64 / UNITS_PER_METRE as f64
+        {
+            return Err(InvalidSize);
+        }
         Ok(Self {
-            bounds,
-            half_view,
-            items: Vec::new(),
+            camera: Camera::default(),
+            lighting: Lighting::default(),
+            half: size.as_vec3() * 0.5,
+            items: vec![],
             follow: None,
             target: Motion::default(),
-            camera: Motion::default(),
+            centre: Motion::default(),
+            facing: None,
+            angles: [0.; 2],
+            stride: 0.,
+            swing: [0.; 2],
             sampled: None,
             sampled_items: 0,
             restores: 0,
-            teleports: Vec::new(),
+            teleports: vec![],
         })
     }
-
     pub fn follow(&mut self, key: Key) {
         self.follow = Some(key);
         self.target = Motion::default();
     }
-
+    pub fn face_motion(&mut self, key: Key) {
+        self.facing = Some(key);
+    }
+    pub fn orthographic(&mut self, axis: Axis) {
+        self.camera.plane = Some(axis);
+    }
     pub fn place(&mut self, centre: Position, shape: Shape) -> Result<(), InvalidSize> {
         self.add(None, centre, shape)
     }
-
-    /// Attach artwork to an entity. A missing entity stays hidden until spawn.
     pub fn attach(&mut self, key: Key, offset: Position, shape: Shape) -> Result<(), InvalidSize> {
         self.add(Some(key), offset, shape)
     }
-
     fn add(&mut self, key: Option<Key>, offset: Position, shape: Shape) -> Result<(), InvalidSize> {
-        let (half, colour, kind) = match shape {
-            Shape::Rectangle {
-                width,
-                height,
-                colour,
-            } => (size(width, height)? * 0.5, colour, 0),
-            Shape::Circle { radius, colour } => {
-                (size(radius * 2., radius * 2.)? * 0.5, colour, 255)
-            }
-        };
-        let [_, r, g, b] = colour.to_be_bytes();
+        let size = shape.size;
+        if !size.is_finite()
+            || !shape.rotation.is_finite()
+            || shape
+                .swing
+                .is_some_and(|(p, a)| !p.is_finite() || !a.is_finite())
+            || size.min_element() < 0.00001
+            || size.max_element() > 42950.
+            || (matches!(shape.kind, Primitive::Capsule) && size.y < size.x)
+        {
+            return Err(InvalidSize);
+        }
         self.items.push(Item {
             key,
-            offset: xy(offset),
+            offset: xyz(offset).as_vec3(),
             motion: Motion::default(),
-            half,
-            colour_kind: [r, g, b, kind],
+            shape,
         });
         Ok(())
     }
-
     /// Snap this entity and its following camera on the next tick.
     /// Mark the view separately from the simulation command that moves it.
     pub fn mark_teleport(&mut self, key: Key) {
@@ -177,43 +229,120 @@ impl Scene {
             self.teleports.clear();
         }
         if self.target.entity.is_some() && (!same_tick || snap) {
-            let limit = (self.bounds - self.half_view).max(DVec2::ZERO);
-            let goal = self.target.current.clamp(-limit, limit);
-            let old = self.camera.current;
-            // Tick-based easing has the same response at every display rate.
-            self.camera.previous = if snap { goal } else { old };
-            self.camera.current = if snap { goal } else { old.lerp(goal, 0.2) };
+            let mut goal = self.target.current;
+            if let Some(axis) = self.camera.plane {
+                let mut limit = self.half.as_dvec3();
+                let (u, v, n) = match axis {
+                    Axis::X => (2, 1, 0),
+                    Axis::Y => (0, 2, 1),
+                    Axis::Z => (0, 1, 2),
+                };
+                let h = 2.25f64.min(limit[v]).min(limit[u] * 9. / 16.);
+                limit[u] -= h * 16. / 9.;
+                limit[v] -= h;
+                limit[n] = 0.;
+                limit = limit.max(DVec3::ZERO);
+                goal = goal.clamp(-limit, limit);
+            }
+            let old = self.centre.current;
+            self.centre.previous = if snap { goal } else { old };
+            self.centre.current = self.centre.previous.lerp(goal, 0.2);
+            if snap {
+                self.angles = [0.; 2];
+                self.stride = 0.;
+                self.swing = [0.; 2];
+            }
+            let delta = (self.target.current - self.target.previous).as_vec3();
+            self.angles[0] = self.angles[1].rem_euclid(std::f32::consts::TAU);
+            self.angles[1] = self.angles[0];
+            self.swing[0] = self.swing[1];
+            let distance = delta.x.hypot(delta.z);
+            self.stride = (self.stride + distance * std::f32::consts::TAU / 1.24)
+                .rem_euclid(std::f32::consts::TAU);
+            self.swing[1] = if distance > 0. {
+                self.stride.sin()
+            } else {
+                self.swing[0] * 0.68
+            };
+            if delta.x != 0. || delta.z != 0. {
+                let angle = delta.x.atan2(delta.z) - self.angles[0];
+                self.angles[1] += angle.sin().atan2(angle.cos()) * 0.32;
+            }
         }
     }
 
-    pub(crate) fn visible(&self, alpha: f32, output: &mut Vec<Instance>) {
-        output.clear();
-        let alpha = f64::from(alpha.clamp(0., 1.));
-        let camera = self.camera.at(alpha);
+    pub(crate) fn focus(&self, alpha: f32) -> Vec3 {
+        self.centre.at(alpha as f64).as_vec3()
+    }
+
+    /// Extract once for both passes. An off-camera caster can still shadow a receiver.
+    pub(crate) fn extract(
+        &self,
+        alpha: f32,
+        view: &Frustum,
+        light: &Frustum,
+        bins: &mut [Vec<Instance>; 8],
+    ) {
+        for bin in bins.iter_mut() {
+            bin.clear();
+        }
+        let yaw = self.angles[0] + (self.angles[1] - self.angles[0]) * alpha;
+        let facing = Quat::from_rotation_y(yaw);
+        let swing = self.swing[0] + (self.swing[1] - self.swing[0]) * alpha;
         for item in &self.items {
             if item.key.is_some() && item.motion.entity.is_none() {
                 continue;
             }
-            let delta = item.offset + item.motion.at(alpha) - camera;
-            // Inclusive AABBs keep partially visible circles and tangencies.
-            if delta
-                .abs()
-                .cmpgt(self.half_view + item.half + DVec2::splat(1e-10))
-                .any()
+            let turn =
+                if item.key.is_some() && item.key == self.facing && self.facing == self.follow {
+                    facing
+                } else {
+                    Quat::IDENTITY
+                };
+            let shape = item.shape;
+            let (offset, rotation) = if let Some((height, angle)) = shape
+                .swing
+                .filter(|_| item.key.is_some() && item.key == self.follow)
             {
+                let pivot = Vec3::Y * height;
+                let joint = Quat::from_rotation_x(swing * angle);
+                (
+                    pivot + joint * (item.offset - pivot),
+                    turn * joint * shape.rotation,
+                )
+            } else {
+                (item.offset, turn * shape.rotation)
+            };
+            let p = item.motion.at(alpha as f64).as_vec3() + turn * offset;
+            let half = Mat3::from_quat(rotation).abs() * (shape.size * 0.5);
+            let visible = view.sees(p, half);
+            let caster = self.lighting.shadows && light.sees(p, half);
+            if !visible && !caster {
                 continue;
             }
-            let centre = delta / self.half_view;
-            let half = item.half / self.half_view;
-            output.push(Instance {
-                rect: [
-                    centre.x as f32,
-                    centre.y as f32,
-                    half.x as f32,
-                    half.y as f32,
+            let [_, r, g, b] = shape.colour.to_be_bytes();
+            let instance = Instance {
+                position: p.to_array(),
+                rotation: rotation.to_array(),
+                size: shape.size.to_array(),
+                colour: [
+                    r,
+                    g,
+                    b,
+                    if matches!(shape.kind, Primitive::Capsule) {
+                        255
+                    } else {
+                        0
+                    },
                 ],
-                colour_kind: item.colour_kind,
-            });
+            };
+            let i = shape.kind as usize;
+            if visible {
+                bins[i].push(instance);
+            }
+            if caster {
+                bins[i + 4].push(instance);
+            }
         }
     }
 }
@@ -221,148 +350,10 @@ impl Scene {
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct Instance {
-    pub rect: [f32; 4],
-    pub colour_kind: [u8; 4],
+    position: [f32; 3],
+    rotation: [f32; 4],
+    size: [f32; 3],
+    colour: [u8; 4],
 }
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use latch_core::{
-        ecs::EntityBuilder,
-        scheduler::{Schedule, TickInputs},
-        Game, Velocity,
-    };
-
-    const DOT: Shape = Shape::Circle {
-        radius: 0.25,
-        colour: 0x102030,
-    };
-
-    #[test]
-    fn interpolate_motion_but_snap_warps_and_clamp_the_camera() {
-        let mut game = Game::new();
-        let key = Key(1);
-        game.spawn_mover(key, Velocity::metres_per_second(2.5, 0., 0.).unwrap())
-            .unwrap();
-        let mut scene = Scene::new(12., 4.5).unwrap();
-        scene.attach(key, Position::default(), DOT).unwrap();
-        scene.follow(key);
-        scene.capture(game.simulation());
-        game.step().unwrap();
-        scene.capture(game.simulation());
-        scene.attach(key, Position::default(), DOT).unwrap();
-        scene.capture(game.simulation());
-        assert_eq!(scene.items[0].motion.at(0.5).x, 0.02);
-        assert!((scene.camera.at(0.5).x - 0.004).abs() < 1e-10);
-        for x in [5., -5.] {
-            scene.mark_teleport(key);
-            game.input(key, Position::metres(x, 0., 0.).unwrap());
-            game.step().unwrap();
-            scene.capture(game.simulation());
-            assert_eq!(scene.camera.at(0.).x, x.signum() * 2.);
-            assert_eq!(scene.items[0].motion.at(0.).x, x + 0.04);
-        }
-    }
-
-    #[test]
-    fn wall_corrections_slide_and_stop_without_snapping() {
-        let mut game = Game::new();
-        let key = Key(1);
-        let mut scene = Scene::new(12., 4.5).unwrap();
-        scene.attach(key, Position::default(), DOT).unwrap();
-        game.spawn_mover(key, Velocity::new(4000, 0, 0)).unwrap();
-        scene.capture(game.simulation());
-        // A wall limits x to 2 cm despite a requested 4 cm displacement.
-        for (y, mid_y) in [(0, 0.), (4000, 0.02), (8000, 0.06)] {
-            game.input(key, Position { x: -2000, y, z: 0 });
-            game.step().unwrap();
-            scene.capture(game.simulation());
-            assert_eq!(
-                scene.items[0].motion.at(0.5),
-                DVec2::new(if y == 0 { 0.01 } else { 0.02 }, mid_y)
-            );
-        }
-    }
-
-    #[test]
-    fn position_only_steps_short_teleport_and_same_tick_restore() {
-        let key = Key(42);
-        let mut scene = Scene::new(12., 4.5).unwrap();
-        let mut game = Game::new();
-        game.spawn(key, EntityBuilder::new().with(Position::default()))
-            .unwrap();
-        scene.attach(key, Position::default(), DOT).unwrap();
-        scene.capture(game.simulation());
-        for (i, x) in [1., 2., 3., 11.].into_iter().enumerate() {
-            game.inputs_at(i as u64)
-                .unwrap()
-                .set(key, Position::metres(x, 0., 0.).unwrap());
-        }
-        game.advance_with(std::time::Duration::from_millis(64), |_, state| {
-            scene.capture(state)
-        })
-        .unwrap();
-        assert_eq!(scene.items[0].motion.at(0.5).x, 7.);
-        let saved = game.simulation().save();
-        let hash = game.simulation().state_hash();
-        game.restore(&saved).unwrap();
-        scene.capture(game.simulation());
-        assert_eq!(scene.items[0].motion.at(0.).x, 11.);
-        assert_eq!(hash, game.simulation().state_hash());
-        game.input(key, Position::metres(11.03, 0., 0.).unwrap());
-        scene.mark_teleport(key);
-        game.step().unwrap();
-        scene.capture(game.simulation());
-        assert_eq!(scene.items[0].motion.at(0.).x, 11.03);
-    }
-
-    #[test]
-    fn replacing_a_key_even_one_velocity_step_away_starts_fresh() {
-        let key = Key(2);
-        let mut sim = Simulation::new(
-            Schedule::build(vec![latch_core::game::movement()]).unwrap(),
-            0,
-        );
-        let mover = || {
-            EntityBuilder::new()
-                .with(Position::default())
-                .with(Velocity::new(4000, 0, 0))
-        };
-        let mut scene = Scene::new(12., 4.5).unwrap();
-        scene.attach(key, Position::default(), DOT).unwrap();
-        sim.spawn(key, mover()).unwrap();
-        scene.capture(&sim);
-        sim.despawn(key).unwrap();
-        sim.spawn(key, mover()).unwrap();
-        sim.tick(&TickInputs::default()).unwrap();
-        scene.capture(&sim);
-        assert_eq!(scene.items[0].motion.at(0.).x, 0.04);
-    }
-
-    #[test]
-    fn cull_only_fully_hidden_shapes() {
-        let mut scene = Scene::new(12., 4.5).unwrap();
-        for x in [-4.25, 4.2, 4.25001] {
-            scene
-                .place(Position::metres(x, 0., 0.).unwrap(), DOT)
-                .unwrap();
-        }
-        scene
-            .place(
-                Position::metres(0., -2.3, 0.).unwrap(),
-                Shape::Rectangle {
-                    width: 1.,
-                    height: 0.2,
-                    colour: 0,
-                },
-            )
-            .unwrap();
-        scene.attach(Key(99), Position::default(), DOT).unwrap();
-        let mut visible = vec![];
-        scene.visible(0., &mut visible);
-        assert_eq!(visible.len(), 3);
-        assert_eq!(visible[0].colour_kind, [16, 32, 48, 255]);
-        assert_eq!(visible[2].colour_kind, [0; 4]);
-    }
-}
+mod tests;

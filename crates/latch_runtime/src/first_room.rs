@@ -1,143 +1,270 @@
-//! The same 1,000 ticks as the original moving-player recording.
-//! All the artwork lives in the view, including the player's face.
-use latch_runtime::{Key, Position, Result, Room, Shape, Velocity};
+//! Sky Orchard. Only the central terrace is walkable. All scenery is visual.
+use latch_runtime::{Actions, Key, Result, Room, Shape as S};
 
 pub const PLAYER: Key = Key(1);
 pub const TICKS: usize = 1000;
+type Point = (f64, f64, f64);
+const LEAF: u32 = 0x69db84;
+const TEAL: u32 = 0x167f83;
+const INK: u32 = 0x193455;
+const CREAM: u32 = 0xffefc2;
+const MANGO: u32 = 0xffad26;
+const CORAL: u32 = 0xff5943;
 
-pub fn room() -> Result<Room> {
-    let mut room = Room::new(12.0, 4.5)?;
-    station(&mut room)?;
-    let right = Velocity::metres_per_second(2.5, 0., 0.)?;
-    let left = Velocity::metres_per_second(-2.5, 0., 0.)?;
-    let player = room.player(right, 0x60f4cb)?;
-    for (tick, velocity) in [
-        (100, left),
-        (300, right),
-        (500, left),
-        (700, right),
-        (900, left),
-    ] {
-        room.game.inputs_at(tick)?.set(player, velocity);
-    }
-    // Stop at the centre after the recording, keeping the player in view.
-    room.game
-        .inputs_at(TICKS as u64)?
-        .set(player, Velocity::default());
-    face(&mut room, player)?;
-    Ok(room)
-}
-
-#[allow(dead_code)] // The offscreen example uses only the recording.
 pub fn playable() -> Result<Room> {
-    let mut room = Room::new(12., 4.5)?;
-    station(&mut room)?;
-    let player = room.walking_player(0x60f4cb)?;
-    face(&mut room, player)?;
-    Ok(room)
+    let mut r = Room::new(10., 8., 8.)?;
+    garden(&mut r)?;
+    let k = r.controlled_player()?;
+    r.scene.face_motion(k);
+    character(&mut r, k)?;
+    Ok(r)
 }
 
-fn face(room: &mut Room, player: Key) -> Result<()> {
-    for (x, y, radius, colour) in [
-        (0., 0.045, 0.218, 0x14314a),
-        (-0.078, 0.065, 0.036, 0xfff4c5),
-        (0.078, 0.065, 0.036, 0xfff4c5),
-        (0., 0.385, 0.057, 0xffce58),
+/// Closed route in world space. No view input is needed for replay.
+pub fn room() -> Result<Room> {
+    let mut r = playable()?;
+    for tick in 0..TICKS {
+        let (x, z) = match tick % 500 {
+            0..=34 | 435..=499 => (0, 0),
+            35..=84 => (127, 0),
+            85..=134 => (0, -127),
+            135..=234 => (-127, 0),
+            235..=334 => (0, 127),
+            335..=384 => (127, 0),
+            _ => (0, -127),
+        };
+        r.game
+            .inputs_at(tick as u64)?
+            .set(PLAYER, Actions::walking(x, z));
+    }
+    Ok(r)
+}
+
+fn character(r: &mut Room, k: Key) -> Result<()> {
+    let mut part = |p, s| r.attach(k, p, s);
+    part((0., 0.57, 0.), S::capsule(0.31, 0.77, 0x177b9a))?;
+    part((0., 0.63, -0.28), S::cuboid((0.48, 0.52, 0.26), INK))?;
+    part((0., 0.65, -0.42), S::cuboid((0.31, 0.17, 0.04), MANGO))?;
+    part((0., 0.81, 0.), S::cylinder(0.344, 0.14, CORAL))?;
+    part((0., 1.16, 0.), S::sphere(0.49, MANGO))?;
+    part(
+        (0., 1.15, 0.266),
+        S::capsule(0.282, 0.84, INK).rotated(0., 0., 90.),
+    )?;
+    for s in [-1., 1.] {
+        part((s * 0.154, 1.16, 0.544), S::capsule(0.043, 0.154, 0xc6fffe))?;
+        part(
+            (s * 0.475, 1.15, 0.),
+            S::cylinder(0.148, 0.118, CREAM).rotated(0., 0., 90.),
+        )?;
+        part(
+            (s * 0.54, 1.15, 0.),
+            S::cylinder(0.084, 0.025, CORAL).rotated(0., 0., 90.),
+        )?;
+        part(
+            (s * 0.362, 0.564, 0.),
+            S::capsule(0.115, 0.4, CREAM)
+                .rotated(0., 0., s as f32 * 14.)
+                .swing(0.71, s as f32 * 28.),
+        )?;
+        part(
+            (s * 0.398, 0.412, 0.02),
+            S::sphere(0.129, INK).swing(0.71, s as f32 * 28.),
+        )?;
+        part(
+            (s * 0.165, 0.236, 0.),
+            S::capsule(0.106, 0.31, INK).swing(0.39, -s as f32 * 38.),
+        )?;
+        part(
+            (s * 0.176, 0.122, 0.047),
+            S::capsule(0.125, 0.414, CORAL)
+                .rotated(90., 0., 0.)
+                .swing(0.39, -s as f32 * 38.),
+        )?;
+    }
+    part((0., 1.69, 0.), S::cylinder(0.025, 0.2, INK))?;
+    part((0., 1.81, 0.), S::sphere(0.085, CORAL))
+}
+
+fn island(r: &mut Room, (x, y, z): Point, w: f32, d: f32) -> Result<()> {
+    for (dy, h, inset, c) in [
+        (-0.115, 0.23, 0., LEAF),
+        (-0.29, 0.12, 0.06, 0x36a987),
+        (-0.45, 0.2, 0.14, CREAM),
+        (-0.845, 0.59, 0.25, TEAL),
+        (-1.25, 0.22, 0.6, INK),
     ] {
-        room.scene.attach(
-            player,
-            Position::metres(x, y, 0.)?,
-            Shape::Circle { radius, colour },
+        r.place((x, y + dy, z), S::cuboid((w - inset, h, d - inset), c))?;
+    }
+    for side in [-1., 1.] {
+        r.place(
+            (x + side * w as f64 * 0.31, y - 1.52, z),
+            S::cuboid((0.52, 0.52, 0.52), 0x3482a1).rotated(0., 20., 45.),
         )?;
     }
     Ok(())
 }
 
-fn station(r: &mut Room) -> Result<()> {
-    // Sunset behind the observation window.
-    r.rectangle((0., 0.), (12., 4.5), 0xd66c86)?;
-    r.rectangle((0., 0.58), (12., 1.58), 0xf48a7b)?;
-    r.rectangle((0., 0.28), (12., 1.18), 0xffb683)?;
-    r.circle((-1.2, 1.02), 0.61, 0xffeda5)?;
-    for (x, y, w) in [
-        (-3.9, 1.4, 1.4),
-        (-1.85, 1.13, 0.88),
-        (1.54, 1.56, 1.46),
-        (3.8, 0.94, 1.17),
+fn fruit_tree(r: &mut Room, (x, y, z): Point, h: f64) -> Result<()> {
+    r.place(
+        (x, y + h * 0.43, z),
+        S::cylinder(0.19, h as f32 * 0.86, 0x995544),
+    )?;
+    for (dx, dy, dz, radius, c) in [
+        (0., 0.87, 0., 0.46, 0x159779),
+        (-0.24, 0.95, 0.08, 0.33, 0x2bc481),
+        (0.26, 0.92, 0.03, 0.295, 0x50cc64),
+        (0., 1.2, 0., 0.355, 0x91dd55),
     ] {
-        r.rectangle((x, y), (w, 0.049), 0xffd19a)?;
-        r.rectangle((x + 0.21, y + 0.08), (w * 0.43, 0.039), 0xffd19a)?;
+        r.place(
+            (x + dx * h, y + dy * h, z + dz * h),
+            S::sphere((radius * h) as f32, c),
+        )?;
     }
-    for (x, y, radius) in [
-        (-5.6, -0.6, 1.77),
-        (-3.8, -0.8, 1.48),
-        (-2.5, -1., 1.54),
-        (-0.56, -1., 1.25),
-        (1.1, -0.8, 1.58),
-        (2.9, -1., 1.37),
-        (4.6, -0.94, 1.92),
+    for (dx, dy, dz) in [
+        (-0.25, 0.86, 0.39),
+        (0.15, 1.02, 0.43),
+        (0.41, 0.91, 0.28),
+        (-0.04, 1.23, 0.34),
     ] {
-        r.circle((x, y), radius, 0xa85c80)?;
+        r.place((x + dx * h, y + dy * h, z + dz * h), S::sphere(0.16, CORAL))?;
     }
-    for i in 0..37 {
-        let x = -5.95 + f64::from(i) * 0.33;
-        let h = f64::from((i * 7) % 11) * 0.053;
-        r.rectangle((x, h - 0.61), (0.38, 1.4), 0x51416d)?;
-        if i % 3 == 0 {
-            r.rectangle((x, h + 0.16), (0.032, 0.28), 0x51416d)?;
-            r.circle((x, h + 0.3), 0.032, 0xffdf9b)?;
+    Ok(())
+}
+
+fn gem(r: &mut Room, (x, y, z): Point) -> Result<()> {
+    r.place(
+        (x, y, z),
+        S::cuboid((0.41, 0.41, 0.41), 0xff8617).rotated(32., 22., 45.),
+    )?;
+    r.place(
+        (x, y + 0.055, z),
+        S::cuboid((0.39, 0.39, 0.39), 0xffe344).rotated(32., 22., 45.),
+    )
+}
+
+fn windmill(r: &mut Room, (x, y, z): Point) -> Result<()> {
+    r.place((x, y + 1.45, z), S::cylinder(0.91, 2.9, CREAM))?;
+    r.place((x, y + 2.97, z), S::cylinder(1.08, 0.26, CORAL))?;
+    r.place((x, y + 3.12, z), S::sphere(0.88, CORAL))?;
+    for i in 0..4 {
+        let a = (if x < 0. { 44. } else { 22. } + 90. * i as f32).to_radians();
+        let p = (
+            x - 1.12 * a.sin() as f64,
+            y + 2.87 + 1.12 * a.cos() as f64,
+            z + 1.14,
+        );
+        r.place(
+            p,
+            S::cuboid((0.18, 2.28, 0.14), INK).rotated(0., 0., a.to_degrees()),
+        )?;
+        r.place(
+            (
+                p.0 - 0.28 * a.sin() as f64,
+                p.1 + 0.28 * a.cos() as f64,
+                p.2 + 0.1,
+            ),
+            S::cuboid((0.51, 1.45, 0.08), CREAM).rotated(0., 0., a.to_degrees()),
+        )?;
+    }
+    r.place((x, y + 2.87, z + 1.35), S::sphere(0.32, MANGO))
+}
+
+fn garden(r: &mut Room) -> Result<()> {
+    island(r, (0., 0., 0.), 10., 8.)?;
+    for (x, y, z, w, d) in [
+        (-2.22, 0.55, -6.55, 3.45, 3.),
+        (2.4, 1.22, -9., 3.6, 3.4),
+        (-0.6, 1.94, -12.4, 3.7, 3.1),
+        (-5.2, 2.05, -15.5, 6., 5.),
+        (7.8, 0.45, -7., 4., 5.),
+        (-8., -0.6, -5., 4., 4.),
+        (7.8, 1.2, 2., 3., 3.),
+        (-8., 0.25, 3., 3., 3.),
+        (1.5, 0.3, 8., 5., 4.),
+        (-5., 1.6, 11., 4., 4.),
+    ] {
+        island(r, (x, y, z), w, d)?;
+        if w < 4. {
+            gem(r, (x, y + 0.81, z))?;
         }
-        for j in 0..(i % 3) + 1 {
-            r.rectangle(
-                (x - 0.08 + f64::from(j) * 0.081, h - 0.016),
-                (0.041, 0.06),
-                0xffbd86,
+    }
+    windmill(r, (-5.4, 2.05, -16.))?;
+    windmill(r, (8., 0.45, -8.2))?;
+    for (x, y, z, h) in [
+        (-4., 0., -2.7, 2.45),
+        (4.1, 0., -2.6, 1.95),
+        (-8., -0.6, -5., 3.),
+        (-3.2, 2.05, -16., 1.9),
+        (0., 0.3, 8.5, 2.45),
+        (-5., 1.6, 11., 2.8),
+    ] {
+        fruit_tree(r, (x, y, z), h)?;
+    }
+    for i in 0..5 {
+        let t = i as f64;
+        r.place(
+            (4.74 + t * 0.82, -0.33 + t * 0.24, -5.3),
+            S::cuboid((0.88, 0.28, 1.72), if i % 2 == 0 { MANGO } else { CREAM }),
+        )?;
+    }
+    for i in -3..=3 {
+        for j in -3..=3 {
+            if i * i + j * j > 10 {
+                continue;
+            }
+            let (x, z) = (i as f64 * 0.96, j as f64 * 0.96);
+            r.place(
+                (x, 0., z),
+                S::cuboid(
+                    (0.928, 0.025, 0.928),
+                    if (i + j) % 2 == 0 { 0xffdf96 } else { 0xffe8ad },
+                ),
             )?;
         }
     }
-
-    // Structural frame, posts and hanging brass fittings.
-    let ink = 0x16233f;
-    r.rectangle((0., 2.12), (12., 0.28), ink)?;
-    r.rectangle((0., 1.96), (12., 0.042), 0x704262)?;
-    for x in [-5.88, -3., 0., 3., 5.88] {
-        r.rectangle((x, 0.78), (0.12, 2.36), ink)?;
-        r.rectangle((x, 1.91), (0.42, 0.18), ink)?;
-        r.rectangle((x, 1.8), (0.25, 0.12), ink)?;
+    for (x, z) in [(-2.98, -1.28), (-2.42, -2.25), (-1.86, -3.22)] {
+        gem(r, (x, 0.62, z))?;
     }
-    for x in [-4.55, -2.37, 2.37, 4.55] {
-        r.rectangle((x, 1.77), (0.028, 0.48), ink)?;
-        r.circle((x, 1.51), 0.145, ink)?;
-        r.circle((x, 1.51), 0.105, 0xffd576)?;
-    }
-    // Raised floor and recessed panels below the walkway.
-    r.rectangle((0., -1.285), (12., 1.93), ink)?;
-    r.rectangle((0., -0.36), (12., 0.08), 0xffce80)?;
-    r.rectangle((0., -0.46), (12., 0.12), 0xcf655c)?;
-    r.rectangle((0., -0.60), (12., 0.065), 0x603551)?;
-    for i in -6..=6 {
-        let x = f64::from(i);
-        r.rectangle((x, -1.32), (0.88, 1.02), 0x2a3857)?;
-        r.rectangle((x, -1.34), (0.82, 0.92), 0x21304e)?;
-        r.circle((x, -1.32), 0.29, ink)?;
-        r.circle((x, -1.32), 0.224, 0x364767)?;
-        r.circle((x, -1.32), 0.182, ink)?;
-        for y in [-1.40, -1.32, -1.24] {
-            r.rectangle((x, y), (0.4, 0.024), 0x364767)?;
+    for i in 0..46 {
+        let s = if i % 2 == 0 { -1. } else { 1. };
+        let x = s * (3.32 + (i * 29 % 13) as f64 * 0.116);
+        let z = (i * 19 % 47) as f64 * 0.155 - 3.6;
+        let a = (i % 4) as f32 * 0.048;
+        r.place(
+            (x, 0.07, z),
+            S::sphere(0.14 + a, if i % 3 == 0 { 0x20a775 } else { 0x98df3d }),
+        )?;
+        if i % 3 == 0 {
+            r.place(
+                (x, 0.27 + a as f64, z),
+                S::sphere(0.113, if i % 2 == 0 { 0xff6362 } else { 0xfff2ce }),
+            )?;
         }
-        r.rectangle((x, -0.45), (0.035, 0.10), 0x7f414e)?;
     }
-    for x in [-5.2, 5.2] {
-        for (dx, y, radius, colour) in [
-            (-0.23, 0.36, 0.25, 0x175263),
-            (0.10, 0.56, 0.29, 0x1b6a68),
-            (0.28, 0.31, 0.23, 0x26887a),
-            (0., 0.22, 0.31, 0x24977b),
-        ] {
-            r.circle((x + dx, y), radius, colour)?;
+    // Distant rock spires and banks of clouds around the entire route.
+    for i in 0..42 {
+        let a = std::f64::consts::TAU * i as f64 / 42.;
+        let d = 31. + (i * 7 % 13) as f64;
+        let (x, z) = (a.sin() * d, a.cos() * d);
+        let h = (i * 13 % 9) as f64 - 6.;
+        r.place(
+            (x, h - 10., z),
+            S::capsule(2.6, 20., if i % 2 == 0 { 0x659dc3 } else { 0x77babb }),
+        )?;
+        if i % 3 == 0 {
+            for j in -2..=2 {
+                let offset = j as f64 * 1.65;
+                r.place(
+                    (
+                        x * 0.79 + offset * a.cos(),
+                        h + 4.,
+                        z * 0.79 - offset * a.sin(),
+                    ),
+                    S::sphere(2.3 - 0.32 * (j * j) as f32, 0xfffbef),
+                )?;
+            }
         }
-        r.rectangle((x, -0.09), (0.66, 0.46), 0xb74651)?;
-        r.rectangle((x, 0.12), (0.80, 0.14), 0xff9164)?;
     }
     Ok(())
 }

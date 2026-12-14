@@ -12,7 +12,8 @@ pub use winit::keyboard::KeyCode;
 
 use anyhow::ensure;
 pub use anyhow::Result;
-pub use latch_core::{Game, Key, Position, Velocity};
+pub use latch_core::{game::Axis, Game, Key, Position, Velocity};
+pub use latch_render::camera::{Camera, Lighting};
 pub use latch_render::scene::{Scene, Shape};
 use preview::Preview;
 use std::{sync::Arc, time::Instant};
@@ -25,6 +26,25 @@ use winit::{
 
 const PLAYER_RADIUS: f64 = 0.32;
 
+fn walking_step(input: Actions, speed: i32) -> (i32, i32) {
+    let (x, z) = (i64::from(input.move_x), i64::from(input.move_z));
+    // Round length up before division so even a quantized diagonal stays inside the speed limit.
+    let norm = 1 + ((x * x + z * z).max(127 * 127) * 1_000_000 - 1).isqrt();
+    let step = |v| (v * i64::from(speed) * 1000 / norm) as i32;
+    (step(x), step(z))
+}
+
+#[test]
+fn every_recorded_direction_respects_the_speed_limit() {
+    for x in i8::MIN..=i8::MAX {
+        for z in i8::MIN..=i8::MAX {
+            let (dx, dz) = walking_step(Actions::walking(x, z), 4000);
+            assert!(dx * dx + dz * dz <= 4000 * 4000);
+        }
+    }
+    assert_eq!(walking_step(Actions::walking(127, 0), 4000), (4000, 0));
+}
+
 /// The scene is presentation state. Only the game is saved and replayed.
 pub struct Room {
     pub game: Game,
@@ -34,9 +54,13 @@ pub struct Room {
 }
 
 impl Room {
-    pub fn new(width_metres: f64, height_metres: f64) -> Result<Self> {
-        let scene = Scene::new(width_metres, height_metres)?;
-        let limit = Position::metres((width_metres * 0.5 - PLAYER_RADIUS).max(0.), 0., 0.)?.x;
+    pub fn new(width_metres: f64, height_metres: f64, depth_metres: f64) -> Result<Self> {
+        let scene = Scene::new(width_metres, height_metres, depth_metres)?;
+        let limit = Position::metres(
+            (width_metres * 0.5 - PLAYER_RADIUS).max(0.),
+            0.,
+            (depth_metres * 0.5 - PLAYER_RADIUS).max(0.),
+        )?;
         let speed = Velocity::metres_per_second(2.5, 0., 0.)?.x;
         let walk = System::new("walk")
             .reads::<Actions>()
@@ -47,9 +71,10 @@ impl Room {
                     .iter_mut()
                     .zip(rows.read::<Actions>()?)
                 {
-                    let dx = i32::from(input.move_x) * speed;
-                    let step = (dx + 63 * dx.signum()) / 127;
-                    p.x = p.x.saturating_add(step).clamp(-limit, limit);
+                    // Normalize again after quantization, including for remote commands.
+                    let (dx, dz) = walking_step(*input, speed);
+                    p.x = p.x.saturating_add(dx).clamp(-limit.x, limit.x);
+                    p.z = p.z.saturating_add(dz).clamp(-limit.z, limit.z);
                 }
                 Ok(())
             });
@@ -62,28 +87,19 @@ impl Room {
         })
     }
 
-    pub fn rectangle(
-        &mut self,
-        (x, y): (f64, f64),
-        (width, height): (f64, f64),
-        colour: u32,
-    ) -> Result<()> {
-        self.scene.place(
-            Position::metres(x, y, 0.)?,
-            Shape::Rectangle {
-                width,
-                height,
-                colour,
-            },
-        )?;
+    /// Constrain simulation and look straight down the locked axis.
+    pub fn lock_axis(&mut self, axis: Axis) {
+        self.game.lock_axis(axis);
+        self.scene.orthographic(axis);
+    }
+
+    pub fn place(&mut self, (x, y, z): (f64, f64, f64), shape: Shape) -> Result<()> {
+        self.scene.place(Position::metres(x, y, z)?, shape)?;
         Ok(())
     }
 
-    pub fn circle(&mut self, (x, y): (f64, f64), radius: f64, colour: u32) -> Result<()> {
-        self.scene.place(
-            Position::metres(x, y, 0.)?,
-            Shape::Circle { radius, colour },
-        )?;
+    pub fn attach(&mut self, key: Key, (x, y, z): (f64, f64, f64), shape: Shape) -> Result<()> {
+        self.scene.attach(key, Position::metres(x, y, z)?, shape)?;
         Ok(())
     }
 
@@ -97,6 +113,13 @@ impl Room {
 
     /// An idle player with default keyboard and controller bindings.
     pub fn walking_player(&mut self, colour: u32) -> Result<Key> {
+        let key = self.controlled_player()?;
+        self.show_player(key, colour)?;
+        Ok(key)
+    }
+
+    /// Start with controls and camera only, for a custom set of attached solids.
+    pub fn controlled_player(&mut self) -> Result<Key> {
         let key = Key(1);
         self.game.spawn(
             key,
@@ -104,7 +127,7 @@ impl Room {
                 .with(Position::default())
                 .with(Actions::default()),
         )?;
-        self.show_player(key, colour)?;
+        self.scene.follow(key);
         self.walker = Some(key);
         Ok(key)
     }
@@ -114,14 +137,17 @@ impl Room {
             self.game.get::<Position>(key).is_some(),
             "player {key:?} needs a Position"
         );
-        self.scene.attach(
+        self.attach(
             key,
-            Position::default(),
-            Shape::Circle {
-                radius: PLAYER_RADIUS,
-                colour,
-            },
+            (0., 0.55, 0.),
+            Shape::capsule(PLAYER_RADIUS as f32, 1.1, colour),
         )?;
+        self.attach(
+            key,
+            (0., 0.75, 0.25),
+            Shape::cuboid((0.39, 0.16, 0.13), 0x193049),
+        )?;
+        self.scene.face_motion(key);
         self.scene.follow(key);
         Ok(())
     }
@@ -133,11 +159,12 @@ impl Room {
         mut observe: impl FnMut(u64, &latch_core::scheduler::Simulation),
     ) -> Result<()> {
         self.scene.capture(self.game.simulation());
+        let heading = self.scene.camera.heading();
         self.game.advance_with_input(
             elapsed,
             |_, commands| {
                 if let Some(key) = self.walker {
-                    let actions = self.controls.tick();
+                    let actions = self.controls.tick(heading);
                     // Explicit replay commands take priority over a live sample.
                     if !commands.contains::<Actions>(key) {
                         commands.set(key, actions);
@@ -176,7 +203,7 @@ impl Room {
 fn default_room(game: Game, player: Key) -> Result<Room> {
     let mut room = Room {
         game,
-        scene: Scene::new(12., 4.5)?,
+        scene: Scene::new(12., 4.5, 12.)?,
         controls: Controls::default(),
         walker: None,
     };
@@ -253,6 +280,9 @@ impl App<'_> {
         let now = Instant::now();
         let elapsed = now.duration_since(self.last);
         self.last = now;
+        self.room
+            .controls
+            .orbit(&mut self.room.scene.camera, elapsed.as_secs_f32().min(0.1));
         let walker = self.room.walker;
         self.room.advance(elapsed, |_, state| {
             if let (Some(records), Some(key)) = (&mut self.recording, walker) {
@@ -305,7 +335,7 @@ impl ApplicationHandler for App<'_> {
         let create = || -> Result<Preview> {
             let window = events.create_window(
                 Window::default_attributes()
-                    .with_title("Latch • First room")
+                    .with_title("Latch • Sky Orchard")
                     .with_inner_size(winit::dpi::LogicalSize::new(800, 450)),
             )?;
             pollster::block_on(Preview::new(Arc::new(window)))
@@ -345,6 +375,22 @@ impl ApplicationHandler for App<'_> {
                 if let winit::keyboard::PhysicalKey::Code(key) = event.physical_key {
                     self.room.controls.key(key, event.state.is_pressed());
                 }
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: winit::event::MouseButton::Left | winit::event::MouseButton::Right,
+                ..
+            } => self.room.controls.drag(state.is_pressed()),
+            WindowEvent::CursorMoved { position, .. } => {
+                let scale = self
+                    .preview
+                    .as_ref()
+                    .map_or(1., |v| v.window.scale_factor());
+                self.room.controls.mouse(
+                    position.x / scale,
+                    position.y / scale,
+                    &mut self.room.scene.camera,
+                );
             }
             WindowEvent::CloseRequested => events.exit(),
             WindowEvent::Resized(_)

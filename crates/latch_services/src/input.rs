@@ -5,48 +5,51 @@ pub enum Action {
     MoveLeft = 1,
     MoveRight = 2,
     Jump = 4,
+    Forward = 8,
+    Backward = 16,
 }
 
 /// Four bytes, including both edges of a tap even when the button is already up.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[repr(C)]
 pub struct Actions {
-    /// Signed horizontal intent from -127 to 127.
+    /// Quantised world-space intent. Forward at zero yaw is negative Z.
     pub move_x: i8,
-    held: u8,
-    pressed: u8,
-    released: u8,
+    pub move_z: i8,
+    // Five buttons, each with held, press and release bits.
+    flags: u16,
 }
-latch_core::define_component!(Actions, "latch.Actions");
+latch_core::define_component!(Actions, "latch.WorldActions");
 
 impl Actions {
-    pub fn held(self, action: Action) -> bool {
-        self.held & action as u8 != 0
+    pub fn held(self, a: Action) -> bool {
+        self.flags & a as u16 != 0
     }
-    pub fn pressed(self, action: Action) -> bool {
-        self.pressed & action as u8 != 0
+    pub fn pressed(self, a: Action) -> bool {
+        self.flags & ((a as u16) << 5) != 0
     }
-    pub fn released(self, action: Action) -> bool {
-        self.released & action as u8 != 0
+    pub fn released(self, a: Action) -> bool {
+        self.flags & ((a as u16) << 10) != 0
     }
-
-    /// Update the combined strength of all bindings for one action.
-    pub fn set(&mut self, action: Action, down: bool) {
-        let bit = action as u8;
-        if down {
-            self.pressed |= bit & !self.held;
-            self.held |= bit;
-        } else {
-            self.released |= bit & self.held;
-            self.held &= !bit;
+    pub fn set(&mut self, a: Action, down: bool) {
+        if self.held(a) == down {
+            return;
         }
+        let bit = a as u16;
+        self.flags ^= bit;
+        self.flags |= bit << if down { 5 } else { 10 };
     }
-
     pub fn take_tick(&mut self) -> Self {
         let tick = *self;
-        self.pressed = 0;
-        self.released = 0;
+        self.flags &= 31;
         tick
+    }
+    pub fn walking(x: i8, z: i8) -> Self {
+        Self {
+            move_x: x,
+            move_z: z,
+            ..Self::default()
+        }
     }
 }
 

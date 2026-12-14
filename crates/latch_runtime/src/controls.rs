@@ -7,7 +7,7 @@ use Action::*;
 enum Source {
     Key(KeyCode),
     Button(usize, Button),
-    Stick(usize),
+    Stick(usize, usize),
 }
 
 pub struct Controls {
@@ -15,7 +15,10 @@ pub struct Controls {
     buttons: Vec<(Button, Action)>,
     active: Vec<(Source, Action, i8)>,
     actions: Actions,
-    tap: Option<(Source, i8)>,
+    tap: [Option<(Source, i8)>; 2],
+    pads: std::collections::BTreeMap<usize, [f32; 4]>,
+    dragging: bool,
+    cursor: Option<(f64, f64)>,
     focused: bool,
 }
 
@@ -29,17 +32,24 @@ impl Default for Controls {
                 (KeyD, MoveRight),
                 (ArrowRight, MoveRight),
                 (Space, Jump),
-                (KeyW, Jump),
-                (ArrowUp, Jump),
+                (KeyW, Forward),
+                (ArrowUp, Forward),
+                (KeyS, Backward),
+                (ArrowDown, Backward),
             ],
             buttons: vec![
                 (Button::DPadLeft, MoveLeft),
                 (Button::DPadRight, MoveRight),
                 (Button::South, Jump),
+                (Button::DPadUp, Forward),
+                (Button::DPadDown, Backward),
             ],
             active: Vec::new(),
             actions: Actions::default(),
-            tap: None,
+            tap: [None; 2],
+            pads: Default::default(),
+            dragging: false,
+            cursor: None,
             focused: true,
         }
     }
@@ -68,9 +78,10 @@ impl Controls {
             return;
         }
         if strength > 0 && action != Jump && !self.actions.held(action) {
-            self.tap = Some((
+            let axis = usize::from(matches!(action, Forward | Backward));
+            self.tap[axis] = Some((
                 source,
-                if action == MoveLeft {
+                if matches!(action, MoveLeft | Forward) {
                     -strength
                 } else {
                     strength
@@ -98,6 +109,9 @@ impl Controls {
         self.actions.set(MoveRight, right > 0);
         self.actions.set(Jump, strength(Jump) > 0);
         self.actions.move_x = right - left;
+        self.actions.set(Forward, strength(Forward) > 0);
+        self.actions.set(Backward, strength(Backward) > 0);
+        self.actions.move_z = strength(Backward) - strength(Forward);
     }
 
     pub(crate) fn key(&mut self, key: KeyCode, down: bool) {
@@ -116,25 +130,55 @@ impl Controls {
         }
     }
 
-    fn stick(&mut self, id: usize, x: f32) {
-        // Remove the central 18% and stretch the remaining travel to full speed.
-        // Quantize before rescaling so the exact midpoint rounds to 64.
-        let travel = (x.abs().clamp(0., 1.) * 10_000.).round() as i32;
-        let strength = ((travel - 1800).max(0) * 127 + 4100) / 8200;
+    fn stick(&mut self, id: usize, axis: usize, x: f32) {
+        if !self.focused {
+            return;
+        }
+        let pad = self.pads.entry(id).or_default();
+        pad[axis] = x.clamp(-1., 1.);
+        if axis >= 2 {
+            return;
+        }
+        let [x, y] = radial(pad[0], pad[1]);
         self.update(
-            Source::Stick(id),
-            if x < 0. { MoveLeft } else { MoveRight },
-            strength as i8,
+            Source::Stick(id, 0),
+            if x < 0 { MoveLeft } else { MoveRight },
+            x.abs(),
+        );
+        self.update(
+            Source::Stick(id, 1),
+            if y < 0 { Backward } else { Forward },
+            y.abs(),
         );
     }
 
     fn disconnect(&mut self, id: usize) {
-        self.active.retain(
-            |(source, _, _)| !matches!(source, Source::Button(i,_)|Source::Stick(i) if *i==id),
-        );
+        self.pads.remove(&id);
+        let removed =
+            |source: Source| matches!(source,Source::Button(i,_)|Source::Stick(i,_) if i==id);
+        self.active.retain(|&(s, _, _)| !removed(s));
+        for tap in &mut self.tap {
+            if tap.is_some_and(|(s, _)| removed(s)) {
+                *tap = None;
+            }
+        }
         self.refresh();
-        if matches!(self.tap,Some((Source::Button(i,_)|Source::Stick(i),_)) if i==id) {
-            self.tap = None;
+    }
+
+    pub(crate) fn drag(&mut self, down: bool) {
+        self.dragging = down && self.focused;
+    }
+    pub(crate) fn mouse(&mut self, x: f64, y: f64, camera: &mut crate::Camera) {
+        if let Some((px, py)) = self.cursor.replace((x, y)) {
+            if self.dragging {
+                camera.orbit((px - x) as f32 * 0.24, (y - py) as f32 * 0.2);
+            }
+        }
+    }
+    pub(crate) fn orbit(&self, camera: &mut crate::Camera, seconds: f32) {
+        for pad in self.pads.values() {
+            let [x, y] = radial(pad[2], pad[3]);
+            camera.orbit(-(x as f32) * seconds, -(y as f32) * seconds * 0.72);
         }
     }
 
@@ -144,7 +188,10 @@ impl Controls {
             self.active.clear();
             self.actions.take_tick();
             self.refresh();
-            self.tap = None;
+            self.tap = [None; 2];
+            self.pads.clear();
+            self.dragging = false;
+            self.cursor = None;
         }
     }
 
@@ -155,7 +202,14 @@ impl Controls {
                 EventType::Connected | EventType::Disconnected => self.disconnect(id),
                 EventType::ButtonPressed(b, _) => self.button(id, b, true),
                 EventType::ButtonReleased(b, _) => self.button(id, b, false),
-                EventType::AxisChanged(Axis::LeftStickX, x, _) => self.stick(id, x),
+                EventType::AxisChanged(Axis::LeftStickX, x, _) => self.stick(id, 0, x),
+                EventType::AxisChanged(Axis::LeftStickY, y, _) => self.stick(id, 1, y),
+                EventType::AxisChanged(Axis::RightStickX, x, _) => self.stick(id, 2, x),
+                EventType::AxisChanged(Axis::RightStickY, y, _) => self.stick(id, 3, y),
+                EventType::AxisChanged(Axis::DPadY, y, _) => {
+                    self.button(id, Button::DPadUp, y > 0.5);
+                    self.button(id, Button::DPadDown, y < -0.5);
+                }
                 EventType::AxisChanged(Axis::DPadX, x, _) => {
                     self.button(id, Button::DPadLeft, x < -0.5);
                     self.button(id, Button::DPadRight, x > 0.5);
@@ -166,15 +220,37 @@ impl Controls {
         pads.inc();
     }
 
-    pub(crate) fn tick(&mut self) -> Actions {
-        let mut actions = self.actions.take_tick();
-        if let Some((_, x)) = self.tap.take() {
-            if !actions.held(MoveLeft) && !actions.held(MoveRight) {
-                actions.move_x = x;
+    pub(crate) fn tick(&mut self, yaw: f32) -> Actions {
+        let mut a = self.actions.take_tick();
+        let mut x = a.move_x;
+        let mut z = a.move_z;
+        if let Some((_, v)) = self.tap[0].take() {
+            if !a.held(MoveLeft) && !a.held(MoveRight) {
+                x = v;
             }
         }
-        actions
+        if let Some((_, v)) = self.tap[1].take() {
+            if !a.held(Forward) && !a.held(Backward) {
+                z = v;
+            }
+        }
+        let (sin, cos) = yaw.to_radians().sin_cos();
+        let (x, z) = (x as f32, z as f32);
+        let scale = 127. / x.hypot(z).max(127.);
+        a.move_x = ((cos * x + sin * z) * scale).round() as i8;
+        a.move_z = ((cos * z - sin * x) * scale).round() as i8;
+        a
     }
+}
+
+fn radial(x: f32, y: f32) -> [i8; 2] {
+    let length = x.hypot(y);
+    if length <= 0.18 {
+        return [0, 0];
+    }
+    let travel = (length.min(1.) * 10000.).round();
+    let strength = ((travel - 1800.) * 127. / 8200.).round();
+    [x, y].map(|v| (v / length * strength).round() as i8)
 }
 
 #[cfg(test)]
@@ -187,61 +263,67 @@ mod tests {
     #[test]
     fn bindings_edges_focus_and_hotplug() {
         let mut c = Controls::default();
-        for key in [Space, ArrowUp, KeyW] {
+        for (key, action) in [
+            (Space, Jump),
+            (ArrowUp, Forward),
+            (KeyW, Forward),
+            (KeyS, Backward),
+            (ArrowDown, Backward),
+        ] {
             c.key(key, true);
             c.key(key, false);
-            let a = c.tick();
-            assert!(a.pressed(Jump) && a.released(Jump) && !a.held(Jump));
-            assert_eq!(c.tick(), Actions::default());
+            let a = c.tick(0.);
+            assert!(a.pressed(action) && a.released(action) && !a.held(action));
+            assert_eq!(c.tick(0.), Actions::default());
         }
         c.bind_key(Jump, KeyJ);
         c.key(Space, true);
-        assert_eq!(c.tick(), Actions::default());
+        assert_eq!(c.tick(0.), Actions::default());
         c.key(KeyJ, true);
         c.button(0, Button::South, true);
         c.key(KeyJ, false);
-        assert!(c.tick().held(Jump));
+        assert!(c.tick(0.).held(Jump));
         c.button(1, Button::DPadLeft, true);
         c.disconnect(0);
-        let a = c.tick();
+        let a = c.tick(0.);
         assert!(a.released(Jump));
         assert_eq!(a.move_x, -127);
         c.disconnect(1);
-        assert_eq!(c.tick().move_x, 0);
+        assert_eq!(c.tick(0.).move_x, 0);
         c.bind_button(Jump, Button::East);
         c.button(1, Button::East, true);
         c.key(KeyA, true);
         c.key(ArrowLeft, true);
         c.key(KeyA, false);
-        c.stick(2, 1.);
-        assert_eq!(c.tick().move_x, 0);
+        c.stick(2, 0, 1.);
+        assert_eq!(c.tick(0.).move_x, 0);
         c.focus(false);
         c.button(1, Button::East, true);
         c.key(ArrowRight, true);
         c.focus(true);
-        let a = c.tick();
+        let a = c.tick(0.);
         assert!(a.released(MoveLeft) && a.released(MoveRight) && a.released(Jump));
         assert_eq!(a.move_x, 0);
-        assert_eq!(c.tick(), Actions::default());
+        assert_eq!(c.tick(0.), Actions::default());
     }
 
     #[test]
     fn analog_range_and_disconnect() {
         let mut c = Controls::default();
         for (v, x) in [(0.18, 0), (-0.17, 0), (0.59, 64), (-1., -127), (1.2, 127)] {
-            c.stick(7, v);
-            assert_eq!(c.tick().move_x, x);
+            c.stick(7, 0, v);
+            assert_eq!(c.tick(0.).move_x, x);
         }
         c.disconnect(7);
-        assert_eq!(c.tick().move_x, 0);
+        assert_eq!(c.tick(0.).move_x, 0);
         c.button(7, Button::DPadRight, true);
-        assert_eq!(c.tick().move_x, 127);
+        assert_eq!(c.tick(0.).move_x, 127);
     }
 
     #[test]
     fn next_tick_at_every_millisecond_phase_and_no_repeated_tap() -> crate::Result<()> {
         for ms in 0..16 {
-            let mut room = Room::new(12., 4.5)?;
+            let mut room = Room::new(12., 4.5, 12.)?;
             let player = room.walking_player(0)?;
             room.advance(Duration::from_millis(ms), |_, _| panic!())?;
             room.controls.key(KeyD, true);
@@ -269,15 +351,17 @@ mod tests {
     #[test]
     fn live_actions_replay_at_every_display_rate() -> crate::Result<()> {
         assert_eq!(std::mem::size_of::<Actions>(), 4);
-        let mut room = Room::new(12., 4.5)?;
+        let mut room = Room::new(12., 4.5, 12.)?;
         let player = room.walking_player(0)?;
         let mut records = vec![];
         let mut hashes = vec![];
         for id in 0..1000 {
             match id {
                 2 => room.controls.key(ArrowRight, true),
+                201 => room.controls.key(KeyW, true),
+                398 => room.controls.key(KeyW, false),
                 200 => room.controls.key(ArrowRight, false),
-                203 => room.controls.stick(0, -0.63),
+                203 => room.controls.stick(0, 0, -0.63),
                 208 => {
                     room.controls.key(Space, true);
                     room.controls.key(Space, false);
@@ -301,7 +385,7 @@ mod tests {
             }
         }
         for hz in [30u64, 60, 144] {
-            let mut playback = Room::new(12., 4.5)?;
+            let mut playback = Room::new(12., 4.5, 12.)?;
             let key = playback.walking_player(0)?;
             for (id, &a) in records.iter().enumerate() {
                 playback.game.inputs_at(id as u64)?.set(key, a);
@@ -310,6 +394,7 @@ mod tests {
             let mut previous = Duration::ZERO;
             for frame in 1..=hz * 16 {
                 let now = Duration::from_nanos(frame * 1_000_000_000 / hz);
+                playback.scene.camera.orbit(2., 0.15);
                 playback.advance(now - previous, |_, s| actual.push(s.state_hash()))?;
                 previous = now;
             }
@@ -320,4 +405,43 @@ mod tests {
         }
         Ok(())
     }
+}
+
+#[test]
+fn camera_relative_input_is_world_space_and_speed_is_bounded() -> crate::Result<()> {
+    let mut room = crate::Room::new(12., 5., 12.)?;
+    let k = room.walking_player(0)?;
+    room.scene.camera.orbit(90., 0.);
+    room.controls.key(KeyCode::KeyW, true);
+    room.advance(std::time::Duration::from_millis(16), |_, _| {})?;
+    let a = room.game.get::<Actions>(k).unwrap();
+    assert_eq!((a.move_x, a.move_z), (-127, 0));
+    assert!(!a.pressed(Jump));
+    room.controls.key(KeyCode::KeyD, true);
+    room.advance(std::time::Duration::from_millis(16), |_, _| {})?;
+    let p = room.game.get::<crate::Position>(k).unwrap();
+    let d = (p.x + 4000).pow(2) + p.z.pow(2);
+    assert!((3998 * 3998..=4000 * 4000).contains(&d));
+    Ok(())
+}
+
+#[test]
+fn stick_mouse_and_dpad_orbit_and_move() {
+    let mut c = Controls::default();
+    let mut camera = crate::Camera::default();
+    c.stick(0, 2, -1.);
+    c.orbit(&mut camera, 90. / 127.);
+    assert!((camera.heading() - 90.).abs() < 0.001);
+    c.stick(0, 1, 1.);
+    assert_eq!(c.tick(camera.heading()).move_x, -127);
+    c.disconnect(0);
+    c.button(1, Button::DPadDown, true);
+    assert_eq!(c.tick(0.).move_z, 127);
+    c.drag(true);
+    c.mouse(500., 200., &mut camera);
+    c.mouse(125., 200., &mut camera);
+    assert!((camera.heading() - 180.).abs() < 0.001);
+    c.focus(false);
+    c.mouse(300., 200., &mut camera);
+    assert!((camera.heading() - 180.).abs() < 0.001);
 }
