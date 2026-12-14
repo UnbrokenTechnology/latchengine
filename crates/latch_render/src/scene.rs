@@ -1,5 +1,8 @@
 //! World-space solids and presentation history. No camera values enter the simulation.
+mod figure;
+mod walkers;
 use crate::camera::{Camera, Frustum, Lighting};
+pub use figure::{Figure, Joint, Side};
 use glam::{DVec3, Mat3, Quat, Vec3};
 use latch_core::{
     character::{FallReturn, Motor},
@@ -7,7 +10,7 @@ use latch_core::{
     game::Axis,
     scheduler::Simulation,
     units::UNITS_PER_METRE,
-    Body, Key, Position,
+    Key, Position,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -31,6 +34,21 @@ pub struct Shape {
     swing: Option<(f32, f32)>,
 }
 impl Shape {
+    fn validate(&self) -> Result<(), InvalidSize> {
+        let size = self.size;
+        if !size.is_finite()
+            || !self.rotation.is_finite()
+            || self
+                .swing
+                .is_some_and(|(p, a)| !p.is_finite() || !a.is_finite())
+            || size.min_element() < 0.00001
+            || size.max_element() > 42950.
+            || (matches!(self.kind, Primitive::Capsule) && size.y < size.x)
+        {
+            return Err(InvalidSize);
+        }
+        Ok(())
+    }
     fn new(kind: Primitive, size: Vec3, colour: u32) -> Self {
         Self {
             kind,
@@ -84,15 +102,13 @@ fn xyz(p: Position) -> DVec3 {
     DVec3::new(p.x as f64, p.y as f64, p.z as f64) / f64::from(UNITS_PER_METRE)
 }
 
-/// Client-only height rule, applied to each supported sample.
-/// Arguments are the previous and current simulation heights in metres.
-/// Use a pure function so the camera and attached parts get the same result.
+/// Choose between a terrain-adjusted proposal and the physical centre
+/// height in metres. The scene supplies separate view and body proposals.
 pub type HeightRule = fn(f64, f64) -> f64;
 
-/// Two-sample moving average. Split the rise across two ticks, with only
-/// half a tick of delay at steady speed and no residual drift on the landing.
-pub fn smooth_steps(previous: f64, exact: f64) -> f64 {
-    previous + (exact - previous) * 0.5
+/// Use the height prepared by the terrain and gait policy.
+pub fn smooth_steps(proposed: f64, _exact: f64) -> f64 {
+    proposed
 }
 
 #[derive(Default, Clone, Copy)]
@@ -100,14 +116,12 @@ struct Motion {
     entity: Option<Entity>,
     previous: DVec3,
     current: DVec3,
-    exact_y: f64,
     character: bool,
-    supported: bool,
     returning: bool,
 }
 
 impl Motion {
-    fn sample(&mut self, state: &Simulation, key: Key, reset: bool, height: HeightRule) -> bool {
+    fn sample(&mut self, state: &Simulation, key: Key, reset: bool, height: Option<f64>) -> bool {
         let Some(p) = state.get::<Position>(key) else {
             *self = Self::default();
             return true;
@@ -116,21 +130,13 @@ impl Motion {
         let next = xyz(p);
         let continuous = !reset && !self.returning && entity == self.entity;
         self.character = state.get::<Motor>(key).is_some();
-        let supported = self.character
-            && state
-                .get::<Body>(key)
-                .is_some_and(|body| body.is_supported());
         self.returning = self.character
             && state
                 .get::<FallReturn>(key)
                 .is_some_and(|rule| rule.pending(p));
+        let next = next.with_y(height.unwrap_or(next.y));
         self.previous = if continuous { self.current } else { next };
         self.current = next;
-        if continuous && supported && self.supported {
-            self.current.y = height(self.exact_y, next.y);
-        }
-        self.exact_y = next.y;
-        self.supported = supported;
         self.entity = entity;
         !continuous
     }
@@ -154,6 +160,7 @@ pub struct Scene {
     pub supported_height: HeightRule,
     pub(crate) half: Vec3,
     items: Vec<Item>,
+    walking: walkers::Walkers,
     follow: Option<Key>,
     target: Motion,
     centre: Motion,
@@ -181,6 +188,7 @@ impl Scene {
             supported_height: smooth_steps,
             half: size.as_vec3() * 0.5,
             items: vec![],
+            walking: Default::default(),
             follow: None,
             target: Motion::default(),
             centre: Motion::default(),
@@ -211,18 +219,7 @@ impl Scene {
         self.add(Some(key), offset, shape)
     }
     fn add(&mut self, key: Option<Key>, offset: Position, shape: Shape) -> Result<(), InvalidSize> {
-        let size = shape.size;
-        if !size.is_finite()
-            || !shape.rotation.is_finite()
-            || shape
-                .swing
-                .is_some_and(|(p, a)| !p.is_finite() || !a.is_finite())
-            || size.min_element() < 0.00001
-            || size.max_element() > 42950.
-            || (matches!(shape.kind, Primitive::Capsule) && size.y < size.x)
-        {
-            return Err(InvalidSize);
-        }
+        shape.validate()?;
         self.items.push(Item {
             key,
             offset: xyz(offset).as_vec3(),
@@ -250,13 +247,14 @@ impl Scene {
         let reset = self.sampled.is_none();
         self.sampled_items = self.items.len();
         self.sampled = Some(tick);
+        self.capture_walkers(state, reset, same_tick);
         for item in &mut self.items[start..] {
             if let Some(key) = item.key {
                 item.motion.sample(
                     state,
                     key,
                     reset || self.teleports.contains(&key),
-                    self.supported_height,
+                    self.walking.height(key),
                 );
             }
         }
@@ -266,7 +264,7 @@ impl Scene {
                     state,
                     key,
                     reset || self.teleports.contains(&key),
-                    self.supported_height,
+                    self.walking.height(key),
                 )
         });
         if !same_tick && !reset {
@@ -291,9 +289,9 @@ impl Scene {
             let old = self.centre.current;
             self.centre.previous = if snap { goal } else { old };
             self.centre.current = self.centre.previous.lerp(goal, 0.2);
-            // Follow the same height once. A second filter would trail the
-            // actor up steps and keep drifting on a jump or real fall.
-            if self.target.character {
+            // The walking view already follows the grade. Applying the orbit
+            // lag a second time would also delay jumps and real falls.
+            if self.target.character || self.follow.and_then(|k| self.walking.height(k)).is_some() {
                 self.centre.current.y = goal.y;
             }
             if snap {
@@ -338,36 +336,12 @@ impl Scene {
         let yaw = self.angles[0] + (self.angles[1] - self.angles[0]) * alpha;
         let facing = Quat::from_rotation_y(yaw);
         let swing = self.swing[0] + (self.swing[1] - self.swing[0]) * alpha;
-        for item in &self.items {
-            if item.key.is_some() && item.motion.entity.is_none() {
-                continue;
-            }
-            let turn =
-                if item.key.is_some() && item.key == self.facing && self.facing == self.follow {
-                    facing
-                } else {
-                    Quat::IDENTITY
-                };
-            let shape = item.shape;
-            let (offset, rotation) = if let Some((height, angle)) = shape
-                .swing
-                .filter(|_| item.key.is_some() && item.key == self.follow)
-            {
-                let pivot = Vec3::Y * height;
-                let joint = Quat::from_rotation_x(swing * angle);
-                (
-                    pivot + joint * (item.offset - pivot),
-                    turn * joint * shape.rotation,
-                )
-            } else {
-                (item.offset, turn * shape.rotation)
-            };
-            let p = item.motion.at(alpha as f64).as_vec3() + turn * offset;
+        let mut draw = |p: Vec3, rotation: Quat, shape: Shape| {
             let half = Mat3::from_quat(rotation).abs() * (shape.size * 0.5);
             let visible = view.sees(p, half);
             let caster = self.lighting.shadows && light.sees(p, half);
             if !visible && !caster {
-                continue;
+                return;
             }
             let [_, r, g, b] = shape.colour.to_be_bytes();
             let instance = Instance {
@@ -392,6 +366,35 @@ impl Scene {
             if caster {
                 bins[i + 4].push(instance);
             }
+        };
+        self.walking.draw(alpha as f64, &mut draw);
+        for item in &self.items {
+            if item.key.is_some() && item.motion.entity.is_none() {
+                continue;
+            }
+            let turn =
+                if item.key.is_some() && item.key == self.facing && self.facing == self.follow {
+                    facing
+                } else {
+                    Quat::IDENTITY
+                };
+            let shape = item.shape;
+            let (offset, rotation) = if let Some((height, angle)) = shape
+                .swing
+                .filter(|_| item.key.is_some() && item.key == self.follow)
+            {
+                let pivot = Vec3::Y * height;
+                let joint = Quat::from_rotation_x(swing * angle);
+                (
+                    pivot + joint * (item.offset - pivot),
+                    turn * joint * shape.rotation,
+                )
+            } else {
+                (item.offset, turn * shape.rotation)
+            };
+            let shift = item.key.map_or(0., |key| self.walking.shift(key, alpha));
+            let p = item.motion.at(alpha as f64).as_vec3() + turn * offset + Vec3::Y * shift;
+            draw(p, rotation, shape);
         }
     }
 }

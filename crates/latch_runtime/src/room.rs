@@ -69,18 +69,7 @@ impl Room {
     }
     pub fn walking_player(&mut self, colour: u32) -> Result<Key> {
         let key = self.controlled_player()?;
-        let settings = CharacterSettings::default();
-        self.client.attach(
-            key,
-            (0., 0., 0.),
-            Shape::capsule(settings.radius as f32, settings.height as f32, colour),
-        )?;
-        self.client.attach(
-            key,
-            (0., 0.2, 0.25),
-            Shape::cuboid((0.39, 0.16, 0.13), 0x193049),
-        )?;
-        self.client.scene.face_motion(key);
+        self.client.scene.walker(key, 0.91, colour)?;
         Ok(key)
     }
     pub fn run(self) -> Result<()> {

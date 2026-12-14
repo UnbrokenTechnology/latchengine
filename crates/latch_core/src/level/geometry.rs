@@ -36,6 +36,10 @@ pub struct Contact {
 }
 
 impl Solid {
+    /// Centre, orthonormal local axes and half extents in native units.
+    pub fn frame(&self) -> (DVec3, DMat3, DVec3) {
+        (self.center, self.axes, self.half)
+    }
     pub fn id(&self) -> u64 {
         self.id
     }

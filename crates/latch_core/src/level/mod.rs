@@ -176,6 +176,13 @@ impl Body {
             normal: self.obstacle_normal.map(|a| a as f64 / NORMAL),
         })
     }
+    /// Authored radius and half height in metres, including rounded ends.
+    pub fn dimensions(self) -> (f64, f64) {
+        (
+            self.radius as f64 / SCALE,
+            (self.half_segment as f64 + self.radius as f64) / SCALE,
+        )
+    }
     pub fn asleep(self) -> bool {
         self.rest >= SLEEP_TICKS
     }

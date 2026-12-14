@@ -84,3 +84,5 @@ Send the same authored integer components to each server. All motion state, incl
 ## References
 
 [PhysX capsule and box contacts](https://github.com/NVIDIAGameWorks/PhysX/blob/4.1/physx/source/geomutils/src/contact/GuContactCapsuleBox.cpp) distinguish segment distance from penetration. [Box2D collision](https://box2d.org/documentation/md_collision.html) explains spurious internal edge normals. [Rapier character controllers](https://rapier.rs/docs/user_guides/rust/character_controller/) cover step clearance and ground snapping. [Godot CharacterBody3D](https://docs.godotengine.org/en/stable/classes/class_characterbody3d.html) describes slope limits, floor normals and stopping on slopes.
+
+See [walking over steps](walking.md) for the client camera, default figure and headless comparisons.
