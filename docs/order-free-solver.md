@@ -74,6 +74,8 @@ For each such group, sort bodies and contact pairs by key. Minimize kinetic ener
 
 In `order_free_impacts.rs`, straight horizontal rows on the floor start asleep except for the striker. With gravity −50, no friction or damping loss, masses 10, 100 or 1,000 against 1 and speeds 300 or 3,000, all bodies shared the rounded common speed on impact for 1 through 6 and 12 lights. Peak overlap was zero. At 1,000:1 and 3,000 with three lights it used to be 77.15%. In the original free row of three it fell from 77.7% to zero.
 
+On an M1 Max, three alternating main/branch pairs of `measure_time` gave median tick times of 44.4 → 55.0 ms for 20,000 mixed spheres (+23.9%) and 156.9 → 153.5 ms for 100,000 equal grains. The equal-mass solve skips this search. These timings exclude copying.
+
 ## Two servers
 
 A server runs `RegionResolver::run_with_copies(world, copies)` (through `System::run_world_with_copies`): its own bodies plus copies of the neighbour's, as of the start of the tick. It solves all of them and keeps only its own. Results are never sent.
@@ -177,7 +179,7 @@ Momentum is kept because a body's velocity is its displacement without the movin
 
 ## Not done yet
 
-- **Transmission through light bodies remains local.** Beyond the search radius the far end can take more than one tick. At 1,000:1 and 3,000 with 24 lights on the floor the ends reached 1,480 on tick two with 10 passes (3.85% peak overlap) and 1,482 on impact with 20 passes (zero overlap). Two scenes identical within the copy distance can have different masses at the unseen end and thus require different common speeds. No finite copy depth can deliver both exact answers on the impact tick. In a bend, light bodies can escape sideways. At 1,000:1 and 3,000 the three-light floor bend reached 16.19% overlap on the following tick, up from 9.09%. Competing strikes split a pile into separate estimates.
+- **Transmission through light bodies remains local.** Beyond the search radius the far end can take more than one tick. At 1,000:1 and 3,000 with 24 lights on the floor the ends reached 1,480 on tick two with 10 passes (3.85% peak overlap) and 1,482 on impact with 20 passes (zero overlap). Two scenes identical within the copy distance can have different masses at the unseen end and thus require different common speeds. No finite copy depth can deliver both exact answers on the impact tick. In a bend, light bodies can escape sideways. At 1,000:1 and 3,000 the three-light floor bend reached 16.19% overlap on the following tick, up from 9.09%. Competing strikes split a pile into separate estimates. At 10 passes, 48 and 96 lights hit at 3,000 still reached 100% compression and crossed. With 96 lights at 300, final compression increased from 37.55% to 41.30%.
 - **A pile of equal masses and very unequal sizes can tremble for good**: one of three had 1,800 of 2,880 spheres still awake after 3,000 ticks, moving up to 0.4 mm per tick. Making up 0.4 instead of 0.6 of a distance per pass cures it, but then small spheres are pressed in deeper and in one pile some went through.
 - **A falling pile still has deep presses for a moment**, about 30% of the small sphere's width, as it does with spheres that are all alike.
 - **A chain that whips loses energy**: links that turn faster than 64 steps per tick can follow are held together at the expense of energy.
