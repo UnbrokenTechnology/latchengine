@@ -11,7 +11,7 @@ pub enum ResolverError {
     Storage(#[from] StorageError),
     #[error("column: {0}")]
     Column(#[from] ColumnError),
-    #[error("archetype has {rows} rows; the resolver indexes rows with u32")]
+    #[error("world has {rows} matching rows; the resolver indexes rows with u32")]
     TooManyRows { rows: usize },
     #[error("diameter must be positive, got {0}")]
     BadDiameter(i32),

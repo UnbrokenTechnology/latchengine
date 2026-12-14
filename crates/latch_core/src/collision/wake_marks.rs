@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// One flag per storage row. Regions mark sleeping grains (their own or
+/// One flag per solver row. Regions mark sleeping grains (their own or
 /// halo copies) that an awake grain disturbed; a mark is a set, so the
 /// result does not depend on which region marks first.
 #[derive(Default)]

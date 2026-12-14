@@ -2,7 +2,6 @@
 
 use super::block_grid::BlockGrid;
 use super::counting_sort::counting_sort;
-use super::disjoint_writer::DisjointWriter;
 use super::grain_record::GrainRecord;
 use super::region::Region;
 use super::ResolverConfig;
@@ -14,7 +13,7 @@ use std::ops::Range;
 const MAX_RANK_BUCKETS: usize = 1 << 16;
 
 /// Grains in a fixed spatial order: by block (y-major), then by cell
-/// inside the block, then by storage row. The order depends only on the
+/// inside the block, then by solver row. The order depends only on the
 /// snapshot, never on threads or hash maps.
 #[derive(Default)]
 pub(crate) struct RegionPartition {
@@ -25,17 +24,15 @@ pub(crate) struct RegionPartition {
     ranks: Vec<u64>,
     block_start: Vec<usize>,
     regions: Vec<Region>,
-    slot_of_row: Vec<u32>,
 }
 
 impl RegionPartition {
-    /// Rebuild from `records` (indexed by storage row; must not be empty).
+    /// Rebuild from `records` (indexed by solver row; must not be empty).
     pub fn rebuild(&mut self, records: &[GrainRecord], config: &ResolverConfig) {
         debug_assert!(!records.is_empty());
         self.grid = Self::fit_grid(records, config.block_shift);
         self.sort_records(records);
         self.build_regions(config.target_region_grains.max(1), config.max_region_blocks.max(1));
-        self.build_slots();
     }
 
     #[inline]
@@ -76,13 +73,6 @@ impl RegionPartition {
     pub fn block_starts(&self) -> &[usize] {
         &self.block_start
     }
-
-    /// Position in `sorted()` of each storage row.
-    #[inline]
-    pub fn slot_of_row(&self) -> &[u32] {
-        &self.slot_of_row
-    }
-
 
     /// Sorted positions of the grains of block `b` (x, y, z) whose in-block
     /// cell rank is in `rank_lo..rank_hi`; empty outside the grid.
@@ -201,15 +191,5 @@ impl RegionPartition {
                 }
             }
         }
-    }
-
-    fn build_slots(&mut self) {
-        // Every slot is overwritten below; only a length change needs filling.
-        self.slot_of_row.resize(self.sorted.len(), 0);
-        let slots = DisjointWriter::new(self.slot_of_row.as_mut_slice());
-        self.sorted.par_iter().enumerate().for_each(|(slot, record)| {
-            // SAFETY: every storage row appears exactly once in `sorted`.
-            unsafe { slots.write(record.row as usize, slot as u32) };
-        });
     }
 }

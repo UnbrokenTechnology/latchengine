@@ -3,7 +3,7 @@
 use super::GrainMotion;
 
 /// A grain's snapshot state, this tick's predicted displacement, grid cell
-/// and storage row.
+/// and solver row.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct GrainRecord {
     pub motion: GrainMotion,
@@ -14,7 +14,7 @@ pub(crate) struct GrainRecord {
     pub speed: u32,
     /// Absolute grid cell of the start position (`floor(pos / cell_size)`).
     pub cell: [i32; 3],
-    /// Row in the archetype storage.
+    /// Rank by key, falling back to entity id for unkeyed grains.
     pub row: u32,
     /// `ASLEEP`, `WAKE_SEED`, `FALLING`, `LANDING` and `AIRBORNE` bits.
     pub flags: u8,

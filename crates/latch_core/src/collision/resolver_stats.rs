@@ -2,7 +2,7 @@
 
 use std::ops::AddAssign;
 
-/// Counts from one tick, summed over archetypes.
+/// Counts from one tick, over all matching grains.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ResolverStats {
     pub grains: usize,
