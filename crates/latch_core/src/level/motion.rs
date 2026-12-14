@@ -1,7 +1,7 @@
 use super::{
     geometry::{Bounds, Contact, Solid},
     index::Index,
-    point, Body, CAPSULE, NORMAL, ON_STEP_EDGE, SLEEP_TICKS, SPHERE,
+    point, Body, CAPSULE, NORMAL, ON_STEP_EDGE, SLEEP_TICKS, SPHERE, UNSUPPORTED,
 };
 use crate::{Position, Velocity};
 use glam::DVec3 as V;
@@ -13,8 +13,8 @@ const MAX_SLIDES: usize = 12;
 
 /// An immutable view of the level for any number of independent movements.
 pub struct Scene<'a> {
-    level: &'a Index,
-    copies: Option<&'a Index>,
+    pub(super) level: &'a Index,
+    pub(super) copies: Option<&'a Index>,
 }
 
 /// Obstacle number and outward normal of a blocking contact.
@@ -41,15 +41,16 @@ impl Motion {
     }
 }
 
-struct Query<'a> {
-    scene: &'a Scene<'a>,
+pub(super) struct Query<'a> {
+    pub(super) step: f64,
+    pub(super) scene: &'a Scene<'a>,
     half: f64,
-    radius: f64,
-    limit: f64,
+    pub(super) radius: f64,
+    pub(super) limit: f64,
 }
 
 impl Query<'_> {
-    fn nearby(&self, p: V, d: V, mut visit: impl FnMut(&Solid)) {
+    pub(super) fn nearby(&self, p: V, d: V, mut visit: impl FnMut(&Solid)) {
         let extent = V::splat(self.radius + SKIN) + UP * self.half;
         let area = Bounds {
             lo: p.min(p + d) - extent,
@@ -63,46 +64,42 @@ impl Query<'_> {
     fn walkable(&self, n: V) -> bool {
         n.y > 0. && n.y + 1e-9 >= self.limit
     }
-    fn ground(&self, p: V, continuing: bool) -> Option<Contact> {
-        let mut best: Option<Contact> = None;
+    fn support(
+        &self,
+        p: V,
+        continuing: bool,
+        character: bool,
+        check_clearance: bool,
+    ) -> Option<(Contact, Option<u64>)> {
+        let mut best: Option<(Contact, bool)> = None;
+        let mut disturbed = false;
         self.nearby(p, V::ZERO, |b| {
             let c = b.contact(p, self.half, self.radius);
+            disturbed |= check_clearance && c.gap < -SKIN;
             if c.gap.abs() <= SKIN
                 && (self.walkable(c.normal)
                     || continuing
                         && c.normal.y > 0.
                         && self.walkable(b.upward_face(self.foot(p, c))))
-                && best.is_none_or(|old| {
-                    c.normal.y > old.normal.y || c.normal.y == old.normal.y && c.id < old.id
-                })
+                && best.is_none_or(|(old, _)| (-c.normal.y, c.id) < (-old.normal.y, old.id))
             {
-                best = Some(c)
+                best = Some((
+                    c,
+                    !character || b.broad_face(c.normal, self.radius.min(2500.)),
+                ));
             }
         });
-        best
+        if disturbed {
+            return None;
+        }
+        let (c, broad) = best?;
+        let tread = if broad {
+            Some(c.id)
+        } else {
+            self.transfer(p, c)
+        };
+        Some((c, tread))
     }
-    // A sleeping body can lose support even if its own state is unchanged,
-    // for instance when a server replaces a border copy.
-    fn can_sleep(&self, p: V, body: Body) -> bool {
-        let mut supported = false;
-        let mut disturbed = false;
-        self.nearby(p, V::ZERO, |solid| {
-            let c = solid.contact(p, self.half, self.radius);
-            if c.gap < -SKIN {
-                disturbed = true;
-            }
-            if c.gap.abs() <= SKIN && self.walkable(c.normal) {
-                if c.id == body.support && encode(c.normal) == body.normal {
-                    supported = true;
-                } else {
-                    // Re-evaluate ties on a join.
-                    disturbed = true;
-                }
-            }
-        });
-        supported && !disturbed
-    }
-
     fn recover(&self, mut p: V) -> V {
         // Resolve genuine initial overlap. Ignore roundoff when choosing
         // between touching neighbours, especially at flush joins.
@@ -132,7 +129,7 @@ impl Query<'_> {
         });
         best
     }
-    fn foot(&self, p: V, c: Contact) -> V {
+    pub(super) fn foot(&self, p: V, c: Contact) -> V {
         p - UP * self.half - (self.radius + c.gap) * c.normal
     }
 
@@ -141,26 +138,6 @@ impl Query<'_> {
         self.nearby(p, V::ZERO, |b| {
             if b.id() == c.id {
                 found = b.upward_face(self.foot(p, c));
-            }
-        });
-        found
-    }
-
-    // Assist descent around a steep edge only if another walkable
-    // surface lies a step below. At a cliff the character must fall freely.
-    fn lower_tread(&self, p: V, edge: Contact, height: f64) -> bool {
-        let lip = self.foot(p, edge).y;
-        let down = -UP * (height + SKIN);
-        let mut found = false;
-        self.nearby(p, down, |solid| {
-            if found {
-                return;
-            }
-            if let Some((t, c)) = solid.cast(p, down, self.half, self.radius) {
-                let point = self.foot(p + down * t, c);
-                let drop = lip - point.y;
-                found =
-                    drop > SKIN && drop <= height + SKIN && self.walkable(solid.upward_face(point));
             }
         });
         found
@@ -177,7 +154,9 @@ impl Query<'_> {
         let high = p + rise + across;
         let (t, foot) = self.cast(high, -rise)?;
         let end = high - rise * t;
-        if !self.walkable(self.upward_face(end, foot)) {
+        if !self.walkable(self.upward_face(end, foot))
+            || (!self.walkable(foot.normal) && self.transfer(end, foot).is_none())
+        {
             return None;
         }
         let step = self.foot(end, foot).y - self.foot(p, floor).y;
@@ -219,6 +198,7 @@ impl<'a> Scene<'a> {
     fn query(&self, b: Body) -> Query<'_> {
         Query {
             scene: self,
+            step: b.step as f64,
             half: b.half_segment as f64,
             radius: b.radius as f64,
             limit: b.slope as f64 / NORMAL,
@@ -237,20 +217,34 @@ impl<'a> Scene<'a> {
         let q = self.query(b);
         b.obstacle = 0;
         b.obstacle_normal = [0; 3];
-        if b.asleep() && desired == Velocity::default() && q.can_sleep(point(start), b) {
-            return Motion {
-                position: start,
-                velocity: desired,
-                body: b,
-            };
+        let character = b.kind != SPHERE;
+        let previous_support = b.tread();
+        // Even asleep, revalidate both sides against current local and copied
+        // geometry. A replacement may reuse the same number and storage row.
+        if b.asleep() && desired == Velocity::default() {
+            if let Some((c, Some(tread))) =
+                q.support(point(start), b.kind == ON_STEP_EDGE, character, true)
+            {
+                let unchanged = if q.walkable(c.normal) {
+                    c.id == b.support && encode(c.normal) == b.normal
+                } else {
+                    b.kind == ON_STEP_EDGE
+                };
+                if unchanged && tread == b.tread {
+                    return Motion {
+                        position: start,
+                        velocity: desired,
+                        body: b,
+                    };
+                }
+            }
         }
-        let previous_support = b.ground();
         let mut p = q.recover(point(start));
         let mut v = vector(desired);
-        let character = b.kind != SPHERE;
         let across = horizontal(v);
         let support = if character && v.y <= 0. && b.gravity <= 0 {
-            q.ground(p, b.kind == ON_STEP_EDGE)
+            q.support(p, b.kind == ON_STEP_EDGE, true, false)
+                .and_then(|(c, tread)| tread.map(|_| c))
         } else {
             None
         };
@@ -291,7 +285,7 @@ impl<'a> Scene<'a> {
                 // A shallow lip can give a walkable radial normal even
                 // when the tread is higher than the configured step.
                 let lip = c.normal.y > 0. && q.walkable(face) && face.dot(c.normal) < 1. - 1e-9;
-                if lip && q.foot(hit, c).y - q.foot(p, floor).y > b.step as f64 + SKIN {
+                if lip && q.foot(hit, c).y - q.foot(p, floor).y > b.step as f64 + 1e-5 {
                     walkable = false;
                 } else if b.step > 0 && !walkable && (lip || c.normal.y == 0.) {
                     if let Some(end) = q.stair(p, across, b.step as f64, floor) {
@@ -327,7 +321,7 @@ impl<'a> Scene<'a> {
                 if q.walkable(c.normal)
                     || b.step > 0
                         && q.walkable(q.upward_face(p + down * t, c))
-                        && q.lower_tread(p + down * t, c, b.step as f64)
+                        && q.transfer(p + down * t, c).is_some()
                 {
                     stepping = !q.walkable(c.normal);
                     p += down * t;
@@ -339,7 +333,16 @@ impl<'a> Scene<'a> {
             y: p.y.round() as i32,
             z: p.z.round() as i32,
         };
-        let ground = q.ground(point(end), false);
+        let stance = q.support(
+            point(end),
+            stepping || walking && b.kind == ON_STEP_EDGE,
+            character,
+            false,
+        );
+        let ground = stance.map(|(c, _)| c).filter(|c| q.walkable(c.normal));
+        let tread = stance
+            .and_then(|(_, t)| t)
+            .filter(|_| !character || desired.y <= 0);
         if let Some(c) = ground {
             b.support = c.id;
             b.normal = encode(c.normal);
@@ -350,16 +353,17 @@ impl<'a> Scene<'a> {
             b.support = 0;
             b.normal = [0; 3];
         }
+        b.tread = tread.unwrap_or(0);
         if character {
-            b.kind = if stepping && ground.is_none() {
-                ON_STEP_EDGE
-            } else {
-                CAPSULE
+            b.kind = match (tread, ground) {
+                (None, _) => UNSUPPORTED,
+                (Some(_), None) => ON_STEP_EDGE,
+                _ => CAPSULE,
             };
         }
         let speed = Velocity::new(v.x.round() as i32, v.y.round() as i32, v.z.round() as i32);
-        b.rest = if ground.is_some()
-            && previous_support.is_none_or(|floor| floor.body == b.support)
+        b.rest = if tread.is_some()
+            && previous_support.is_none_or(|id| id == b.tread)
             && end == start
             && speed == Velocity::default()
             && desired == speed

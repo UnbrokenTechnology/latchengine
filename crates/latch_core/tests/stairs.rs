@@ -95,7 +95,7 @@ fn walk(
         air += i32::from(m.ground().is_none());
         streak = if m.ground().is_none() { streak + 1 } else { 0 };
         longest = longest.max(streak);
-        unsupported += i32::from(m.ground().is_none());
+        unsupported += i32::from(!m.body.is_supported());
         p = m.position;
         b = m.body;
         v.y = m.velocity.y;
@@ -165,8 +165,12 @@ fn ten_steps_keep_the_requested_horizontal_motion() {
                                 let w =
                                     walk(&index, 10. * rise, 10. * tread, r, speed, angle, down);
                                 println!("flight {rise} {tread} {style} {r} {speed} {angle} {down} {} {:.6} {} {} {} {} {} {} {}",w.passed,w.kept,w.jump,w.air,w.ticks,w.arrived,w.worst_error,w.longest,w.unsupported);
-                                failures +=
-                                    usize::from(!w.passed || !w.arrived || w.worst_error != 0);
+                                failures += usize::from(
+                                    !w.passed
+                                        || !w.arrived
+                                        || w.worst_error != 0
+                                        || w.unsupported != 0,
+                                );
                                 count += 1;
                             }
                         }
@@ -196,7 +200,8 @@ fn separate_parts() {
             let h = if style == "kerb" { 0.19 } else { 0.2 };
             let w = walk(&level(boxes), h, 0.5, 0.3, 3., angle, false);
             println!("parts {style} {angle} {w:?}");
-            failures += usize::from(!w.passed || !w.arrived || w.worst_error != 0);
+            failures +=
+                usize::from(!w.passed || !w.arrived || w.worst_error != 0 || w.unsupported != 0);
         }
     }
     assert_eq!(failures, 0);
@@ -228,7 +233,13 @@ fn high_risers_walls_and_low_ceilings_block_repeated_attempts() {
     for radius in [0.25, 0.30, 0.40] {
         for speed in [1.5, 3., 6.] {
             let floor = slab(-4., 0., -0.1, 0.);
-            for (height, limit) in [(0.31, 0.30), (3., 0.30), (0.10, 0.05)] {
+            for (height, limit) in [
+                (0.31, 0.30),
+                (0.30001, 0.30),
+                (3., 0.30),
+                (0.10, 0.05),
+                (0.05001, 0.05),
+            ] {
                 assert_blocked(vec![floor, slab(0., 4., 0., height)], radius, limit, speed);
             }
             assert_blocked(

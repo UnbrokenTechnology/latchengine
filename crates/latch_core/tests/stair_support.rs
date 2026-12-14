@@ -9,9 +9,6 @@ fn slab(lo: f64, hi: f64, y: f64) -> LevelBox {
 fn capsule() -> Body {
     Body::capsule(0.30, 1.8).unwrap()
 }
-fn supported(body: Body) -> bool {
-    body.ground().is_some()
-}
 fn index(shapes: Vec<LevelBox>) -> Index {
     Index::new(
         shapes
@@ -56,7 +53,7 @@ fn stop_turn_and_restore() {
                 }
                 assert_eq!(p.x, x + offset);
                 count += 1;
-                missing += usize::from(!supported(body));
+                missing += usize::from(!body.is_supported());
                 for (i, idle) in [1, 2, 30, 120].into_iter().enumerate() {
                     let (mut at, mut b, mut v) = (p, body, Velocity::default());
                     for _ in 0..idle {
@@ -67,17 +64,17 @@ fn stop_turn_and_restore() {
                     }
                     drift[i] += usize::from(at != p);
                     failures[i] +=
-                        usize::from(at != p || !supported(b) || (idle >= 30 && !b.asleep()));
+                        usize::from(at != p || !b.is_supported() || (idle >= 30 && !b.asleep()));
                     for (dx, dz) in [(2400, 0), (-2400, 0), (0, 2400), (0, -2400)] {
                         let m = scene.advance(at, Velocity::new(dx, 0, dz), b);
                         bad_resume += usize::from(
                             m.position.x != p.x + dx
                                 || m.position.z != p.z + dz
-                                || !supported(m.body),
+                                || !m.body.is_supported(),
                         );
                     }
                     let jump = scene.advance(at, Velocity::new(0, 5000, 0), b);
-                    assert!(!supported(jump.body) && jump.velocity.y == 4749);
+                    assert!(!jump.body.is_supported() && jump.velocity.y == 4749);
                 }
             }
         }
@@ -146,11 +143,100 @@ fn lower_tread_must_be_reachable() {
             "{name} y {} free {} support {}",
             edge.position.y,
             free.position.y,
-            supported(edge.body)
+            edge.body.is_supported()
         );
         failures += usize::from(
-            supported(edge.body) != expected || (!expected && edge.position != free.position),
+            edge.body.is_supported() != expected || (!expected && edge.position != free.position),
         );
     }
     assert_eq!(failures, 0);
+}
+
+#[test]
+fn removed_or_replaced_support_wakes_the_character_even_across_copies() {
+    let lower = slab(-2., 0., 0.);
+    let upper = slab(0., 2., 0.2);
+    let owned = Index::new([Solid::new(0, upper)]);
+    let copies = Index::new([Solid::new(1, lower)]);
+    let all = Index::new([Solid::new(1, lower), Solid::new(0, upper)]);
+    let mut p = Position::metres(-0.31, 0.9, 0.).unwrap();
+    let mut b = capsule();
+    for i in 0..80 {
+        let cmd = Velocity::new(if i == 0 { 5000 } else { 0 }, 0, 0);
+        let expected = Scene::new(&all).advance(p, cmd, b);
+        for (local, remote) in [(&owned, &copies), (&copies, &owned)] {
+            assert_eq!(
+                Scene::new(local).with_copies(remote).advance(p, cmd, b),
+                expected
+            );
+        }
+        p = expected.position;
+        b = expected.body;
+    }
+    assert!(b.asleep() && b.is_supported() && b.ground().is_none());
+    assert_eq!(b.tread(), Some(0));
+    for changed in [
+        Index::default(),
+        Index::new([Solid::new(1, slab(-2., 0., -0.2))]),
+    ] {
+        let after = Scene::new(&owned)
+            .with_copies(&changed)
+            .advance(p, Velocity::default(), b);
+        assert!(!after.body.asleep() && !after.body.is_supported());
+    }
+    let after = Scene::new(&copies).advance(p, Velocity::default(), b);
+    assert!(!after.body.is_supported() && after.velocity.y < 0);
+}
+
+#[test]
+fn rail_over_a_void_is_a_collision_without_walking_support() {
+    let world = index(vec![slab(-0.01, 0.01, 0.)]);
+    let m = Scene::new(&world).advance(
+        Position::metres(0., 0.9, 0.).unwrap(),
+        Velocity::default(),
+        capsule(),
+    );
+    assert!(m.ground().is_some());
+    assert!(!m.body.is_supported());
+}
+
+#[test]
+fn stop_on_every_tick_of_the_steep_open_flight() {
+    let mut boxes = vec![slab(-3., 0., 0.)];
+    for i in 0..10 {
+        let x = i as f64 * 0.2;
+        boxes.push(slab(x, x + 0.2, (i + 1) as f64 * 0.30));
+    }
+    boxes.push(slab(2., 4., 3.));
+    let world = index(boxes);
+    let scene = Scene::new(&world);
+    for direction in [1, -1] {
+        let mut p = Position::metres(
+            if direction == 1 { -0.65 } else { 2.65 },
+            if direction == 1 { 0.9 } else { 3.9 },
+            0.,
+        )
+        .unwrap();
+        let mut b = Body::capsule(0.4, 1.8).unwrap();
+        for _ in 0..159 {
+            let v = Velocity::new(direction * 2078, 0, 0);
+            let m = scene.advance(p, v, b);
+            assert!(m.body.is_supported());
+            p = m.position;
+            b = m.body;
+            let mut idle = b;
+            for _ in 0..120 {
+                let rest = scene.advance(p, Velocity::default(), idle);
+                assert_eq!(rest.position, p);
+                assert!(rest.body.is_supported());
+                idle = rest.body;
+            }
+            assert!(idle.asleep());
+            for cmd in [v, Velocity::new(-v.x, 0, 0), Velocity::new(0, 0, 2000)] {
+                let r = scene.advance(p, cmd, idle);
+                assert_eq!((r.position.x, r.position.z), (p.x + cmd.x, p.z + cmd.z));
+                assert!(r.body.is_supported());
+            }
+        }
+    }
 }

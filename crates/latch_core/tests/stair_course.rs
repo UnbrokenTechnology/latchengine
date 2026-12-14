@@ -7,7 +7,7 @@ use latch_core::{
 use rayon::prelude::*;
 use std::{io::Write, time::Instant};
 fn support(b: Body) -> Option<u64> {
-    b.ground().map(|g| g.body)
+    b.tread()
 }
 const SCALE: f64 = 100000.;
 fn slab(a: f64, b: f64, y: f64, z: f64, w: f64) -> LevelBox {
@@ -72,13 +72,16 @@ fn course(name: &str, hidden: bool) -> Course {
             for i in -5..=14 {
                 let t = (i as f64 + 0.5) * a;
                 let y = rise * ((i + 1) as f64).clamp(0., 10.);
-                let tilted = hidden && (0..10).contains(&i);
+                let tilted = hidden && (-1..9).contains(&i);
                 let pitch = if tilted { rise.atan2(depth) } else { 0. };
+                let orientation = latch_core::glam::DQuat::from_rotation_y(-t)
+                    * latch_core::glam::DQuat::from_rotation_z(pitch);
+                let (z, yaw, x) = orientation.to_euler(latch_core::glam::EulerRot::ZYX);
                 boxes.push(
                     LevelBox::metres(
                         [
                             r * t.sin(),
-                            y - 0.02 - if tilted { rise / 2. } else { 0. },
+                            y - 0.02 + if tilted { rise / 2. } else { 0. },
                             r * (1. - t.cos()),
                         ],
                         [
@@ -92,7 +95,7 @@ fn course(name: &str, hidden: bool) -> Course {
                         ],
                     )
                     .unwrap()
-                    .rotated([0., -t.to_degrees(), pitch.to_degrees()])
+                    .rotated([x.to_degrees(), yaw.to_degrees(), z.to_degrees()])
                     .unwrap(),
                 );
                 if (-3..=12).contains(&i) {
@@ -188,7 +191,10 @@ fn route(c: &Course, mode: &str, speed: f64) -> (Position, Vec<Velocity>) {
         let dx = p[1][0] - p[0][0];
         let dz = p[1][1] - p[0][1];
         let n = (dx.hypot(dz) / (speed * 0.016)).ceil() as i32;
-        let coord = |d: f64, j: i32| (d * SCALE * j as f64 / n as f64).round() as i32;
+        // Keep the requested speed until the final partial tick of each leg.
+        let coord = |d: f64, j: i32| {
+            (d * SCALE * (speed * 0.016 * j as f64 / dx.hypot(dz)).min(1.)).round() as i32
+        };
         if i == 1 && ["stop", "turn", "jump"].contains(&mode) {
             commands.extend([Velocity::default(); 32]);
         }
@@ -214,6 +220,9 @@ fn traces() {
     std::fs::create_dir_all(&root).unwrap();
     for hidden in [false, true] {
         let tag = if hidden { "ramp" } else { "steps" };
+        let mut shapes = std::io::BufWriter::new(
+            std::fs::File::create(format!("{root}/{tag}-boxes.txt")).unwrap(),
+        );
         let mut file =
             std::io::BufWriter::new(std::fs::File::create(format!("{root}/{tag}.csv")).unwrap());
         writeln!(file,"course,mode,speed,tick,x,y,z,support,tread,raw,vy,dx,dz,jump,clearance,penetration,foot_gap").unwrap();
@@ -231,6 +240,9 @@ fn traces() {
             "gap",
         ] {
             let c = course(name, hidden);
+            for (id, b) in c.boxes.iter().enumerate() {
+                writeln!(shapes, "{name} {id} {b:?}").unwrap();
+            }
             let real = course(name, false);
             let solids: Vec<_> = real
                 .boxes
@@ -327,7 +339,8 @@ fn cost() {
                 rayon::current_num_threads(),
                 times[63],
                 times[121],
-                times[126], times[127]
+                times[126],
+                times[127]
             );
             std::hint::black_box(&states);
         }

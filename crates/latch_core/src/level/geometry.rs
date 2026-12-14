@@ -78,6 +78,78 @@ impl Solid {
         best
     }
 
+    // Both corners and every point between them must lie inside the top.
+    pub(super) fn covers_top(&self, center: DVec3, half: DVec3) -> bool {
+        if self.axes.y_axis != DVec3::Y {
+            return false;
+        }
+        let local = self.axes.transpose();
+        let extent = local.x_axis.abs() * half.x + local.z_axis.abs() * half.z;
+        let used = (local * (center - self.center)).abs() + extent;
+        used.x <= self.half.x + 1e-5 && used.z <= self.half.z + 1e-5
+    }
+    // Clip a horizontal line to the finite upward faces and a height band.
+    // A yawed box is the common case. Sloping faces have a linear height.
+    pub(super) fn top_interval(
+        &self,
+        start: DVec3,
+        direction: DVec3,
+        side: DVec3,
+        low: f64,
+        high: f64,
+        limit: f64,
+    ) -> Option<(f64, f64)> {
+        let local = self.axes.transpose();
+        let a = local * (start - self.center);
+        let d = local * direction;
+        let up = local.y_axis;
+        for i in 0..3 {
+            if up[i].abs() + 1e-9 < limit || up[i].abs() < 1e-9 {
+                continue;
+            }
+            let mut first = f64::NEG_INFINITY;
+            let mut last = f64::INFINITY;
+            let mut clip = |x: f64, v: f64, min: f64, max: f64| {
+                if v.abs() < 1e-12 {
+                    return x >= min - 1e-6 && x <= max + 1e-6;
+                }
+                let (l, r) = ((min - x) / v, (max - x) / v);
+                first = first.max(l.min(r));
+                last = last.min(l.max(r));
+                first <= last
+            };
+            // Intersect the intervals on both long edges of the strip.
+            // Convexity guarantees coverage everywhere between them.
+            if [-side, side].into_iter().all(|offset| {
+                let base = a + local * offset;
+                let h = (self.half[i] * up[i].signum() - base[i]) / up[i];
+                let slope = -d[i] / up[i];
+                let from = base + up * h;
+                let way = d + up * slope;
+                clip(start.y + h, slope, low, high)
+                    && (0..3).all(|j| j == i || clip(from[j], way[j], -self.half[j], self.half[j]))
+            }) {
+                return Some((first, last));
+            }
+        }
+        None
+    }
+    pub(super) fn narrow_direction(&self) -> DVec3 {
+        if self.half.x <= self.half.z {
+            self.axes.x_axis
+        } else {
+            self.axes.z_axis
+        }
+    }
+    pub(super) fn broad_face(&self, normal: DVec3, minimum: f64) -> bool {
+        let n = self.axes.transpose() * normal;
+        (0..3).any(|i| {
+            n[i].abs() > 1. - 1e-12
+                && self.half[(i + 1) % 3] >= minimum
+                && self.half[(i + 2) % 3] >= minimum
+        })
+    }
+
     /// Signed surface gap and outward normal. Segment is half the straight
     /// spine length. Position, segment and radius are in engine units.
     pub fn contact(&self, position: DVec3, segment: f64, radius: f64) -> Contact {
