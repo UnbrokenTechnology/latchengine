@@ -1,69 +1,21 @@
 # Latch Engine
 
-A Rust-first, TypeScript-scripted, cross-platform game engine focused on fast dev iteration, deterministic simulation, and "works everywhere" shipping.
+Latch is a Rust game engine in development. Start with a moving player and replay the same inputs with or without a display.
 
-[Principles for engine changes](docs/principles.md)
+[Getting started](GETTING_STARTED.md) · [Principles for engine changes](docs/principles.md)
 
-## Project Structure
+## Run the first room
 
-```
-latchengine/
-├── crates/
-│   ├── latch_core/       # ECS, jobs, time, deterministic math
-│   ├── latch_render/     # Cross-platform rendering (Metal/D3D/GL/Software)
-│   ├── latch_net/        # Distributed authority, cells, networking
-│   ├── latch_script/     # TypeScript/JS execution (QuickJS/WASM)
-│   ├── latch_asset/      # Asset pipeline (glTF, KTX2)
-│   ├── latch_audio/      # Audio system
-│   ├── latch_services/   # Platform abstraction layer
-│   ├── latch_runtime/    # Game runtime binary
-│   └── latch_editor/     # Editor application
-└── docs/                 # Documentation
-```
+Install current stable Rust and a native C toolchain. From the checkout root, run `cargo run`. A green square moves across the window and changes direction on recorded ticks. Close the window to exit.
 
-## Quick Start
-
-### Prerequisites
-
-- **Rust**: 1.80+ (you have 1.90 ✓)
-- **Node.js**: 18+ (you have v18.17.1 ✓)
-
-### Build & Run
-
-```bash
-# Build all crates
-cargo build
-
-# Run the runtime
-cargo run --bin latch
-
-# Run the editor
-cargo run --bin latch-editor
-
-# Run tests
+```sh
+cargo run -- --headless       # Run 1,000 ticks without a display
+cargo run -- --verify         # Compare each tick with the desktop window
 cargo test --workspace
+cargo build --workspace --examples
 ```
 
-## Development Workflow
-
-### Phase 0: Validation (Current)
-
-We're validating core technical risks through proof-of-concepts:
-
-1. **PoC 1**: Cross-platform windowing + triangle rendering
-2. **PoC 2**: Minimal ECS + deterministic simulation
-3. **PoC 3**: Rust ↔ TypeScript FFI
-4. **PoC 4**: Falling sand (collision at scale). Distributed server authority comes after ECS correctness, collision and the runtime/server loop.
-
-See [docs/phase0-plan.md](docs/phase0-plan.md) for details.
-
-## Architecture Decisions
-
-- **Multi-crate workspace**: Fast incremental compilation, clear boundaries
-- **Server-always-runs**: Same code for single-player, co-op, and MMO
-- **Fixed 16 ms (62.5 Hz) simulation**: Deterministic, replay-friendly
-- **Handle-based scripting**: Scripts never hold raw pointers
-- **Hot reload**: QuickJS for dev, WASM for shipping
+The [game host](crates/latch_core/src/game.rs) runs the [scheduler](docs/system-scheduler.md) at exactly 16 ms per tick. The desktop preview draws one player. Input devices, jumping, cameras, online play, packaging and hot reload are future work. The [architecture](docs/architecture.md) describes the broader design.
 
 ## License
 
