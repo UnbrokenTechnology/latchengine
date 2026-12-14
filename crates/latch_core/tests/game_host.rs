@@ -126,3 +126,39 @@ fn restore_discards_uncommitted_commands() {
     game.step().unwrap();
     assert_eq!(game.get::<Position>(PLAYER), Some(Position::default()));
 }
+
+#[test]
+fn laptop_sleep_pauses_wall_time_without_losing_commands() {
+    let mut game = Game::new();
+    game.spawn_mover(PLAYER, Velocity::default()).unwrap();
+    for tick in 0..14 {
+        game.inputs_at(tick)
+            .unwrap()
+            .set(PLAYER, Velocity::new(tick as i32, 0, 0));
+    }
+    let mut ids = Vec::new();
+    for ms in [600_000, 0, 0, 32] {
+        game.advance_with(Duration::from_millis(ms), |id, sim| {
+            assert_eq!(sim.get::<Velocity>(PLAYER).unwrap().x, id as i32);
+            ids.push(id);
+        })
+        .unwrap();
+        assert!(game.timing().debt_ticks <= 8);
+    }
+    assert_eq!(ids, (0..14).collect::<Vec<_>>());
+    assert_eq!(game.timing().paused, Duration::from_millis(600_000 - 192));
+    assert_eq!(game.simulated_time(), Duration::from_millis(224));
+}
+
+#[test]
+fn sustained_overload_never_accumulates_unlimited_debt() {
+    let mut game = Game::new();
+    for _ in 0..1000 {
+        assert_eq!(game.advance(Duration::from_millis(65)).unwrap(), 4);
+        assert!(game.timing().debt_ticks <= 8);
+    }
+    assert_eq!(game.timing().paused, Duration::from_millis(872));
+    assert_eq!(game.next_tick(), 4000);
+    assert_eq!(game.advance(Duration::MAX).unwrap(), 4);
+    assert_eq!(game.timing().paused, Duration::MAX);
+}

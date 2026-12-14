@@ -7,6 +7,10 @@ pub const TICK_DURATION: Duration = Duration::from_millis(16);
 pub const TICK_RATE_HZ: f64 = 1.0 / TICK_DURATION.as_secs_f64();
 pub const TICK_DURATION_SECS: f32 = TICK_DURATION.as_secs_f32();
 pub const MAX_TICKS_PER_FRAME: u32 = 4;
+/// Local play can recover a short hitch in at most three full batches.
+/// Longer gaps pause the local clock. A network client must instead resync
+/// to the authority before predicting again.
+const MAX_LOCAL_LAG: Duration = TICK_DURATION.saturating_mul(3 * MAX_TICKS_PER_FRAME);
 
 pub(crate) fn elapsed_ticks(ticks: u64) -> Duration {
     let nanos = u128::from(ticks) * TICK_DURATION.as_nanos();
@@ -20,11 +24,14 @@ pub(crate) fn elapsed_ticks(ticks: u64) -> Duration {
 #[derive(Default)]
 pub(crate) struct FrameClock {
     lag: Duration,
+    pub paused: Duration,
 }
 
 impl FrameClock {
     pub fn add(&mut self, elapsed: Duration) -> u32 {
-        self.lag = self.lag.saturating_add(elapsed);
+        let accepted = elapsed.min(MAX_LOCAL_LAG - self.lag);
+        self.lag += accepted;
+        self.paused = self.paused.saturating_add(elapsed - accepted);
         self.debt().min(u64::from(MAX_TICKS_PER_FRAME)) as u32
     }
 
@@ -63,6 +70,10 @@ impl SimulationTime {
 
     pub fn total_time(&self) -> Duration {
         elapsed_ticks(self.tick_count)
+    }
+
+    pub fn paused_time(&self) -> Duration {
+        self.clock.paused
     }
 
     pub fn delta_time(&self) -> Duration {

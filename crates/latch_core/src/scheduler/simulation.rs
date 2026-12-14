@@ -83,6 +83,12 @@ impl Simulation {
         self.keys.contains_key(&key)
     }
 
+    /// Local identity including generation, for detecting replacement between
+    /// presentation samples. Never use this handle in a replay or state hash.
+    pub fn local_entity(&self, key: Key) -> Option<crate::ecs::Entity> {
+        self.keys.get(&key).copied()
+    }
+
     /// Current value of `T` on the owned entity `key`.
     pub fn get<T: Component + Copy>(&self, key: Key) -> Option<T> {
         self.owned().get::<T>(key).ok().flatten().copied()

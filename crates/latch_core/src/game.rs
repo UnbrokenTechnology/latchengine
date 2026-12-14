@@ -4,10 +4,10 @@
 //! use latch_core::{Game, Key, Position, Velocity};
 //! let mut game = Game::new();
 //! let player = Key(1);
-//! game.spawn_mover(player, Velocity::new(4, 0, 0))?;
+//! game.spawn_mover(player, Velocity::metres_per_second(2.5, 0.0, 0.0)?)?;
 //! game.step()?;
-//! assert_eq!(game.get::<Position>(player).unwrap().x, 4);
-//! # Ok::<(), latch_core::scheduler::SimError>(())
+//! assert_eq!(game.get::<Position>(player).unwrap().x, 4_000);
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
 use crate::ecs::{Component, EntityBuilder};
@@ -37,6 +37,7 @@ pub struct Velocity {
 crate::define_component!(Velocity, "latch.Velocity");
 
 impl Velocity {
+    /// Low-level displacement in integer units per tick.
     pub const fn new(x: i32, y: i32, z: i32) -> Self {
         Self { x, y, z }
     }
@@ -71,6 +72,8 @@ pub struct Timing {
     pub worst: Duration,
     /// Whole steps still due after the last frame, excluding the fractional step.
     pub debt_ticks: u64,
+    /// Wall time left out of local play since construction or restore.
+    pub paused: Duration,
 }
 
 const HISTORY: usize = 256;
@@ -168,7 +171,7 @@ impl Game {
         Ok(())
     }
 
-    /// Feed elapsed wall time once per frame. Retain debt beyond four ticks.
+    /// Feed elapsed wall time once per frame. Keep up to three batches of four steps.
     pub fn advance(&mut self, elapsed: Duration) -> Result<u32, SimError> {
         self.advance_with(elapsed, |_, _| {})
     }
@@ -223,6 +226,7 @@ impl Game {
             p99: percentile(99),
             worst: percentile(100),
             debt_ticks: self.clock.debt(),
+            paused: self.clock.paused,
         }
     }
 }
