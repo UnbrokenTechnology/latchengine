@@ -1,167 +1,44 @@
-# Getting Started with Latch Engine Development
+# Start a game with Latch
 
-## ✅ Prerequisites (Already Installed)
+Use current stable Rust with Cargo and a C toolchain for native dependencies. On macOS, install the Xcode command line tools. On Windows, use the MSVC Rust toolchain with C++ build tools. The desktop preview needs a display and a wgpu adapter. You can run the simulation headless.
 
-- **Rust**: 1.90.0 ✓
-- **Cargo**: 1.90.0 ✓  
-- **Node.js**: v18.17.1 ✓
+## Try the first room
 
-## ✅ Initial Setup Complete
+From the repository root, run `cargo run`. The player starts in the center, moves right and reverses after 100 ticks. Its motion comes from a short input recording. Close the window to exit.
 
-The workspace is bootstrapped and ready for Phase 0 development.
+- `cargo run -- --headless` prints player positions, 16 seconds of simulated time and tick costs. It runs as fast as the machine allows.
+- `cargo run -- --verify` plays the same 1,000 ticks headless and in a window. Leave the window open until it closes automatically and reports that all hashes matched.
+- `cargo test --workspace` runs the tests. `cargo build --workspace --examples` builds every example.
 
-### Workspace Structure
+## Make your own player
 
-```
-latchengine/
-├── Cargo.toml              # Workspace configuration
-├── crates/
-│   ├── latch_core/         # ECS, jobs, time, math (foundation)
-│   ├── latch_render/       # Rendering abstraction (winit, wgpu)
-│   ├── latch_net/          # Network authority, cells, gossip
-│   ├── latch_script/       # QuickJS/WASM runtime
-│   ├── latch_asset/        # Asset pipeline
-│   ├── latch_audio/        # Audio system
-│   ├── latch_services/     # Platform services
-│   ├── latch_runtime/      # Game player binary
-│   └── latch_editor/       # Editor binary
-└── docs/
-    ├── phase0-plan.md      # Current phase roadmap
-    └── architecture.md     # System design overview
-```
-
-## Quick Commands
-
-```bash
-# Build everything
-cargo build
-
-# Run the runtime
-cargo run --bin latch
-
-# Run the editor  
-cargo run --bin latch-editor
-
-# Run tests
-cargo test --workspace
-
-# Build in release mode
-cargo build --release
-
-# Check for errors without building
-cargo check
-```
-
-## What's Next: Phase 0 PoCs
-
-### 1. PoC 1: Window + Triangle (START HERE)
-
-Create `crates/latch_runtime/examples/poc1_triangle.rs`:
+Create a sibling project with `cargo new ../my-room`. From that project, run `cargo add latch_runtime --path ../latchengine/crates/latch_runtime`. Substitute your checkout directory for `latchengine` if needed. Replace `src/main.rs` with this program and run `cargo run`.
 
 ```rust
-use latch_render::window::{create_window, WindowConfig};
-use winit::event_loop::EventLoop;
+use latch_runtime::{run, Game, Key, Velocity};
 
-fn main() {
-    let event_loop = EventLoop::new().unwrap();
-    let window = create_window(&event_loop, WindowConfig::default());
-    
-    // TODO: Initialize wgpu, render a triangle
-    // See: https://sotrh.github.io/learn-wgpu/
-    
-    event_loop.run(|event, target| {
-        // Event handling
-    });
+fn main() -> latch_runtime::Result<()> {
+    let mut game = Game::new();
+    let player = Key(1);
+    game.spawn_mover(player, Velocity::new(4_000, 0, 0))?;
+    run(game, player)
 }
 ```
 
-**Goal**: See a colored triangle on screen.
+The key names an entity across ticks and replays. Velocity is displacement per tick along x, y and z. One unit is 10 micrometers, so this player moves four centimeters per tick. The preview wraps the drawing at the window edges. Simulation coordinates keep advancing until they reach the integer limit.
 
-**Resources**:
-- [Learn wgpu Tutorial](https://sotrh.github.io/learn-wgpu/)
-- `winit` already handles cross-platform windowing
-- `wgpu` provides the rendering abstraction
+To reverse at tick 100, insert `game.inputs_at(100)?.set(player, Velocity::new(-4_000, 0, 0));` before `run`. For the next tick use `game.input(player, velocity)`. Each value stays in effect until replaced. For the same tick, entity and component, the last value wins.
 
-### 2. PoC 2: Minimal ECS + Determinism
+## Drive the host yourself
 
-Add position/velocity components, fixed timestep, render moving triangles.
+Use `latch_core` directly for a display-free dependency. Call `game.step()?` for one tick or feed elapsed time once per frame to `game.advance(elapsed)?`. The first tick is zero. A frame runs at most four ticks and carries the rest forward. The interpolation fraction stays between zero and one.
 
-### 3. PoC 3: TypeScript FFI
+`game.timing()` reports the median, p95, p99 and worst tick over the last 256 samples, plus whole ticks still due. This measures simulation work. Rendering, observer callbacks and waiting for display refresh are outside that measurement.
 
-Expose ECS to QuickJS, test hot reload.
+Use `game.advance_with` to observe every completed tick, including catch-up ticks. Save with `game.simulation().save()`. After `game.restore(&snapshot)?`, queue recorded inputs again starting at `game.next_tick()`. Restore clears frame debt, pending inputs and timing history.
 
-### 4. PoC 4: Falling Sand
+For custom rules, use [the scheduler](docs/system-scheduler.md) and wrap your simulation with `Game::from_simulation`. The standard movement system is available as `latch_core::game::movement()`. Define custom plain-data components without padding using `define_component!(Score, "my_room.Score")`. The registered name determines the component ID across processes. Keep the name stable. Conflicting IDs, types or layouts fail at registration. Explicit IDs remain available for existing schemas.
 
-Collision at scale on the ECS. Distributed authority (two servers, gossip discovery, cell handoff) comes later: after ECS correctness and collision, then the runtime/server loop.
+## Other examples
 
-## Development Workflow Tips
-
-### Fast Iteration
-
-```bash
-# Check without full build (faster)
-cargo check
-
-# Watch mode (requires cargo-watch)
-cargo install cargo-watch
-cargo watch -x check -x test
-```
-
-### Reducing Build Times
-
-Already configured in `Cargo.toml`:
-- Dependencies optimized even in dev mode
-- Incremental compilation enabled
-- Only changed crates rebuild
-
-### Working with Examples
-
-```bash
-# Run a specific example
-cargo run --example poc1_triangle
-
-# List all examples
-cargo run --example
-```
-
-## Common Issues
-
-### wgpu/Metal Errors on macOS
-
-If you see Metal shader compilation errors:
-```bash
-# Ensure Xcode Command Line Tools are installed
-xcode-select --install
-```
-
-### QuickJS Binding Errors
-
-The `rquickjs` crate requires `libclang`:
-```bash
-# macOS (via Homebrew)
-brew install llvm
-
-# Linux (Ubuntu/Debian)
-sudo apt-get install libclang-dev
-```
-
-Already working for you since the build succeeded! ✓
-
-## Documentation
-
-- [docs/phase0-plan.md](docs/phase0-plan.md) - Current phase details
-- [docs/architecture.md](docs/architecture.md) - System architecture
-- [.github/copilot-instructions.md](.github/copilot-instructions.md) - Full project plan
-
-## Help & Resources
-
-- **Rust Game Development**: https://arewegameyet.rs/
-- **wgpu Tutorial**: https://sotrh.github.io/learn-wgpu/
-- **winit Docs**: https://docs.rs/winit/
-- **Bevy Engine** (reference): https://github.com/bevyengine/bevy
-
----
-
-**Status**: ✅ Ready to start PoC 1
-
-**Next Step**: Create `crates/latch_runtime/examples/poc1_triangle.rs` and render your first triangle!
+Run `cargo run --example poc3_typescript_logic` for QuickJS or `cargo run --example poc3_wasm_zero_copy` for a guest WASM loop. Both examples copy data. They demonstrate the current ECS API and do not compile TypeScript. For a headless collision example, run `cargo run --example poc4_falling_sand -- --headless 180`.

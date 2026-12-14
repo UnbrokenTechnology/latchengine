@@ -8,7 +8,12 @@
 use once_cell::sync::OnceCell;
 
 pub use once_cell::sync::OnceCell as __ComponentOnceCell;
-use std::{collections::HashMap, fmt, sync::RwLock};
+use std::{
+    any::{type_name, TypeId},
+    collections::HashMap,
+    fmt,
+    sync::RwLock,
+};
 
 /// Unique identifier assigned to each registered component.
 pub type ComponentId = u32;
@@ -78,7 +83,7 @@ impl ComponentHandle {
 struct Registry {
     by_id: HashMap<ComponentId, ComponentMeta>,
     by_name: HashMap<Box<str>, ComponentId>,
-    next_id: ComponentId,
+    rust_types: HashMap<ComponentId, (TypeId, &'static str)>,
 }
 
 static REGISTRY: OnceCell<RwLock<Registry>> = OnceCell::new();
@@ -90,36 +95,27 @@ fn registry_mut() -> std::sync::RwLockWriteGuard<'static, Registry> {
         .expect("component registry poisoned")
 }
 
-fn validate_layout(
-    meta: &ComponentMeta,
-    size: usize,
-    align: usize,
-    stride: usize,
-    pod: bool,
-    fields: &[FieldMeta],
-) {
-    if meta.size != size
-        || meta.align != align
-        || meta.stride != stride
-        || meta.pod != pod
-        || meta.fields.as_ref() != fields
-    {
-        panic!(
-            "component '{}' registered with conflicting layout",
-            meta.name
-        );
-    }
+/// Component names are part of the save/replay schema. FNV-1a over UTF-8
+/// gives the same u32 on every platform. Never probe for another slot on
+/// collision, since that would make registration order observable.
+fn name_id(name: &str) -> ComponentId {
+    name.bytes().fold(0x811c9dc5, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(0x01000193)
+    })
 }
 
 fn register_internal(
-    name: &str,
-    size: usize,
-    align: usize,
-    stride: usize,
-    pod: bool,
-    fields: Vec<FieldMeta>,
-    explicit_id: Option<ComponentId>,
+    meta: ComponentMeta,
+    rust_type: Option<(TypeId, &'static str)>,
 ) -> ComponentHandle {
+    let ComponentMeta {
+        id,
+        size,
+        align,
+        stride,
+        ..
+    } = meta;
+    let name = meta.name.as_ref();
     assert!(
         align.is_power_of_two(),
         "component alignment must be power-of-two"
@@ -131,50 +127,33 @@ fn register_internal(
     );
 
     let mut reg = registry_mut();
-    if let Some(&id) = reg.by_name.get(name) {
-        let existing = reg
-            .by_id
-            .get(&id)
-            .expect("registry missing component metadata");
-        if let Some(explicit) = explicit_id {
-            assert_eq!(
-                id, explicit,
-                "component '{}' registered with id {} but expected {}",
-                name, id, explicit
-            );
+    if let Some(&old_id) = reg.by_name.get(name) {
+        let existing = &reg.by_id[&old_id];
+        let conflict = if id != old_id {
+            Some(format!("already uses id {old_id}, requested {id}"))
+        } else if existing != &meta {
+            Some("registered with conflicting layout".to_owned())
+        } else if let Some((new, second)) = rust_type {
+            let (old, first) = *reg.rust_types.entry(id).or_insert((new, second));
+            (old != new).then(|| format!("names two Rust types: {first} and {second}"))
+        } else {
+            None
+        };
+        // A rejected registration must not poison the process-wide lock.
+        drop(reg);
+        if let Some(reason) = conflict {
+            panic!("component '{name}' {reason}");
         }
-        validate_layout(existing, size, align, stride, pod, &fields);
-        return existing.handle();
+        return meta.handle();
     }
-
-    let id = if let Some(explicit) = explicit_id {
-        if reg.by_id.contains_key(&explicit) {
-            panic!("component id {explicit} already registered");
-        }
-        explicit
-    } else {
-        let id = reg.next_id;
-        reg.next_id = reg.next_id.checked_add(1).expect("component id overflow");
-        id
-    };
-
-    if let Some(explicit) = explicit_id {
-        let next_after = explicit
-            .checked_add(1)
-            .expect("component id overflow when advancing registry");
-        reg.next_id = reg.next_id.max(next_after);
+    if let Some(existing) = reg.by_id.get(&id) {
+        let first = existing.name.clone();
+        drop(reg);
+        panic!("component id {id} conflicts between '{first}' and '{name}'; choose a unique name or explicit id");
     }
-
-    let meta = ComponentMeta {
-        id,
-        name: name.into(),
-        size,
-        align,
-        stride,
-        pod,
-        fields: fields.into_boxed_slice(),
-    };
-
+    if let Some(info) = rust_type {
+        reg.rust_types.insert(id, info);
+    }
     reg.by_name.insert(meta.name.clone(), meta.id);
     reg.by_id.insert(meta.id, meta.clone());
     meta.handle()
@@ -189,7 +168,7 @@ pub fn register_component(
     pod: bool,
     fields: Vec<FieldMeta>,
 ) -> ComponentHandle {
-    register_internal(name, size, align, stride, pod, fields, None)
+    register_component_with_id(name_id(name), name, size, align, stride, pod, fields)
 }
 
 /// Register an externally-described component (e.g. scripting, tooling).
@@ -201,7 +180,7 @@ pub fn register_external_component_with_fields(
     fields: Vec<FieldMeta>,
     pod: bool,
 ) -> ComponentHandle {
-    register_internal(name, size, align, stride, pod, fields, None)
+    register_component_with_id(name_id(name), name, size, align, stride, pod, fields)
 }
 
 /// Register a Rust component with an explicit, stable component id.
@@ -214,7 +193,18 @@ pub fn register_component_with_id(
     pod: bool,
     fields: Vec<FieldMeta>,
 ) -> ComponentHandle {
-    register_internal(name, size, align, stride, pod, fields, Some(id))
+    register_internal(
+        ComponentMeta {
+            id,
+            name: name.into(),
+            size,
+            align,
+            stride,
+            pod,
+            fields: fields.into(),
+        },
+        None,
+    )
 }
 
 /// Retrieve metadata by id.
@@ -248,6 +238,8 @@ pub fn handle_of_name(name: &str) -> ComponentHandle {
 /// Trait implemented by Rust-native component types.
 pub trait Component: 'static + Send + Sync {
     const NAME: &'static str;
+    /// Override only to preserve a preassigned schema ID.
+    const EXPLICIT_ID: Option<ComponentId> = None;
 
     /// Override to mark components that drop resources.
     fn is_pod() -> bool {
@@ -267,13 +259,17 @@ pub trait Component: 'static + Send + Sync {
         let size = std::mem::size_of::<Self>();
         let align = std::mem::align_of::<Self>();
         let stride = size.next_multiple_of(align);
-        register_component(
-            Self::NAME,
-            size,
-            align,
-            stride,
-            Self::is_pod(),
-            Self::fields(),
+        register_internal(
+            ComponentMeta {
+                id: Self::EXPLICIT_ID.unwrap_or_else(|| name_id(Self::NAME)),
+                name: Self::NAME.into(),
+                size,
+                align,
+                stride,
+                pod: Self::is_pod(),
+                fields: Self::fields().into(),
+            },
+            Some((TypeId::of::<Self>(), type_name::<Self>())),
         )
     }
 
@@ -320,24 +316,12 @@ macro_rules! define_component {
         impl $crate::ecs::Component for $ty {
             const NAME: &'static str = $name;
 
+            const EXPLICIT_ID: Option<$crate::ecs::ComponentId> = Some($id);
+
             fn handle() -> $crate::ecs::ComponentHandle {
                 static HANDLE: $crate::ecs::__ComponentOnceCell<$crate::ecs::ComponentHandle> =
                     $crate::ecs::__ComponentOnceCell::new();
-                *HANDLE.get_or_init(|| {
-                    let size = std::mem::size_of::<$ty>();
-                    let align = std::mem::align_of::<$ty>();
-                    let stride = size.next_multiple_of(align);
-                    let handle = $crate::ecs::register_component_with_id(
-                        $id,
-                        $name,
-                        size,
-                        align,
-                        stride,
-                        <$ty as $crate::ecs::Component>::is_pod(),
-                        <$ty as $crate::ecs::Component>::fields(),
-                    );
-                    handle
-                })
+                *HANDLE.get_or_init(<$ty as $crate::ecs::Component>::register_layout)
             }
         }
 
@@ -345,7 +329,7 @@ macro_rules! define_component {
             pub const ID: $crate::ecs::ComponentId = $id;
 
             pub fn component_id() -> $crate::ecs::ComponentId {
-                Self::ID
+                <$ty as $crate::ecs::Component>::id()
             }
         }
     };

@@ -27,9 +27,8 @@
 // game's spawns, the resolver, the buffer swap) on the wall clock and
 // keeping a compact snapshot of every grain. It is then drawn offscreen at
 // 60 frames per second: the video clock advances 1/60 s per frame and each
-// tick takes max(1/60 s, its measured time) of video. A tick that ran
-// within the 60 Hz budget (latch_core::time::TICK_RATE_HZ) is shown for
-// exactly one frame; a slower tick is held for as many frames as it took.
+// tick takes max(16 ms, its measured time) of video. The display
+// samples the 62.5 Hz simulation at 60 frames per second.
 
 mod grain_video;
 
@@ -453,8 +452,8 @@ fn big_silo(grains: usize, opts: &Options, spill: PathBuf) -> Take {
     let camera = Camera { target: [0.0, h * (1.0 - f) / 2.0, 0.0], distance: h * 2.1 * (1.0 + f), height: h * 0.3, yaw: 0.7, orbit: 0.04 };
     let mut take = Take::new(&label, camera, box_lines(half_width, -drop, layers as i32 * D));
     take.spill_to(spill);
-    let budget = 1_000.0 / f64::from(TICK_RATE_HZ);
-    // Video seconds so far (each tick shows for max(1/60 s, its time)).
+    let budget = 1_000.0 / TICK_RATE_HZ;
+    // Video seconds so far (each tick shows for max(16 ms, its time)).
     let video_s = |take: &Take| take.ticks.iter().map(|t| t.ms.max(budget)).sum::<f64>() / 1e3;
     let report = |take: &Take, phase: &str| {
         let t = take.ticks.last().unwrap();
@@ -506,18 +505,17 @@ fn big_silo(grains: usize, opts: &Options, spill: PathBuf) -> Take {
 // ============================================================================
 
 /// Which tick each video frame shows: tick i ends at the video time
-/// sum over j <= i of max(1/60 s, ms_j); frame k (time k/60 s) shows the
-/// last tick ended by the end of that frame. All ticks within budget give
-/// exactly one frame per tick.
+/// sum over j <= i of max(16 ms, ms_j); frame k (time k/60 s) shows the
+/// last tick ended by the end of that frame. At 60 FPS a frame can span two ticks.
 ///
 /// With `speed` > 1 the video clock runs that many times faster (a tick
-/// takes max(1/60 s, ms) / speed of video), so frames may skip ticks.
+/// takes max(16 ms, ms) / speed of video), so frames may skip ticks.
 fn frame_ticks(ticks: &[TickRecord], speed: f64) -> Vec<usize> {
-    let budget = 1_000.0 / f64::from(TICK_RATE_HZ);
+    let budget = 1_000.0 / TICK_RATE_HZ;
     let mut ends = Vec::with_capacity(ticks.len());
     let mut clock = 0.0;
     for t in ticks {
-        clock += (t.ms / budget).max(1.0) / speed;
+        clock += t.ms.max(budget) * f64::from(FPS) / (1_000.0 * speed);
         ends.push(clock);
     }
     let frames = (clock - 1e-9).ceil() as usize;
@@ -542,7 +540,7 @@ fn write_overlay(path: &Path, take: &Take, frames: &[usize], threads: usize, spe
     s.push_str("Style: Top,Menlo,30,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,3,8,0,7,30,30,24,1\n");
     s.push_str("Style: Legend,Menlo,24,&H00D0D0D0,&H00D0D0D0,&H00000000,&H80000000,0,0,0,0,100,100,0,0,3,6,0,1,30,30,24,1\n\n");
     s.push_str("[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n");
-    let budget = 1_000.0 / f64::from(TICK_RATE_HZ);
+    let budget = 1_000.0 / TICK_RATE_HZ;
     let total_cs = (frames.len() as u64 * 100).div_ceil(u64::from(FPS));
     s.push_str(&format!(
         "Dialogue: 0,{},{},Legend,,0,0,0,,blue = asleep    orange to yellow = awake (brighter = faster)    red = fired grain\\NLatch Engine region resolver, Apple M1 Max, recorded offscreen; video time = measured tick time\n",
@@ -556,7 +554,7 @@ fn write_overlay(path: &Path, take: &Take, frames: &[usize], threads: usize, spe
         let pace = if speed != 1.0 {
             format!("SPED UP {speed}x: video runs {speed} times faster than the measured ticks")
         } else if ms <= budget {
-            "real time: 1 tick per frame at 60 Hz".to_string()
+            "real time: 16 ms per tick".to_string()
         } else {
             "SLOWER than real time: shown at true speed".to_string()
         };
@@ -631,7 +629,7 @@ fn summarize(take: &Take, frames: &[usize]) -> String {
     let ms: Vec<f64> = take.ticks.iter().map(|t| t.ms).collect();
     let mut sorted = ms.clone();
     sorted.sort_by(f64::total_cmp);
-    let budget = 1_000.0 / f64::from(TICK_RATE_HZ);
+    let budget = 1_000.0 / TICK_RATE_HZ;
     let over = ms.iter().filter(|&&m| m > budget).count();
     let last = take.ticks.last().unwrap();
     format!(

@@ -1,80 +1,91 @@
-//! Deterministic time system
-//!
-//! Fixed 60Hz tick rate with interpolation for rendering
-//! Supports input recording/replay for determinism validation
+//! Fixed-step simulation time and presentation interpolation.
 
 use std::time::{Duration, Instant};
 
-/// Fixed simulation tick rate (60 Hz = 16.666ms per tick)
-pub const TICK_RATE_HZ: u32 = 60;
-pub const TICK_DURATION_SECS: f32 = 1.0 / 60.0; // 0.01666...
-pub const TICK_DURATION: Duration = Duration::from_micros(16_666); // ~16.666ms
+pub const TICK_DURATION: Duration = Duration::from_millis(16);
+/// For reporting and presentation only.
+pub const TICK_RATE_HZ: f64 = 1.0 / TICK_DURATION.as_secs_f64();
+pub const TICK_DURATION_SECS: f32 = TICK_DURATION.as_secs_f32();
+pub const MAX_TICKS_PER_FRAME: u32 = 4;
 
-/// Simulation time tracker with fixed timestep
+pub(crate) fn elapsed_ticks(ticks: u64) -> Duration {
+    let nanos = u128::from(ticks) * TICK_DURATION.as_nanos();
+    Duration::new(
+        (nanos / 1_000_000_000) as u64,
+        (nanos % 1_000_000_000) as u32,
+    )
+}
+
+/// Only the unspent wall time lives here. The simulation owns its tick ID.
+#[derive(Default)]
+pub(crate) struct FrameClock {
+    lag: Duration,
+}
+
+impl FrameClock {
+    pub fn add(&mut self, elapsed: Duration) -> u32 {
+        self.lag = self.lag.saturating_add(elapsed);
+        self.debt().min(u64::from(MAX_TICKS_PER_FRAME)) as u32
+    }
+
+    pub fn consume(&mut self) {
+        self.lag -= TICK_DURATION;
+    }
+
+    pub fn debt(&self) -> u64 {
+        (self.lag.as_nanos() / TICK_DURATION.as_nanos()).min(u128::from(u64::MAX)) as u64
+    }
+
+    pub fn alpha(&self) -> f32 {
+        self.lag.min(TICK_DURATION).as_secs_f32() / TICK_DURATION_SECS
+    }
+}
+
+/// Standalone clock for examples that drive a World directly.
 pub struct SimulationTime {
     tick_count: u64,
-    accumulated_time: Duration,
     last_update: Instant,
-    lag: Duration,
+    clock: FrameClock,
 }
 
 impl SimulationTime {
     pub fn new() -> Self {
         Self {
             tick_count: 0,
-            accumulated_time: Duration::ZERO,
             last_update: Instant::now(),
-            lag: Duration::ZERO,
+            clock: FrameClock::default(),
         }
     }
 
-    /// Get current tick number
     pub fn tick_count(&self) -> u64 {
         self.tick_count
     }
 
-    /// Get total simulation time elapsed
     pub fn total_time(&self) -> Duration {
-        self.accumulated_time
+        elapsed_ticks(self.tick_count)
     }
 
-    /// Get delta time for this tick (always fixed)
-    pub fn delta_time(&self) -> f32 {
-        TICK_DURATION_SECS
+    pub fn delta_time(&self) -> Duration {
+        TICK_DURATION
     }
 
-    /// Update with elapsed wall-clock time
-    /// Returns number of ticks to simulate this frame
     pub fn update(&mut self) -> u32 {
         let now = Instant::now();
-        let elapsed = now.duration_since(self.last_update);
+        let ticks = self.clock.add(now.duration_since(self.last_update));
         self.last_update = now;
-
-        self.lag += elapsed;
-
-        let mut ticks = 0;
-        while self.lag >= TICK_DURATION && ticks < 4 {
-            // Max 4 ticks per frame to avoid spiral of death
-            self.lag -= TICK_DURATION;
+        for _ in 0..ticks {
+            self.clock.consume();
             self.tick_count += 1;
-            self.accumulated_time += TICK_DURATION;
-            ticks += 1;
         }
-
         ticks
     }
 
-    /// Get interpolation alpha for smooth rendering between ticks
     pub fn interpolation_alpha(&self) -> f32 {
-        self.lag.as_secs_f32() / TICK_DURATION_SECS
+        self.clock.alpha()
     }
 
-    /// Reset time (for replay)
     pub fn reset(&mut self) {
-        self.tick_count = 0;
-        self.accumulated_time = Duration::ZERO;
-        self.lag = Duration::ZERO;
-        self.last_update = Instant::now();
+        *self = Self::new();
     }
 }
 
@@ -83,10 +94,6 @@ impl Default for SimulationTime {
         Self::new()
     }
 }
-
-// ============================================================================
-// Input Recording for Determinism
-// ============================================================================
 
 /// Input event for a single tick
 #[derive(Debug, Clone, Copy, PartialEq)]

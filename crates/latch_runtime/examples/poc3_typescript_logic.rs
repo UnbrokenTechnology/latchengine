@@ -1,18 +1,7 @@
-//! PoC 4: TypeScript Game Logic with WASM Glue Layer
-//!
-//! **Architecture:**
-//! - Game logic: Written in TypeScript/JavaScript
-//! - WASM: Thin glue layer for SharedArrayBuffer access
-//! - Components: Stored in Rust ECS
-//! - Memory: Shared between Rust ↔ WASM ↔ JavaScript
-//!
-//! **This proves:**
-//! - Developers write game logic in TypeScript
-//! - TypeScript modifies Rust component data
-//! - WASM is just plumbing, not business logic
+//! PoC 3. Copy a small set of ECS values through QuickJS and write them back.
+//! This uses JavaScript directly. No TypeScript compiler is involved.
 
-use latch_core::columns_mut;
-use latch_core::ecs::{Component, EntityBuilder, World};
+use latch_core::ecs::{EntityBuilder, World};
 use latch_script::runtime::ScriptRuntime;
 
 // ============================================================================
@@ -42,13 +31,9 @@ latch_core::define_component!(Velocity, 101, "Velocity");
 // ============================================================================
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    println!("=== PoC 4: TypeScript Game Logic ===\n");
-    println!("Game logic in TypeScript, WASM as thin glue layer\n");
+    println!("=== PoC 3: JavaScript Game Logic ===\n");
 
     let mut world = World::new();
-
-    Position::ensure_registered();
-    Velocity::ensure_registered();
 
     println!("1. Spawning 10 entities with Position + Velocity...");
 
@@ -62,23 +47,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             EntityBuilder::new()
                 .with(Position { x, y })
                 .with(Velocity { x: vx, y: vy }),
-        );
+        )?;
     }
-
-    // CRITICAL: Swap buffers so we can read what we just wrote!
-    world.swap_buffers();
 
     println!("   ✓ Spawned 10 entities\n");
 
-    println!("2. Defining TypeScript game logic...\n");
+    println!("2. Defining JavaScript game logic...\n");
 
     // Set up QuickJS runtime
     let runtime = ScriptRuntime::new()?;
 
-    // Inject print() function so TypeScript can log
+    // Inject print() function so JavaScript can log
     runtime.context.with(|ctx| {
         let print_fn = rquickjs::Function::new(ctx.clone(), |msg: String| {
-            println!("  [TS] {}", msg);
+            println!("  [JS] {}", msg);
         })?;
         ctx.globals().set("print", print_fn)?;
         Ok::<_, rquickjs::Error>(())
@@ -90,7 +72,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         // This is what game developers write!
         
         function updatePositions(positions, velocities, count, dt) {
-            print("TypeScript: Updating " + count + " entities");
+            print("JavaScript: Updating " + count + " entities");
             print("  dt = " + dt);
             
             // positions: [x0, y0, x1, y1, x2, y2, ...]
@@ -121,7 +103,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         
         function bounceOffWalls(positions, velocities, count, bounds) {
-            print("TypeScript: Checking wall collisions for " + count + " entities");
+            print("JavaScript: Checking wall collisions for " + count + " entities");
             
             for (let i = 0; i < count; i++) {
                 const idx = i * 2;
@@ -145,9 +127,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     "#;
 
     runtime.execute(game_logic)?;
-    println!("   ✓ TypeScript systems loaded\n");
+    println!("   ✓ JavaScript systems loaded\n");
 
-    println!("3. Running simulation with TypeScript logic...\n");
+    println!("3. Running simulation with JavaScript logic...\n");
 
     // Run for 3 ticks
     for tick in 0..3 {
@@ -216,9 +198,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let pos_array = ctx.eval::<rquickjs::Array, _>(pos_str.as_str())?;
                 let vel_array = ctx.eval::<rquickjs::Array, _>(vel_str.as_str())?;
 
-                // Call TypeScript updatePositions
+                // Call JavaScript updatePositions
                 let update_fn: rquickjs::Function = ctx.globals().get("updatePositions")?;
-                let dt = 0.016; // 16ms
+                let dt = latch_core::time::TICK_DURATION.as_secs_f64();
 
                 let result = update_fn.call::<_, ()>((
                     pos_array.clone(),
@@ -239,7 +221,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                 all_positions = modified_positions;
 
-                // Call TypeScript bounceOffWalls
+                // Call JavaScript bounceOffWalls
                 let bounce_fn: rquickjs::Function = ctx.globals().get("bounceOffWalls")?;
                 let bounds = 10000; // Bounce at ±10000 units
 
@@ -252,13 +234,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                 all_velocities = modified_velocities;
 
-                println!("  ✓ TypeScript logic executed\n");
+                println!("  ✓ JavaScript logic executed\n");
 
                 // Return the modified arrays so we can write them back
                 Ok::<_, rquickjs::Error>((total_entities, all_positions, all_velocities))
             })?;
 
-        // Write modified data back to ECS using columns_mut!
+        // Write modified data back to ECS in the next buffer
         // Get archetype IDs before taking mutable borrow
         let position_archs: Vec<_> = world.archetypes_with(Position::ID).to_vec();
         let velocity_archs: Vec<_> = world.archetypes_with(Velocity::ID).to_vec();
@@ -269,9 +251,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 continue;
             }
 
-            if let Some(storage) = world.archetype_storage_mut(arch_id) {
-                // Use columns_mut! macro to get both slices safely
-                let (positions, velocities) = columns_mut!(storage, Position, Velocity);
+            if let Some(storage) = world.storage_mut(arch_id) {
+                let (pos, vel) = storage.columns_mut_pair(Position::ID, Velocity::ID)?;
+                let positions = pos.column_slice_write::<Position>()?;
+                let velocities = vel.column_slice_write::<Velocity>()?;
 
                 for i in 0..positions.len() {
                     let data_idx = entity_idx * 2;
@@ -284,6 +267,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
+        assert_eq!(entity_idx, 10);
         println!("  ✓ Wrote {} entity updates back to ECS", total_entities);
 
         // CRITICAL: Swap buffers so next tick reads what we just wrote!
@@ -317,20 +301,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    println!("\n=== PoC 4 Complete! ===\n");
-    println!("What we proved:");
-    println!("  ✅ Game logic written in TypeScript");
-    println!("  ✅ TypeScript modifies Rust component data");
-    println!("  ✅ Proper ECS iteration (archetypes_with)");
-    println!("  ✅ Multiple systems (updatePositions, bounceOffWalls)");
-    println!("\nArchitecture:");
-    println!("  • Rust: ECS storage + archetype iteration");
-    println!("  • TypeScript: Game logic (physics, AI, etc.)");
-    println!("  • WASM: Glue layer (future: SharedArrayBuffer)");
-    println!("\nNext Steps:");
-    println!("  - Replace QuickJS with WASM + SharedArrayBuffer");
-    println!("  - AssemblyScript compiler for TypeScript → WASM");
-    println!("  - Zero-copy via direct memory mapping");
-
+    println!("\n=== PoC 3 Complete! ===\n");
+    let first = world.column::<Position>(position_archs[0]).unwrap()[0];
+    assert_eq!((first.x, first.y), (3, 9));
     Ok(())
 }
