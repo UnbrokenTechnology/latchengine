@@ -8,6 +8,9 @@
 
 pub mod collision;
 pub mod ecs;
+pub mod game;
+pub use game::{Game, Position, Velocity};
+pub use scheduler::Key;
 pub mod math;
 pub mod memory;
 pub mod pool;
