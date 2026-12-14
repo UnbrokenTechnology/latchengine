@@ -53,6 +53,6 @@ pub use schedule_error::ScheduleError;
 pub use sim_error::SimError;
 pub use simulation::Simulation;
 pub use snapshot::Snapshot;
-pub use system::{System, SystemError};
+pub use system::{System, SystemError, WorldOutput};
 pub use tick_info::TickInfo;
 pub use tick_inputs::TickInputs;

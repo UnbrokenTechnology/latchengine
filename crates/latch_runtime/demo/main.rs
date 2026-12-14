@@ -95,6 +95,7 @@ mod tests {
         }
         assert_eq!(observed, reference);
         let game = view.game;
+        assert_eq!(game.simulation().score(player), 3);
         assert_eq!(game.simulated_time(), std::time::Duration::from_secs(16));
         assert_eq!(game.get::<Position>(player), Some(Position::default()));
         Ok(())

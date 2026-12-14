@@ -37,6 +37,7 @@ pub(crate) struct StageShared<'a> {
     pub owned: KeyedWorld<'a>,
     pub ghosts: KeyedWorld<'a>,
     pub commands: &'a Mutex<Vec<Command>>,
+    pub events: &'a Mutex<Vec<crate::events::Occurred>>,
 }
 
 /// A page copy from current to next buffer, as addresses (raw pointers are
@@ -214,6 +215,8 @@ fn run_tile(shared: &StageShared<'_>, item: &WorkItem<'_>) -> Result<(), AccessE
         }
     }
     let chunk = Chunk {
+        system_index: item.system,
+        events: Default::default(),
         system,
         info: shared.info,
         storage: item.storage,
@@ -225,7 +228,12 @@ fn run_tile(shared: &StageShared<'_>, item: &WorkItem<'_>) -> Result<(), AccessE
         commands: shared.commands,
         taken: Cell::new(0),
     };
-    f(&chunk)
+    f(&chunk)?;
+    let mut events = chunk.events.into_inner();
+    if !events.is_empty() {
+        shared.events.lock().unwrap().append(&mut events);
+    }
+    Ok(())
 }
 
 /// End of a stage: the written next buffers become current.

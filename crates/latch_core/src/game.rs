@@ -104,6 +104,8 @@ impl Game {
     /// Free movers, character control and solid level physics, with seed zero.
     pub fn new() -> Self {
         let schedule = Schedule::build(vec![
+            crate::feedback::pickups(),
+            crate::feedback::returns(),
             crate::character::return_after_fall(),
             crate::character::controller(),
             crate::level::movement(),

@@ -21,3 +21,14 @@ pub use latch_services::{
 };
 pub use room::Room;
 pub use winit::keyboard::KeyCode;
+
+mod cues;
+mod footsteps;
+pub use cues::{Cue, Cues};
+pub use footsteps::Footfall;
+pub use latch_audio::{Group, Output, Play, Priority, Tone, Volumes};
+pub use latch_core::{
+    events::{Event, EventId},
+    feedback::{Collected, FellOut, Jumped, Landed, Pickup, Returned, Score},
+};
+pub use latch_render::text::{Anchor, Label};

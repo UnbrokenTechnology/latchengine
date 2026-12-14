@@ -56,7 +56,9 @@ impl Room {
         settings: CharacterSettings,
     ) -> Result<Key> {
         let key = self.key();
-        self.client.game.spawn(key, settings.at(centre)?)?;
+        self.client
+            .game
+            .spawn(key, settings.at(centre)?.with(crate::Score::default()))?;
         Ok(self.control(key))
     }
     fn control(&mut self, key: Key) -> Key {

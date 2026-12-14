@@ -6,7 +6,5 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-latch_core = { workspace = true }
-
-tracing = { workspace = true }
-thiserror = { workspace = true }
+cpal = "0.15.3"
+crossbeam-queue = "0.3"

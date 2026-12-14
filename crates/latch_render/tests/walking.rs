@@ -447,3 +447,49 @@ fn crossing_cache_boundaries_keeps_the_grade_and_replacing_support_eases() {
     }
     assert!((walker.frame(&raised, 1.).eye_base.y - before - 0.12).abs() < 0.0001);
 }
+
+#[test]
+fn deep_rewind_and_new_simulation_start_a_fresh_walk() {
+    let player = Key(1);
+    let course = || {
+        let mut game = Game::new();
+        game.spawn_box(
+            Key(2),
+            LevelBox::metres([0., -0.1, 0.], [40., 0.2, 4.]).unwrap(),
+        )
+        .unwrap();
+        game.spawn_body(
+            player,
+            Position::metres(0., 0.9, 0.).unwrap(),
+            Body::capsule(0.3, 1.8).unwrap(),
+        )
+        .unwrap();
+        game
+    };
+    let mut scene = Scene::new(50., 10., 10.).unwrap();
+    scene.walker(player, 0.91, 0xffad26).unwrap();
+    scene.follow(player);
+    let mut walk = |game: &mut Game, ticks| {
+        scene.capture(game.simulation());
+        let mut contacts = 0;
+        for _ in 0..ticks {
+            game.input(player, Velocity::metres_per_second(1.5, 0., 0.).unwrap());
+            game.step().unwrap();
+            scene.capture(game.simulation());
+            contacts += scene
+                .footfalls()
+                .filter(|(_, event)| matches!(event, Event::Contact { .. }))
+                .count();
+        }
+        contacts
+    };
+    let mut game = course();
+    let start = game.simulation().save();
+    assert!(walk(&mut game, 300) > 4);
+    game.restore(&start).unwrap();
+    assert!(walk(&mut game, 90) > 0, "old save remained silent");
+    assert!(
+        walk(&mut course(), 90) > 0,
+        "new simulation remained silent"
+    );
+}

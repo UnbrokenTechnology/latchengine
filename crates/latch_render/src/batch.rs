@@ -50,6 +50,7 @@ fn texture(
 }
 
 pub struct Batch {
+    text: crate::text_batch::TextBatch,
     meshes: Meshes,
     solid: RenderPipeline,
     shadow: RenderPipeline,
@@ -211,6 +212,7 @@ impl Batch {
         };
         Self {
             meshes: Meshes::new(d),
+            text: crate::text_batch::TextBatch::new(d, format),
             solid: pipeline("vertex", Some("fragment"), false),
             shadow: pipeline("shadow", None, false),
             sky: pipeline("sky_vertex", Some("sky_fragment"), true),
@@ -371,6 +373,12 @@ impl Batch {
                     slot += 1;
                 }
             }
+        }
+        if self
+            .text
+            .draw(d, q, &mut encoder, &output, [size.0, size.1], &scene.hud)
+        {
+            stats.draws += 1;
         }
         q.submit([encoder.finish()]);
         stats

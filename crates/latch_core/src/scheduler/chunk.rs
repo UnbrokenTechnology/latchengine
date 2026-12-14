@@ -15,6 +15,8 @@ use std::{mem, slice};
 /// plain slice code: no lookups, no dynamic calls.
 pub struct Chunk<'a> {
     pub(crate) system: &'a CompiledSystem,
+    pub(crate) system_index: usize,
+    pub(crate) events: std::cell::RefCell<Vec<crate::events::Occurred>>,
     pub(crate) info: &'a TickInfo,
     pub(crate) storage: &'a ArchetypeStorage,
     pub(crate) page: usize,

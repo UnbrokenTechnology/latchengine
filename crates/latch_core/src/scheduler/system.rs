@@ -1,15 +1,36 @@
 //! A system: declared access plus the code that runs.
 
-use super::{AccessError, Chunk, TickInfo};
+use super::{command::Command, AccessError, Chunk, Key, TickInfo};
 use crate::ecs::{Component, ComponentId, World};
+use crate::events::{Event, Occurred};
 use std::error::Error;
 
 /// Error type a world system may return.
 pub type SystemError = Box<dyn Error + Send + Sync>;
 
 pub(crate) type RowFn = Box<dyn Fn(&Chunk<'_>) -> Result<(), AccessError> + Send + Sync>;
-pub(crate) type WorldFn =
-    Box<dyn FnMut(&mut World, &World, &TickInfo) -> Result<(), SystemError> + Send + Sync>;
+pub(crate) type WorldFn = Box<
+    dyn FnMut(&mut World, &World, &TickInfo, &mut WorldOutput<'_>) -> Result<(), SystemError>
+        + Send
+        + Sync,
+>;
+
+/// A world system queues the same facts and end-of-tick removals as row systems.
+pub struct WorldOutput<'a> {
+    pub(crate) tick: u64,
+    pub(crate) system: usize,
+    pub(crate) commands: &'a mut Vec<Command>,
+    pub(crate) events: &'a mut Vec<Occurred>,
+}
+impl WorldOutput<'_> {
+    pub fn emit<E: Event>(&mut self, entity: Key, event: E) {
+        self.events
+            .push(Occurred::new(self.tick, entity, self.system, event));
+    }
+    pub fn despawn(&mut self, key: Key) {
+        self.commands.push(Command::Despawn(key));
+    }
+}
 
 pub(crate) enum SystemCode {
     /// Called once per tile of owned rows, in parallel.
@@ -123,7 +144,24 @@ impl System {
     where
         F: FnMut(&mut World, &World, &TickInfo) -> Result<(), SystemError> + Send + Sync + 'static,
     {
-        self.code = Some(SystemCode::World(Box::new(f)));
+        let mut run = f;
+        self.code = Some(SystemCode::World(Box::new(
+            move |world, copies, info, _| run(world, copies, info),
+        )));
+        self
+    }
+
+    /// Like run_world, with deterministic events and deferred despawns.
+    pub fn run_world_with_output(
+        mut self,
+        mut run: impl FnMut(&mut World, &TickInfo, &mut WorldOutput<'_>) -> Result<(), SystemError>
+            + Send
+            + Sync
+            + 'static,
+    ) -> Self {
+        self.code = Some(SystemCode::World(Box::new(
+            move |world, _, info, output| run(world, info, output),
+        )));
         self
     }
 

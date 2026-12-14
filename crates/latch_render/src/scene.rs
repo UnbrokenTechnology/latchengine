@@ -6,7 +6,7 @@ pub use figure::{Figure, Joint, Side};
 use glam::{DVec3, Mat3, Quat, Vec3};
 use latch_core::{
     character::{FallReturn, Motor},
-    ecs::Entity,
+    ecs::{Component, ComponentId, Entity},
     game::Axis,
     scheduler::Simulation,
     units::UNITS_PER_METRE,
@@ -31,6 +31,7 @@ pub struct Shape {
     size: Vec3,
     rotation: Quat,
     colour: u32,
+    visible: Option<fn(&Simulation, Key) -> bool>,
     swing: Option<(f32, f32)>,
 }
 impl Shape {
@@ -55,6 +56,7 @@ impl Shape {
             size,
             colour,
             rotation: Quat::IDENTITY,
+            visible: None,
             swing: None,
         }
     }
@@ -83,6 +85,12 @@ impl Shape {
     /// Use opposite signs for opposite limbs. Distances are in metres.
     pub fn swing(mut self, joint_height: f32, degrees: f32) -> Self {
         self.swing = Some((joint_height, degrees.to_radians()));
+        self
+    }
+
+    /// Show an attached shape only while its actor meets this condition.
+    pub fn visible_when(mut self, test: fn(&Simulation, Key) -> bool) -> Self {
+        self.visible = Some(test);
         self
     }
 
@@ -154,12 +162,15 @@ struct Item {
 }
 
 pub struct Scene {
+    pub hud: crate::text::Hud,
     pub camera: Camera,
     pub lighting: Lighting,
     /// Override with `|_, exact| exact` for unfiltered steps.
     pub supported_height: HeightRule,
     pub(crate) half: Vec3,
     items: Vec<Item>,
+    patterns: Vec<(ComponentId, Vec3, Shape)>,
+    repeated: Vec<Item>,
     walking: walkers::Walkers,
     follow: Option<Key>,
     target: Motion,
@@ -170,7 +181,7 @@ pub struct Scene {
     swing: [f32; 2],
     sampled: Option<u64>,
     sampled_items: usize,
-    restores: u64,
+    world_id: Option<(u64, u64)>,
     teleports: Vec<Key>,
 }
 impl Scene {
@@ -184,10 +195,13 @@ impl Scene {
         }
         Ok(Self {
             camera: Camera::default(),
+            hud: Default::default(),
             lighting: Lighting::default(),
             supported_height: smooth_steps,
             half: size.as_vec3() * 0.5,
             items: vec![],
+            patterns: vec![],
+            repeated: vec![],
             walking: Default::default(),
             follow: None,
             target: Motion::default(),
@@ -198,9 +212,51 @@ impl Scene {
             swing: [0.; 2],
             sampled: None,
             sampled_items: 0,
-            restores: 0,
+            world_id: None,
             teleports: vec![],
         })
+    }
+    /// Draw a stationary shape for each live entity with this component.
+    /// The scene keeps the pattern across despawns and restores, never item keys.
+    pub fn repeat_static<T: Component>(
+        &mut self,
+        offset: Position,
+        shape: Shape,
+    ) -> Result<(), InvalidSize> {
+        self.add(None, offset, shape)?;
+        let item = self.items.pop().unwrap();
+        self.patterns.push((T::id(), item.offset, shape));
+        self.sampled = None;
+        Ok(())
+    }
+    fn capture_patterns(&mut self, state: &Simulation) {
+        self.repeated.clear();
+        let world = state.world();
+        for &(component, offset, shape) in &self.patterns {
+            for &id in world.archetypes_with(component) {
+                let storage = world.storage(id).unwrap();
+                let Ok(positions) = storage.column(Position::id()) else {
+                    continue;
+                };
+                for page in 0..positions.page_count() {
+                    for &position in positions
+                        .slice_read_typed::<Position>(positions.page_range(page))
+                        .unwrap()
+                    {
+                        self.repeated.push(Item {
+                            key: None,
+                            offset: xyz(position).as_vec3() + offset,
+                            shape,
+                            motion: Motion::default(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn followed(&self) -> Option<Key> {
+        self.follow
     }
     pub fn follow(&mut self, key: Key) {
         self.follow = Some(key);
@@ -236,13 +292,17 @@ impl Scene {
 
     /// Capture each completed tick, including intermediate catch-up steps.
     pub fn capture(&mut self, state: &Simulation) {
+        self.hud.refresh(state);
         let tick = state.tick_number();
-        if self.restores != state.restore_count() {
-            self.restores = state.restore_count();
+        if self.world_id != Some(state.local_world_id()) {
+            self.world_id = Some(state.local_world_id());
             self.teleports.clear();
             self.sampled = None;
         }
         let same_tick = self.sampled == Some(tick);
+        if !same_tick {
+            self.capture_patterns(state);
+        }
         let start = if same_tick { self.sampled_items } else { 0 };
         let reset = self.sampled.is_none();
         self.sampled_items = self.items.len();
@@ -250,6 +310,10 @@ impl Scene {
         self.capture_walkers(state, reset, same_tick);
         for item in &mut self.items[start..] {
             if let Some(key) = item.key {
+                if item.shape.visible.is_some_and(|show| !show(state, key)) {
+                    item.motion = Motion::default();
+                    continue;
+                }
                 item.motion.sample(
                     state,
                     key,
@@ -368,7 +432,7 @@ impl Scene {
             }
         };
         self.walking.draw(alpha as f64, &mut draw);
-        for item in &self.items {
+        for item in self.items.iter().chain(&self.repeated) {
             if item.key.is_some() && item.motion.entity.is_none() {
                 continue;
             }

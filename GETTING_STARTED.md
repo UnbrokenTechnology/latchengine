@@ -1,12 +1,12 @@
 # Start a 3D game with Latch
 
-Use current stable Rust with Cargo and a C toolchain for native dependencies. On macOS, install the Xcode command line tools. On Debian or Ubuntu, install `pkg-config` and `libudev-dev` for gamepads. On Windows, use the MSVC Rust toolchain with C++ build tools. The desktop preview needs a display and a wgpu adapter. You can run the simulation headless.
+Use current stable Rust with Cargo and a C toolchain for native dependencies. On macOS, install the Xcode command line tools. On Debian or Ubuntu, install `pkg-config`, `libudev-dev` for gamepads and `libasound2-dev` for audio. On Windows, use the MSVC Rust toolchain with C++ build tools. The desktop preview needs a display and a wgpu adapter. You can run the simulation headless.
 
 ## Try Sky Orchard
 
 From the repository root, run `cargo run`. Move with the physical WASD positions, arrow keys, D-pad or left stick. Drag with the left or right mouse button or use the right stick to orbit. Connect a pad at any time. Losing focus releases the controls. Close the window to exit.
 
-Head right across the islands. The orchard robots can run at 6 m/s. Jump with Space or the south button. At full speed take off about a metre before the first edge and hold through the climb. Press again just before landing to jump across the next one. Continue up the ramp and steps and walk under the low canopy. Miss a platform and you return to the start. The green orchard keeper jumps under AI control. The gems are markers.
+Head right across the islands. The orchard robots can run at 6 m/s. Jump with Space or the south button. At full speed take off about a metre before the first edge and hold through the climb. Press again just before landing to jump across the next one. Continue up the ramp and steps and walk under the low canopy. Miss a platform and you return to the start. The green orchard keeper jumps under AI control. Collect three gold cubes. You keep the points if you fall.
 
 - `cargo run -- --headless` runs the recorded course for 16 simulated seconds and prints positions and tick costs.
 - `cargo run -- --verify` compares each of 1,000 ticks with a windowed replay. Leave the window open until it closes automatically.
@@ -35,6 +35,40 @@ Use `Shape::cylinder(radius, height, colour)` or `Shape::capsule(radius, total_h
 The camera follows automatically. Try `room.client.scene.camera.distance = 6.0;`, `room.client.scene.camera.orbit(30.0, 5.0);` or `room.client.scene.camera.vertical_fov = 55.0;`. Orbit adds degrees to the current angles. The sun, sky colour, ground tint, ambient strength, shadows and distance fog have defaults in [Lighting](crates/latch_render/src/camera.rs). For example, use `room.client.scene.lighting.fog_density = 0.0;` to clear the fog.
 
 Position changes interpolate between ticks. The scene follows the edges of regular steps and eases over kerbs. The camera stays independent of the weight shift. The default walking player plants its feet on real surfaces. See [walking over steps](docs/walking.md). A jump or real fall uses the exact height. The supported height rule receives a proposed height and the exact centre height in metres. Replace the rule with `room.client.scene.supported_height = |_, exact| exact;` to disable it. New entities and restores snap. To teleport, queue `room.client.game.input(player, destination)` and call `room.client.scene.mark_teleport(player)` before that tick. Only the position enters the simulation. Use `Position::metres` and `Velocity::metres_per_second` for checked conversion to integer units.
+
+## Show a score and respond to events
+
+Replace the `walking_player` line in the starter with these three lines.
+
+```rust
+let player = room.walking_player(0xffad26)?;
+room.client.show_score(player);
+room.client.pickup((2., 1., 0.))?;
+```
+
+At tick start the closest eligible actor within 0.9 m wins, with the lowest key breaking ties. The item disappears and the winner keeps the points in a saved `Score`. Read it with `game.simulation().score(player)`. Try `room.client.pickup_worth((3., 1., 0.), 5)?` for a five-point item. The followed player sees `+5` and everyone hears its positional sound.
+
+Room players start with a score. A regular AI character can opt in at spawn with `settings.at(position)?.with(Score::default())`. Use the same line for a remote player built from parts. Swapping input sources keeps the score and eligibility. A game rule that declares `.writes::<Score>()` can call `rows.write::<Score>()?[row].add(5)`. Keep the player entity when streaming out the scenery.
+
+Call `show_score` for each player, or `room.client.show_score_named(player, "Mango")` for a custom label. Labels at one anchor stack. Use `Cue::pickup().message(format!("+{}", pickup.points)).tell_everybody()` in a handler for a public reward. A game-defined event can implement `Event::subject` to direct notices and sound to an actor other than its emitter.
+
+Walking characters make quiet positional footsteps automatically. To replace the sound use `room.client.cues.on::<Footfall>(|_| Cue::sound(Tone::new(180, 60, 65)))`. To turn it off use `room.client.cues.silence::<Footfall>()`. Import `Footfall`, `Cue` and `Tone` from `latch_runtime`.
+
+The client also responds to pickup, takeoff, landing and return. Use `room.client.cues.silence::<latch_runtime::Jumped>()` to mute one kind or change `room.client.cues.volumes.effects`. For your own facts, define a small type with a unique stable name and emit it from a system after changing the reward in simulation state.
+
+```rust
+use latch_runtime::{Cue, Event, Tone};
+#[derive(Clone, Copy)]
+struct Finished;
+impl Event for Finished { const KIND: &'static str = "race.finished"; }
+// In a system's row loop when the racer finishes
+// rows.emit(i, Finished)?;
+room.client.cues.on::<Finished>(|_| Cue::sound(Tone::PICKUP).message("Finish!"));
+```
+
+For other labels, push a `Label::new(Anchor::TopRight, "Lap")` or `Label::bound(Anchor::TopRight, "Tick ", |s| s.tick_number())` into `room.client.scene.hud.labels`. The last simultaneous notice occupies bottom centre for 40 ticks. The bundled [Atkinson Hyperlegible Bold](https://github.com/google/fonts/tree/main/ofl/atkinsonhyperlegible) covers Latin text including English, Spanish, French and German. Keep the [OFL licence](crates/latch_render/font/OFL.txt) with distributions. Unsupported characters display as `?`. Labels use a single line without complex shaping.
+
+The default synthesiser uses the followed actor as the listener and the view heading for stereo pan. It samples positions when a sound starts. It mixes up to 16 voices with four normal copies per tone. Up to four local sounds can borrow slots that gameplay sounds can reclaim. A worker checks the default output once a second, retries after loss and starts a new stream with an empty queue. Supply a nonblocking `Output` with `room.client.cues.output(backend)` to record or replace playback. Headless simulation needs no audio device.
 
 ## Control a character
 

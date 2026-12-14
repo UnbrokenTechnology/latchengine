@@ -315,8 +315,8 @@ impl Motor {
 }
 
 pub fn controller() -> System {
-    controller_with(|motor, goal, supported, state, velocity| {
-        motor.drive(goal, supported, state, velocity, 0);
+    controller_reporting_takeoff(|motor, goal, supported, state, velocity| {
+        motor.drive(goal, supported, state, velocity, 0)
     })
 }
 
@@ -324,6 +324,19 @@ pub fn controller() -> System {
 /// store changing state on the actor. Call Motor::drive to reuse the defaults.
 pub fn controller_with(
     rule: impl Fn(Motor, Locomotion, bool, &mut JumpState, &mut Velocity) + Send + Sync + 'static,
+) -> System {
+    controller_reporting_takeoff(move |motor, goal, supported, state, velocity| {
+        rule(motor, goal, supported, state, velocity);
+        false
+    })
+}
+
+/// For custom rules that can identify a takeoff. Return true to emit Jumped.
+pub fn controller_reporting_takeoff(
+    rule: impl Fn(Motor, Locomotion, bool, &mut JumpState, &mut Velocity) -> bool
+        + Send
+        + Sync
+        + 'static,
 ) -> System {
     System::new("character")
         .reads::<Motor>()
@@ -337,13 +350,21 @@ pub fn controller_with(
             let body = rows.read::<Body>()?;
             let jumps = rows.write::<JumpState>()?;
             for (i, v) in rows.write::<Velocity>()?.iter_mut().enumerate() {
-                rule(
+                let jumped = rule(
                     settings[i],
                     goals[i],
                     body[i].is_supported(),
                     &mut jumps[i],
                     v,
                 );
+                crate::feedback::motion(
+                    rows,
+                    i,
+                    jumped,
+                    body[i].is_supported(),
+                    v.y,
+                    settings[i].gravity,
+                )?;
             }
             Ok(())
         })

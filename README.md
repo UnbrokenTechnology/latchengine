@@ -6,9 +6,9 @@ Latch is a 3D game engine in Rust. Build a scene in metres, walk through it with
 
 ## Walk through Sky Orchard
 
-Install stable Rust and a native C toolchain. Linux also needs pkg-config and the libudev development package. From the repository root run `cargo run`.
+Install stable Rust and a native C toolchain. Linux also needs pkg-config and development packages for libudev and ALSA. From the repository root run `cargo run`.
 
-Walk with WASD, the arrows, the left stick or the D-pad. Drag the mouse or use the right stick to orbit. Press Space or the south button to jump. Hold for height. Cross the two gaps, climb the ramp and stairs and walk under the low canopy. The green robot uses the same [character controller](GETTING_STARTED.md#control-a-character) as the player. Gems mark the route and cannot be collected yet.
+Walk with WASD, the arrows, the left stick or the D-pad. Drag the mouse or use the right stick to orbit. Press Space or the south button to jump. Hold for height. Cross the two gaps, climb the ramp and stairs and walk under the low canopy. The green robot uses the same [character controller](GETTING_STARTED.md#control-a-character) as the player. Collect the three gold cubes to raise the [score](GETTING_STARTED.md#show-a-score-and-respond-to-events). Listen for the difference between a short hop and a hard landing.
 
 ```sh
 cargo run -- --headless         # Play 1,000 recorded ticks without a display

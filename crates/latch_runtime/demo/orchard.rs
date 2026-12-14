@@ -32,6 +32,10 @@ fn decorate(mut r: Client, k: Key) -> Result<Client> {
     r.scene.camera.target_height = 0.45;
     r.scene.camera.distance = 8.8;
     garden(&mut r)?;
+    r.show_score(k);
+    for point in [(4.35, 0.7, 0.), (8.1, 0.7, 0.), (22.95, 1.58, 0.)] {
+        r.pickup(point)?;
+    }
     let keeper = Key(2);
     r.game
         .spawn(keeper, runner().at(Position::metres(1.1, 0., -1.4)?)?)?;
@@ -193,17 +197,6 @@ fn fruit_tree(r: &mut Client, (x, y, z): Point, h: f64) -> Result<()> {
     Ok(())
 }
 
-fn gem(r: &mut Client, (x, y, z): Point) -> Result<()> {
-    r.place(
-        (x, y, z),
-        S::cuboid((0.41, 0.41, 0.41), 0xff8617).rotated(32., 22., 45.),
-    )?;
-    r.place(
-        (x, y + 0.055, z),
-        S::cuboid((0.39, 0.39, 0.39), 0xffe344).rotated(32., 22., 45.),
-    )
-}
-
 fn windmill(r: &mut Client, (x, y, z): Point) -> Result<()> {
     r.place((x, y + 1.45, z), S::cylinder(0.91, 2.9, CREAM))?;
     r.place((x, y + 2.97, z), S::cylinder(1.08, 0.26, CORAL))?;
@@ -270,9 +263,6 @@ fn garden(r: &mut Client) -> Result<()> {
     for (id, x) in [(31, 21.99), (32, 23.01)] {
         block(r, id, [x, 1.925, -2.1], [0.48, 2.15, 0.48], INK)?;
     }
-    for (x, y, z) in [(4.35, 0.7, 0.), (8.1, 0.7, 0.), (24., 1.58, 0.)] {
-        gem(r, (x, y, z))?;
-    }
     for (x, y, z) in [
         (-3., 1., -10.),
         (6., -1., -10.),
@@ -331,12 +321,19 @@ fn same_orchard_from_public_parts() -> Result<()> {
     use latch_runtime::{Client, Game, Position, Scene};
     let (mut preset, player) = recorded()?;
     let schedule = Schedule::build(vec![
+        latch_core::feedback::pickups(),
+        latch_core::feedback::returns(),
         latch_core::character::return_after_fall(),
         latch_core::character::controller(),
         latch_core::level::movement(),
     ])?;
     let mut game = Game::from_simulation(Simulation::new(schedule, 0));
-    game.spawn(player, runner().at(Position::default())?)?;
+    game.spawn(
+        player,
+        runner()
+            .at(Position::default())?
+            .with(latch_runtime::Score::default()),
+    )?;
     let mut scene = Scene::new(64., 20., 18.)?;
     scene.follow(player);
     let mut built = decorate(Client::new(game, scene), player)?;

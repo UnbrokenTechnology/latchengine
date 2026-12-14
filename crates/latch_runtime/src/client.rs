@@ -8,15 +8,18 @@ pub struct Client {
     pub sources: Sources,
     pub devices: Devices,
     pub scene: Scene,
+    pub cues: crate::Cues,
     pub title: String,
 }
 impl Client {
-    pub fn new(game: Game, scene: Scene) -> Self {
+    pub fn new(game: Game, mut scene: Scene) -> Self {
+        crate::cues::pickup_shapes(&mut scene);
         Self {
             game,
             scene,
             sources: Sources::default(),
             devices: Devices::default(),
+            cues: Default::default(),
             title: "Latch".into(),
         }
     }
@@ -33,6 +36,7 @@ impl Client {
         elapsed: Duration,
         mut observe: impl FnMut(u64, &Simulation),
     ) -> Result<()> {
+        self.cues.observe(self.game.simulation(), &mut self.scene);
         self.scene.capture(self.game.simulation());
         let heading = self.scene.camera.heading();
         self.sources.advance(
@@ -41,6 +45,7 @@ impl Client {
             || self.devices.publish(heading),
             |id, state| {
                 self.scene.capture(state);
+                self.cues.present(state, &mut self.scene);
                 observe(id, state);
             },
         )?;
