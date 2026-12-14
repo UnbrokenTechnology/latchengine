@@ -5,7 +5,8 @@ struct Atlas {
     masks: Texture,
     group: BindGroup,
     quads: Buffer,
-    versions: Vec<u64>,
+    versions: Vec<(u64, u32, u32)>,
+    panel_height: u32,
     size: [u32; 2],
 }
 pub(crate) struct TextBatch {
@@ -14,21 +15,34 @@ pub(crate) struct TextBatch {
     pixels: Vec<u8>,
     font: ab_glyph::FontRef<'static>,
 }
-fn layout([w, h]: [u32; 2]) -> (u32, u32, u32) {
-    let margin = (h / 26).max(8).min(w / 6).min(h / 6);
+const MARGIN_DIVISOR: u32 = 26;
+const SMALL_WINDOW_DIVISOR: u32 = 6;
+const LABEL_HEIGHT_DIVISOR: u32 = 11;
+const MIN_MARGIN: u32 = 8;
+const MIN_HEIGHT: u32 = 30;
+const MAX_HEIGHT: u32 = 160;
+const ANCHORS: usize = 6;
+
+fn layout([width, height]: [u32; 2], rows: u32) -> (u32, u32, u32) {
+    let margin = (height / MARGIN_DIVISOR)
+        .max(MIN_MARGIN)
+        .min(width.min(height) / SMALL_WINDOW_DIVISOR);
+    let available = (height - 2 * margin) / rows;
     (
-        w - 2 * margin,
-        (h / 11).clamp(30, 160).min(h - 2 * margin),
+        width - 2 * margin,
+        (height / LABEL_HEIGHT_DIVISOR)
+            .clamp(MIN_HEIGHT, MAX_HEIGHT)
+            .min(available.max(1)),
         margin,
     )
 }
 impl TextBatch {
-    pub fn new(d: &Device, format: TextureFormat) -> Self {
-        let shader = d.create_shader_module(ShaderModuleDescriptor {
+    pub fn new(device: &Device, format: TextureFormat) -> Self {
+        let shader = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("HUD"),
             source: ShaderSource::Wgsl(include_str!("text.wgsl").into()),
         });
-        let pipeline = d.create_render_pipeline(&RenderPipelineDescriptor {
+        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("screen labels"),
             layout: None,
             vertex: VertexState {
@@ -69,8 +83,8 @@ impl TextBatch {
     }
     pub fn draw(
         &mut self,
-        d: &Device,
-        q: &Queue,
+        device: &Device,
+        queue: &Queue,
         encoder: &mut CommandEncoder,
         output: &TextureView,
         size: [u32; 2],
@@ -79,27 +93,30 @@ impl TextBatch {
         let count = hud
             .visible()
             .count()
-            .min(d.limits().max_texture_array_layers as usize);
+            .min(device.limits().max_texture_array_layers as usize);
         if count == 0 {
             return false;
         }
-        let (w, h, margin) = layout(size);
-        if self
-            .atlas
-            .as_ref()
-            .is_none_or(|a| a.size != size || a.versions.len() < count)
-        {
+        let mut totals = [0u32; ANCHORS];
+        for label in hud.visible().take(count) {
+            totals[label.anchor as usize] += 1;
+        }
+        let mut stacked = [0u32; ANCHORS];
+        let (max_width, panel_height, margin) = layout(size, *totals.iter().max().unwrap());
+        if self.atlas.as_ref().is_none_or(|atlas| {
+            atlas.size != size || atlas.panel_height != panel_height || atlas.versions.len() < count
+        }) {
             let capacity = count
                 .max(2)
                 .next_power_of_two()
-                .min(d.limits().max_texture_array_layers as usize);
-            let masks = d.create_texture(&TextureDescriptor {
+                .min(device.limits().max_texture_array_layers as usize);
+            let masks = device.create_texture(&TextureDescriptor {
                 label: Some("text masks"),
                 dimension: TextureDimension::D2,
                 format: TextureFormat::R8Unorm,
                 size: Extent3d {
-                    width: w,
-                    height: h,
+                    width: max_width,
+                    height: panel_height,
                     depth_or_array_layers: capacity as u32,
                 },
                 mip_level_count: 1,
@@ -111,7 +128,7 @@ impl TextBatch {
                 dimension: Some(TextureViewDimension::D2Array),
                 ..Default::default()
             });
-            let group = d.create_bind_group(&BindGroupDescriptor {
+            let group = device.create_bind_group(&BindGroupDescriptor {
                 label: None,
                 layout: &self.pipeline.get_bind_group_layout(0),
                 entries: &[BindGroupEntry {
@@ -119,7 +136,7 @@ impl TextBatch {
                     resource: BindingResource::TextureView(&view),
                 }],
             });
-            let quads = d.create_buffer(&BufferDescriptor {
+            let quads = device.create_buffer(&BufferDescriptor {
                 label: None,
                 size: 24 * capacity as u64,
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
@@ -129,46 +146,59 @@ impl TextBatch {
                 masks,
                 group,
                 quads,
-                versions: vec![0; capacity],
+                versions: vec![(0, 0, 0); capacity],
+                panel_height,
                 size,
             });
         }
-        let a = self.atlas.as_mut().unwrap();
-        for (i, label) in hud.visible().take(count).enumerate() {
-            if a.versions[i] == label.revision {
+        let atlas = self.atlas.as_mut().unwrap();
+        for (layer, label) in hud.visible().take(count).enumerate() {
+            let anchor = label.anchor as usize;
+            let row = stacked[anchor];
+            stacked[anchor] += 1;
+            let rows = totals[anchor];
+            let version = (label.revision, row, rows);
+            if atlas.versions[layer] == version {
                 continue;
             }
-            let width = text::raster(&self.font, label.text(), w, h, &mut self.pixels);
-            q.write_texture(
+            let width = text::raster(
+                &self.font,
+                label.text(),
+                max_width,
+                panel_height,
+                &mut self.pixels,
+            );
+            queue.write_texture(
                 ImageCopyTexture {
-                    texture: &a.masks,
+                    texture: &atlas.masks,
                     mip_level: 0,
                     origin: Origin3d {
                         x: 0,
                         y: 0,
-                        z: i as u32,
+                        z: layer as u32,
                     },
                     aspect: TextureAspect::All,
                 },
                 &self.pixels,
                 ImageDataLayout {
                     offset: 0,
-                    bytes_per_row: Some(w),
+                    bytes_per_row: Some(max_width),
                     rows_per_image: None,
                 },
                 Extent3d {
                     width,
-                    height: h,
+                    height: panel_height,
                     depth_or_array_layers: 1,
                 },
             );
-            let [x, y, dx, dy] = text::rect(label.anchor, [width, h], size, margin);
-            q.write_buffer(
-                &a.quads,
-                i as u64 * 24,
-                bytemuck::cast_slice(&[x, y, dx, dy, width as f32, h as f32]),
+            let [x, y, dx, dy] =
+                text::rect(label.anchor, [width, panel_height], size, margin, row, rows);
+            queue.write_buffer(
+                &atlas.quads,
+                layer as u64 * 24,
+                bytemuck::cast_slice(&[x, y, dx, dy, width as f32, panel_height as f32]),
             );
-            a.versions[i] = label.revision;
+            atlas.versions[layer] = version;
         }
         let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
             label: Some("HUD"),
@@ -183,8 +213,8 @@ impl TextBatch {
             ..Default::default()
         });
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &a.group, &[]);
-        pass.set_vertex_buffer(0, a.quads.slice(..));
+        pass.set_bind_group(0, &atlas.group, &[]);
+        pass.set_vertex_buffer(0, atlas.quads.slice(..));
         pass.draw(0..4, 0..count as u32);
         true
     }
@@ -201,7 +231,7 @@ fn resized_labels_stay_in_bounds() {
         [270, 1200],
         [4096, 2160],
     ] {
-        let (w, h, m) = layout(size);
+        let (max_width, panel_height, margin) = layout(size, 1);
         for anchor in [
             TopLeft,
             TopRight,
@@ -210,8 +240,34 @@ fn resized_labels_stay_in_bounds() {
             Centre,
             BottomCentre,
         ] {
-            let [x, y, dx, dy] = text::rect(anchor, [w, h], size, m);
+            let [x, y, dx, dy] = text::rect(anchor, [max_width, panel_height], size, margin, 0, 1);
             assert!(x >= -1. && x + dx <= 1.001 && y <= 1. && y + dy >= -1.001);
+        }
+    }
+}
+
+#[test]
+fn four_scores_stack_inside_the_safe_area() {
+    use text::Anchor::*;
+    for size in [[320, 150], [800, 450], [1600, 900]] {
+        let (width, height, margin) = layout(size, 4);
+        for anchor in [
+            TopLeft,
+            TopRight,
+            Centre,
+            BottomLeft,
+            BottomRight,
+            BottomCentre,
+        ] {
+            let mut previous: Option<f32> = None;
+            for row in 0..4 {
+                let [_, top, _, delta] = text::rect(anchor, [width, height], size, margin, row, 4);
+                assert!(top <= 1. && top + delta >= -1.001);
+                if let Some(last) = previous {
+                    assert!((top - last).abs() + 0.0001 >= delta.abs());
+                }
+                previous = Some(top);
+            }
         }
     }
 }

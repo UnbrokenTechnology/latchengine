@@ -27,6 +27,6 @@ pub use cues::{Cue, Cues};
 pub use latch_audio::{Group, Output, Play, Tone, Volumes};
 pub use latch_core::{
     events::{Event, EventId},
-    feedback::{Collected, FellOut, Jumped, Landed, Returned},
+    feedback::{Collected, FellOut, Jumped, Landed, Pickup, Returned, Score},
 };
 pub use latch_render::text::{Anchor, Label};

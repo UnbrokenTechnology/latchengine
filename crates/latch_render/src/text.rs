@@ -1,10 +1,15 @@
-//! Screen-space labels. Strings and masks change only on edits or a scale change.
+//! Screen-space labels. Strings and masks change only on edits or pixel scale change.
 use ab_glyph::{point, Font, FontRef, GlyphId, ScaleFont};
 use latch_core::scheduler::Simulation;
 use std::{
     fmt::Write,
     sync::atomic::{AtomicU64, Ordering},
 };
+
+const STACK_GAP_DIVISOR: u32 = 3;
+const NOTICE_TICKS: u64 = 40;
+const FONT_SCALE: f32 = 0.68;
+const SIDE_PADDING: f32 = 0.36;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Anchor {
@@ -63,14 +68,14 @@ impl Label {
             self.revision = version();
         }
     }
-    fn refresh(&mut self, s: &Simulation) {
-        if let Some(b) = &mut self.binding {
-            let value = (b.read)(s);
-            if b.last != Some(value) {
+    fn refresh(&mut self, state: &Simulation) {
+        if let Some(binding) = &mut self.binding {
+            let value = (binding.read)(state);
+            if binding.last != Some(value) {
                 self.text.clear();
-                write!(self.text, "{}{value}", b.prefix).unwrap();
+                write!(self.text, "{}{value}", binding.prefix).unwrap();
                 self.revision = version();
-                b.last = Some(value);
+                binding.last = Some(value);
             }
         }
     }
@@ -79,43 +84,46 @@ impl Label {
 pub struct Hud {
     pub labels: Vec<Label>,
     notice: Option<(Label, u64)>,
-    restores: u64,
+    world_id: Option<(u64, u64)>,
 }
 impl Hud {
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_ref().map(|(label, _)| label.text())
+    }
     pub fn message(&mut self, text: &str, tick: u64) {
         let (label, end) = self
             .notice
             .get_or_insert_with(|| (Label::new(Anchor::BottomCentre, ""), 0));
         label.set(text);
-        *end = tick + 40;
+        *end = tick.saturating_add(NOTICE_TICKS);
     }
-    pub(crate) fn refresh(&mut self, s: &Simulation) {
-        if self.restores != s.restore_count()
+    pub(crate) fn refresh(&mut self, state: &Simulation) {
+        if self.world_id != Some(state.local_world_id())
             || self
                 .notice
                 .as_ref()
-                .is_some_and(|(_, end)| s.tick_number() >= *end)
+                .is_some_and(|(_, end)| state.tick_number() >= *end)
         {
             self.notice = None;
         }
-        self.restores = s.restore_count();
+        self.world_id = Some(state.local_world_id());
         for label in &mut self.labels {
-            label.refresh(s);
+            label.refresh(state);
         }
     }
     pub(crate) fn visible(&self) -> impl Iterator<Item = &Label> {
         self.labels
             .iter()
-            .chain(self.notice.iter().map(|n| &n.0))
-            .filter(|l| !l.text.is_empty())
+            .chain(self.notice.iter().map(|notice| &notice.0))
+            .filter(|label| !label.text.is_empty())
     }
 }
 
 pub(crate) fn font() -> FontRef<'static> {
     FontRef::try_from_slice(include_bytes!("../font/AtkinsonHyperlegible-Bold.ttf")).unwrap()
 }
-fn glyph(font: &FontRef, c: char) -> GlyphId {
-    let id = font.glyph_id(c);
+fn glyph(font: &FontRef, character: char) -> GlyphId {
+    let id = font.glyph_id(character);
     if id.0 == 0 {
         font.glyph_id('?')
     } else {
@@ -123,25 +131,31 @@ fn glyph(font: &FontRef, c: char) -> GlyphId {
     }
 }
 
-/// R8 coverage for a single line. Long lines fit the safe width.
-pub(crate) fn raster(font: &FontRef, text: &str, w: u32, h: u32, pixels: &mut Vec<u8>) -> u32 {
-    let mut size = h as f32 * 0.68;
-    let padding = h as f32 * 0.36;
+/// R8 coverage for pixel single line. Long lines fit the safe width.
+pub(crate) fn raster(
+    font: &FontRef,
+    text: &str,
+    panel_width: u32,
+    panel_height: u32,
+    pixels: &mut Vec<u8>,
+) -> u32 {
+    let mut size = panel_height as f32 * FONT_SCALE;
+    let padding = panel_height as f32 * SIDE_PADDING;
     let scaled = font.as_scaled(size);
-    let width = text
+    let line_width = text
         .chars()
-        .map(|c| scaled.h_advance(glyph(font, c)))
+        .map(|character| scaled.h_advance(glyph(font, character)))
         .sum::<f32>();
-    if width > 0. {
-        size *= ((w as f32 - padding * 2.).max(1.) / width).min(1.);
+    if line_width > 0. {
+        size *= ((panel_width as f32 - padding * 2.).max(1.) / line_width).min(1.);
     }
     let scaled = font.as_scaled(size);
     let mut x = padding;
-    let baseline = ((h as f32 - scaled.height()) * 0.5 + scaled.ascent()).round();
+    let baseline = ((panel_height as f32 - scaled.height()) * 0.5 + scaled.ascent()).round();
     pixels.clear();
-    pixels.resize(w as usize * h as usize, 0);
-    for c in text.chars() {
-        let id = glyph(font, c);
+    pixels.resize(panel_width as usize * panel_height as usize, 0);
+    for character in text.chars() {
+        let id = glyph(font, character);
         if let Some(outline) =
             font.outline_glyph(id.with_scale_and_position(size, point(x.round(), baseline)))
         {
@@ -149,52 +163,64 @@ pub(crate) fn raster(font: &FontRef, text: &str, w: u32, h: u32, pixels: &mut Ve
             outline.draw(|dx, dy, coverage| {
                 let px = bounds.min.x as i32 + dx as i32;
                 let py = bounds.min.y as i32 + dy as i32;
-                if (0..w as i32).contains(&px) && (0..h as i32).contains(&py) {
-                    let a = &mut pixels[py as usize * w as usize + px as usize];
-                    *a = (*a).max((coverage * 255.) as u8);
+                if (0..panel_width as i32).contains(&px) && (0..panel_height as i32).contains(&py) {
+                    let pixel = &mut pixels[py as usize * panel_width as usize + px as usize];
+                    *pixel = (*pixel).max((coverage * 255.) as u8);
                 }
             });
         }
         x += scaled.h_advance(id);
     }
-    ((x + padding).ceil() as u32).min(w)
+    ((x + padding).ceil() as u32).min(panel_width)
 }
 
-pub(crate) fn rect(anchor: Anchor, [w, h]: [u32; 2], size: [u32; 2], margin: u32) -> [f32; 4] {
+pub(crate) fn rect(
+    anchor: Anchor,
+    [panel_width, panel_height]: [u32; 2],
+    size: [u32; 2],
+    margin: u32,
+    row: u32,
+    rows: u32,
+) -> [f32; 4] {
     let [width, height] = size;
     let x = match anchor {
         Anchor::TopLeft | Anchor::BottomLeft => margin,
-        Anchor::TopRight | Anchor::BottomRight => width - w - margin,
-        _ => (width - w) / 2,
+        Anchor::TopRight | Anchor::BottomRight => width - panel_width - margin,
+        _ => (width - panel_width) / 2,
     };
+    let gap = (margin / STACK_GAP_DIVISOR).min(
+        (height - 2 * margin).saturating_sub(panel_height * rows) / rows.saturating_sub(1).max(1),
+    );
+    let stride = panel_height + gap;
+    let offset = row * stride;
     let y = match anchor {
-        Anchor::TopLeft | Anchor::TopRight => margin,
-        Anchor::Centre => (height - h) / 2,
-        _ => height - h - margin,
+        Anchor::TopLeft | Anchor::TopRight => margin + offset,
+        Anchor::Centre => height.saturating_sub(panel_height + stride * (rows - 1)) / 2 + offset,
+        _ => height.saturating_sub(panel_height + margin + offset),
     };
     [
         2. * x as f32 / width as f32 - 1.,
         1. - 2. * y as f32 / height as f32,
-        2. * w as f32 / width as f32,
-        -2. * h as f32 / height as f32,
+        2. * panel_width as f32 / width as f32,
+        -2. * panel_height as f32 / height as f32,
     ]
 }
 
 #[test]
 fn missing_glyph_and_bound_label() {
-    let f = font();
-    assert_eq!(glyph(&f, '🪐'), glyph(&f, '?'));
-    for c in "Score 123 Café ¡Niño! Ö Ä ß Ø À ç".chars() {
-        assert_ne!(f.glyph_id(c).0, 0);
+    let font_face = font();
+    assert_eq!(glyph(&font_face, '🪐'), glyph(&font_face, '?'));
+    for character in "Score 123 Café ¡Niño! Ö Ä ß Ø À ç".chars() {
+        assert_ne!(font_face.glyph_id(character).0, 0);
     }
-    let mut label = Label::bound(Anchor::TopLeft, "Score  ", |s| s.tick_number());
+    let mut label = Label::bound(Anchor::TopLeft, "Score  ", |state| state.tick_number());
     let mut game = latch_core::Game::new();
     label.refresh(game.simulation());
-    let rev = label.revision;
+    let revision = label.revision;
     label.refresh(game.simulation());
-    assert_eq!(label.revision, rev);
+    assert_eq!(label.revision, revision);
     game.step().unwrap();
     label.refresh(game.simulation());
     assert_eq!(label.text(), "Score  1");
-    assert_ne!(label.revision, rev);
+    assert_ne!(label.revision, revision);
 }

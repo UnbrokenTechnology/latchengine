@@ -1,11 +1,18 @@
 //! Standard facts and a simple one-shot reward per pickup.
 use crate::{
     character::FallReturn,
-    ecs::{Component, EntityBuilder},
+    ecs::{ArchetypeId, Component, EntityBuilder, World},
     events::Event,
-    scheduler::{AccessError, Chunk, Simulation, System},
-    Body, Key, Position,
+    level::{
+        geometry::{Bounds, Solid},
+        index::Index,
+        LevelBox,
+    },
+    scheduler::{AccessError, Chunk, Simulation, System, SystemError},
+    units::UNITS_PER_METRE,
+    Key, Position,
 };
+use glam::DVec3;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Jumped;
@@ -44,26 +51,28 @@ pub struct Collected {
 }
 impl Event for Collected {
     const KIND: &'static str = "latch.collected";
+    fn subject(&self, _: Key) -> Key {
+        self.collector
+    }
 }
 
 pub(crate) fn motion(
     rows: &Chunk<'_>,
-    i: usize,
+    row: usize,
     jumped: bool,
     supported: bool,
-    vy: i32,
+    vertical_speed: i32,
     gravity: i32,
 ) -> Result<(), AccessError> {
     if jumped {
-        rows.emit(i, Jumped)?;
+        rows.emit(row, Jumped)?;
     }
-    if !supported && vy < 0 {
-        rows.emit_if(
-            i,
+    if !supported && vertical_speed < 0 {
+        rows.landing(
+            row,
             Landed {
-                impact: gravity.saturating_sub(vy),
+                impact: gravity.saturating_sub(vertical_speed),
             },
-            Some(|s, k| s.get::<Body>(k).is_some_and(|b| b.is_supported())),
         )?;
     }
     Ok(())
@@ -75,101 +84,176 @@ pub fn returns() -> System {
         .reads::<FallReturn>()
         .reads::<Position>()
         .each(|rows| {
-            for (i, (rule, &from)) in rows
+            for (row, (rule, &from)) in rows
                 .read::<FallReturn>()?
                 .iter()
                 .zip(rows.read::<Position>()?)
                 .enumerate()
             {
                 if rule.pending(from) {
-                    rows.emit(i, FellOut { from })?;
-                    rows.emit(i, Returned)?;
+                    rows.emit(row, FellOut { from })?;
+                    rows.emit(row, Returned)?;
                 }
             }
             Ok(())
         })
 }
 
-/// Each claimed item is its own score entry. No contention over a shared counter.
-#[repr(C)]
+/// A saved points total. Attaching a Score opts an actor into collection.
+#[repr(transparent)]
+#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Score(pub u64);
+crate::define_component!(Score, "latch.Score");
+impl Score {
+    pub fn add(&mut self, points: u32) {
+        self.0 = self.0.saturating_add(u64::from(points));
+    }
+}
+
+#[repr(transparent)]
 #[derive(Clone, Copy, Debug)]
 pub struct Pickup {
-    pub collector: Key,
     pub points: u32,
-    awarded: u32,
 }
 crate::define_component!(Pickup, "latch.Pickup");
 impl Pickup {
-    pub fn for_actor(collector: Key) -> Self {
-        Self {
-            collector,
-            points: 1,
-            awarded: 0,
-        }
+    pub fn at(self, position: Position) -> EntityBuilder {
+        EntityBuilder::new().with(position).with(self)
     }
-    pub fn at(self, p: Position) -> EntityBuilder {
-        EntityBuilder::new().with(p).with(self)
-    }
-    pub fn collected(self) -> bool {
-        self.awarded != 0
-    }
-}
-
-/// Check overlap at tick entry, before either actor moves. Each item is owned
-/// by one collector. Award and notify on the same tick, including after restore.
-pub fn pickups() -> System {
-    System::new("pickups")
-        .writes::<Pickup>()
-        .reads::<Position>()
-        .looks_up::<Position>()
-        .each(|rows| {
-            for (i, (item, &p)) in rows
-                .write::<Pickup>()?
-                .iter_mut()
-                .zip(rows.read::<Position>()?)
-                .enumerate()
-            {
-                if item.collected() || item.points == 0 {
-                    continue;
-                }
-                let Some(actor) = rows.lookup::<Position>(item.collector)? else {
-                    continue;
-                };
-                let square = |a: i32, b: i32| (i128::from(a) - i128::from(b)).pow(2);
-                if square(p.x, actor.x) + square(p.y, actor.y) + square(p.z, actor.z)
-                    <= i128::from(crate::units::UNITS_PER_METRE * 9 / 10).pow(2)
-                {
-                    item.awarded = item.points;
-                    rows.emit(
-                        i,
-                        Collected {
-                            collector: item.collector,
-                            points: item.points,
-                        },
-                    )?;
-                }
-            }
-            Ok(())
-        })
 }
 impl Simulation {
     pub fn score(&self, collector: Key) -> u64 {
-        let mut sum = 0;
-        let world = self.world();
-        for &id in world.archetypes_with(Pickup::id()) {
-            let storage = world.storage(id).unwrap();
-            let items = storage.column(Pickup::id()).unwrap();
-            for i in 0..items.page_count() {
-                for item in items
-                    .slice_read_typed::<Pickup>(items.page_range(i))
-                    .unwrap()
-                {
-                    if item.collector == collector {
-                        sum += u64::from(item.awarded);
-                    }
-                }
+        self.get::<Score>(collector).unwrap_or_default().0
+    }
+}
+
+const REACH: i32 = UNITS_PER_METRE * 9 / 10; // 0.9 metres between centres
+
+struct Collector {
+    key: Key,
+    position: Position,
+    storage: ArchetypeId,
+    row: usize,
+    award: u64,
+}
+
+fn visit<T: Component + Copy>(
+    world: &World,
+    mut visit: impl FnMut(ArchetypeId, usize, Key, Position, T),
+) -> Result<(), SystemError> {
+    for &storage_id in world.archetypes_with(T::id()) {
+        let storage = world.storage(storage_id).unwrap();
+        let Ok(positions) = storage.column(Position::id()) else {
+            continue;
+        };
+        let keys = storage.column(Key::id())?;
+        let values = storage.column(T::id())?;
+        for page in 0..values.page_count() {
+            let range = values.page_range(page);
+            let first = range.start;
+            let keys = keys.slice_read_typed::<Key>(range.clone())?;
+            let positions = positions.slice_read_typed::<Position>(range.clone())?;
+            for (offset, &value) in values.slice_read_typed::<T>(range)?.iter().enumerate() {
+                visit(
+                    storage_id,
+                    first + offset,
+                    keys[offset],
+                    positions[offset],
+                    value,
+                );
             }
         }
-        sum
     }
+    Ok(())
+}
+
+/// Index owned collectors at tick entry. The level tree only selects candidates.
+/// The exact decision uses integer squared distance, then stable key.
+pub fn pickups() -> System {
+    let mut collectors = Vec::new();
+    System::new("pickups")
+        .reads::<Pickup>()
+        .reads::<Position>()
+        .reads::<Key>()
+        .writes::<Score>()
+        .run_world_with_output(move |world, _, output| {
+            if !world
+                .archetypes_with(Pickup::id())
+                .iter()
+                .any(|&id| world.storage(id).is_some_and(|storage| !storage.is_empty()))
+            {
+                return Ok(());
+            }
+            collectors.clear();
+            visit::<Score>(world, |storage, row, key, position, _| {
+                collectors.push(Collector {
+                    key,
+                    position,
+                    storage,
+                    row,
+                    award: 0,
+                })
+            })?;
+            if collectors.is_empty() {
+                return Ok(());
+            }
+            let diameter = 2. * f64::from(REACH) / f64::from(UNITS_PER_METRE);
+            let index = Index::new(collectors.iter().enumerate().map(|(slot, actor)| {
+                let position = actor.position;
+                let centre = [position.x, position.y, position.z]
+                    .map(|axis| f64::from(axis) / f64::from(UNITS_PER_METRE));
+                Solid::new(
+                    slot as u64,
+                    LevelBox::metres(centre, [diameter; 3])
+                        .expect("integer position and positive reach"),
+                )
+            }));
+            visit::<Pickup>(world, |_, _, item, position, pickup| {
+                let point = DVec3::new(position.x.into(), position.y.into(), position.z.into());
+                let mut nearest = None;
+                index.visit(
+                    Bounds {
+                        lo: point,
+                        hi: point,
+                    },
+                    |candidate| {
+                        let slot = candidate.id() as usize;
+                        let actor = &collectors[slot];
+                        let square =
+                            |left: i32, right: i32| (i64::from(left) - i64::from(right)).pow(2);
+                        let distance = square(position.x, actor.position.x)
+                            + square(position.y, actor.position.y)
+                            + square(position.z, actor.position.z);
+                        let rank = (distance, actor.key, slot);
+                        if distance <= i64::from(REACH).pow(2)
+                            && nearest.is_none_or(|best| rank < best)
+                        {
+                            nearest = Some(rank);
+                        }
+                    },
+                );
+                if let Some((_, collector, slot)) = nearest {
+                    collectors[slot].award = collectors[slot]
+                        .award
+                        .saturating_add(u64::from(pickup.points));
+                    output.emit(
+                        item,
+                        Collected {
+                            collector,
+                            points: pickup.points,
+                        },
+                    );
+                    output.despawn(item);
+                }
+            })?;
+            for actor in collectors.iter().filter(|actor| actor.award > 0) {
+                let scores = world
+                    .storage_mut(actor.storage)
+                    .unwrap()
+                    .column_mut(Score::id())?;
+                let score = &mut scores.slice_write_typed::<Score>(actor.row..actor.row + 1)?[0];
+                score.0 = score.0.saturating_add(actor.award);
+            }
+            Ok(())
+        })
 }

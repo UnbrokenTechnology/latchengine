@@ -43,10 +43,14 @@ Replace the `walking_player` line in the starter with these three lines.
 ```rust
 let player = room.walking_player(0xffad26)?;
 room.client.show_score(player);
-room.client.pickup(player, (2., 1., 0.))?;
+room.client.pickup((2., 1., 0.))?;
 ```
 
-The pickup checks the distance between centres at tick start (within 0.9 m). Each cube stores its award in the saved world and hides when collected. Keep those entities for the lifetime of the score. Use `game.simulation().score(player)` without a window.
+At tick start the closest eligible actor within 0.9 m wins, with the lowest key breaking ties. The item disappears and the winner keeps the points in a saved `Score`. Read it with `game.simulation().score(player)`. Try `room.client.pickup_worth((3., 1., 0.), 5)?` for a five-point item. The followed player sees `+5` and everyone hears its positional sound.
+
+Room players start with a score. A regular AI character can opt in at spawn with `settings.at(position)?.with(Score::default())`. Use the same line for a remote player built from parts. Swapping input sources keeps the score and eligibility. A game rule that declares `.writes::<Score>()` can call `rows.write::<Score>()?[row].add(5)`. Keep the player entity when streaming out the scenery.
+
+Call `show_score` for each player, or `room.client.show_score_named(player, "Mango")` for a custom label. Labels at one anchor stack. Use `Cue::pickup().message(format!("+{}", pickup.points)).tell_everybody()` in a handler for a public reward. A game-defined event can implement `Event::subject` to direct notices and sound to an actor other than its emitter.
 
 The client already responds to pickup, takeoff, landing and return. Use `room.client.cues.silence::<latch_runtime::Jumped>()` to mute one kind or change `room.client.cues.volumes.effects`. For your own facts, define a small type with a unique stable name and emit it from a system after changing the reward in simulation state.
 
@@ -60,9 +64,9 @@ impl Event for Finished { const KIND: &'static str = "race.finished"; }
 room.client.cues.on::<Finished>(|_| Cue::sound(Tone::PICKUP).message("Finish!"));
 ```
 
-For other labels, push a `Label::new(Anchor::TopRight, "Lap")` or `Label::bound(Anchor::TopRight, "Tick ", |s| s.tick_number())` into `room.client.scene.hud.labels`. Use one label per anchor. The last simultaneous notice occupies bottom centre for 40 ticks. The bundled [Atkinson Hyperlegible Bold](https://github.com/google/fonts/tree/main/ofl/atkinsonhyperlegible) covers Latin text including English, Spanish, French and German. Keep the [OFL licence](crates/latch_render/font/OFL.txt) with distributions. Unsupported characters display as `?`. Labels use a single line without complex shaping.
+For other labels, push a `Label::new(Anchor::TopRight, "Lap")` or `Label::bound(Anchor::TopRight, "Tick ", |s| s.tick_number())` into `room.client.scene.hud.labels`. The last simultaneous notice occupies bottom centre for 40 ticks. The bundled [Atkinson Hyperlegible Bold](https://github.com/google/fonts/tree/main/ofl/atkinsonhyperlegible) covers Latin text including English, Spanish, French and German. Keep the [OFL licence](crates/latch_render/font/OFL.txt) with distributions. Unsupported characters display as `?`. Labels use a single line without complex shaping.
 
-The default synthesiser uses the followed actor as the listener and the view heading for stereo pan. It samples positions when a sound starts. It mixes up to 16 voices, four per tone. Missing or lost devices go silent for the session. Supply a nonblocking `Output` with `room.client.cues.output(backend)` to record or replace playback. Headless simulation needs no audio device.
+The default synthesiser uses the followed actor as the listener and the view heading for stereo pan. It samples positions when a sound starts. It mixes up to 16 voices, four per tone. A worker checks the default output once a second, retries after loss and starts a new stream with an empty queue. Supply a nonblocking `Output` with `room.client.cues.output(backend)` to record or replace playback. Headless simulation needs no audio device.
 
 ## Control a character
 

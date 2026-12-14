@@ -12,7 +12,8 @@ pub struct Client {
     pub title: String,
 }
 impl Client {
-    pub fn new(game: Game, scene: Scene) -> Self {
+    pub fn new(game: Game, mut scene: Scene) -> Self {
+        crate::cues::pickup_shapes(&mut scene);
         Self {
             game,
             scene,

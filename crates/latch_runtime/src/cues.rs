@@ -2,7 +2,7 @@
 use crate::{Client, Key, Position, Result, Shape};
 use latch_audio::{Group, Output, Play, Tone, Volumes};
 use latch_core::{
-    events::{Event, EventId, Occurred},
+    events::{Event, EventId},
     feedback::{Collected, Jumped, Landed, Pickup, Returned},
     scheduler::Simulation,
     units::UNITS_PER_METRE,
@@ -11,14 +11,24 @@ use latch_render::{
     scene::Scene,
     text::{Anchor, Label},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    any::Any,
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+};
 
-#[derive(Clone, Copy)]
+const LATE_TICKS: u64 = 8;
+const HISTORY_LIMIT: usize = 16_384;
+const ROLLBACK_TICKS: u64 = 125; // Two seconds at 16 ms per tick.
+const FULL_LANDING_MPS: f32 = 7.;
+
+#[derive(Clone)]
 pub struct Cue {
     pub sound: Option<Tone>,
     pub group: Group,
     pub strength: f32,
-    pub text: Option<&'static str>,
+    pub text: Option<Cow<'static, str>>,
+    pub broadcast: bool,
 }
 impl Default for Cue {
     fn default() -> Self {
@@ -27,6 +37,7 @@ impl Default for Cue {
             group: Group::Effects,
             strength: 1.,
             text: None,
+            broadcast: false,
         }
     }
 }
@@ -40,16 +51,21 @@ impl Cue {
     pub fn pickup() -> Self {
         Self::sound(Tone::PICKUP)
     }
-    pub fn message(mut self, text: &'static str) -> Self {
-        self.text = Some(text);
+    pub fn tell_everybody(mut self) -> Self {
+        self.broadcast = true;
+        self
+    }
+    pub fn message(mut self, text: impl Into<Cow<'static, str>>) -> Self {
+        self.text = Some(text.into());
         self
     }
 }
 
-type Rule = Box<dyn Fn(&Occurred) -> Cue>;
+type Rule = Box<dyn Fn(Key, &dyn Any) -> (Key, Cue)>;
 pub struct Cues {
     rules: BTreeMap<&'static str, Rule>,
     heard: BTreeSet<EventId>,
+    world: Option<(u64, u64)>,
     latest: u64,
     retired: Option<EventId>,
     output: Option<Box<dyn Output>>,
@@ -57,33 +73,37 @@ pub struct Cues {
 }
 impl Default for Cues {
     fn default() -> Self {
-        let mut c = Self {
+        let mut cues = Self {
             rules: BTreeMap::new(),
             heard: BTreeSet::new(),
+            world: None,
             latest: 0,
             retired: None,
             output: None,
             volumes: Volumes::default(),
         };
-        c.on::<Collected>(|e| {
-            Cue::pickup().message(if e.points == 1 { "+1" } else { "Collected" })
-        });
-        c.on::<Jumped>(|_| Cue::sound(Tone::JUMP));
-        c.on::<Returned>(|_| Cue::sound(Tone::RETURN).message("Back at start"));
-        c.on::<Landed>(|e| {
+        cues.on::<Collected>(|pickup| Cue::pickup().message(format!("+{}", pickup.points)));
+        cues.on::<Jumped>(|_| Cue::sound(Tone::JUMP));
+        cues.on::<Returned>(|_| Cue::sound(Tone::RETURN).message("Back at start"));
+        cues.on::<Landed>(|landing| {
             let mut cue = Cue::sound(Tone::LAND);
             // A normal full-height jump is close to 7 m/s at contact.
-            cue.strength = (e.metres_per_second() / 7.).clamp(0., 1.);
+            cue.strength = (landing.metres_per_second() / FULL_LANDING_MPS).clamp(0., 1.);
             cue
         });
-        c
+        cues
     }
 }
 impl Cues {
     pub fn on<E: Event>(&mut self, response: impl Fn(&E) -> Cue + 'static) {
         self.rules.insert(
             E::KIND,
-            Box::new(move |e| response(e.get::<E>().expect("two event types share a kind"))),
+            Box::new(move |entity, payload| {
+                let event = payload
+                    .downcast_ref::<E>()
+                    .expect("two event types share a kind");
+                (event.subject(entity), response(event))
+            }),
         );
     }
     pub fn silence<E: Event>(&mut self) {
@@ -100,93 +120,136 @@ impl Cues {
 
     // An ID below the eviction frontier can never become eligible again.
     fn first(&mut self, id: EventId) -> bool {
-        if self.latest.saturating_sub(id.tick) > 8
+        if self.latest.saturating_sub(id.tick) > LATE_TICKS
             || self.retired.is_some_and(|old| id <= old)
             || !self.heard.insert(id)
         {
             return false;
         }
-        if self.heard.len() > 16384 {
+        if self.heard.len() > HISTORY_LIMIT {
             self.retired = self.heard.pop_first();
         }
         true
     }
 
-    /// Present after each completed tick. Late corrections have eight ticks
-    /// of grace. Already played sound cannot be undone by a restore.
+    /// Start a new playthrough explicitly, including a restart near tick zero.
+    pub fn restart(&mut self) {
+        self.latest = 0;
+        self.retired = None;
+        self.heard.clear();
+        self.world = None;
+    }
+    fn observe(&mut self, state: &Simulation) {
+        let world = state.local_world_id();
+        let tick = state.tick_number().saturating_sub(1);
+        if self.world.is_some_and(|previous| {
+            previous.0 != world.0
+                || (previous != world && self.latest.abs_diff(tick) > ROLLBACK_TICKS)
+        }) {
+            self.restart();
+        }
+        self.world = Some(world);
+        self.latest = self.latest.max(tick);
+    }
+
+    /// Present after each completed tick, including catch-up.
     pub fn present(&mut self, state: &Simulation, scene: &mut Scene) {
-        self.latest = self.latest.max(state.tick_number().saturating_sub(1));
-        if state.events().is_empty() {
+        self.observe(state);
+        for event in state.events() {
+            self.respond(state, scene, event.id, event.payload());
+        }
+    }
+
+    /// Report a view-only fact for the last completed tick. Number repeated
+    /// contacts of this kind on this actor from zero in stable order.
+    pub fn local<E: Event>(
+        &mut self,
+        state: &Simulation,
+        scene: &mut Scene,
+        actor: Key,
+        occurrence: u32,
+        event: E,
+    ) {
+        self.observe(state);
+        let id = EventId {
+            tick: state.tick_number().saturating_sub(1),
+            entity: actor,
+            kind: E::KIND,
+            occurrence,
+        };
+        self.respond(state, scene, id, &event);
+    }
+
+    fn respond(&mut self, state: &Simulation, scene: &mut Scene, id: EventId, payload: &dyn Any) {
+        if !self.rules.contains_key(id.kind) || !self.first(id) {
             return;
         }
-        let ear = scene
-            .followed()
-            .and_then(|k| state.get::<Position>(k))
-            .unwrap_or_default();
-        let (sin, cos) = scene.camera.heading().to_radians().sin_cos();
-        for e in state.events() {
-            if !self.rules.contains_key(e.id.kind) || !self.first(e.id) {
-                continue;
-            }
-            let Some(rule) = self.rules.get(e.id.kind) else {
-                continue;
-            };
-            let cue = rule(e);
+        let (subject, cue) = self.rules[id.kind](id.entity, payload);
+        if cue.broadcast || scene.followed() == Some(subject) {
             if let Some(text) = cue.text {
-                scene.hud.message(text, state.tick_number());
+                scene.hud.message(&text, state.tick_number());
             }
-            if let (Some(output), Some(tone)) = (&mut self.output, cue.sound) {
-                let p = state.get::<Position>(e.id.entity).unwrap_or(ear);
-                let delta = [(p.x, ear.x), (p.y, ear.y), (p.z, ear.z)]
-                    .map(|(a, b)| (a as f32 - b as f32) / UNITS_PER_METRE as f32);
-                output.play(Play::spatial(
-                    tone,
-                    cue.group,
-                    self.volumes,
-                    cue.strength,
-                    delta,
-                    [cos, 0., -sin],
-                ));
-            }
+        }
+        if let (Some(output), Some(tone)) = (&mut self.output, cue.sound) {
+            let listener = scene
+                .followed()
+                .and_then(|key| state.get::<Position>(key))
+                .unwrap_or_default();
+            let source = state.get::<Position>(subject).unwrap_or(listener);
+            let (sin, cos) = scene.camera.heading().to_radians().sin_cos();
+            let delta = [
+                (source.x, listener.x),
+                (source.y, listener.y),
+                (source.z, listener.z),
+            ]
+            .map(|(source, listener)| {
+                (i64::from(source) - i64::from(listener)) as f32 / UNITS_PER_METRE as f32
+            });
+            output.play(Play::spatial(
+                tone,
+                cue.group,
+                self.volumes,
+                cue.strength,
+                delta,
+                [cos, 0., -sin],
+            ));
         }
     }
 }
+
+pub(crate) fn pickup_shapes(scene: &mut Scene) {
+    for (height, size, colour) in [(0., 0.41, 0xff8617), (0.055, 0.39, 0xffe344)] {
+        scene
+            .repeat_static::<Pickup>(
+                Position::metres(0., height, 0.).unwrap(),
+                Shape::cuboid((size, size, size), colour).rotated(32., 22., 45.),
+            )
+            .expect("valid pickup shape");
+    }
+}
+
 impl Client {
     pub fn show_score(&mut self, player: Key) {
-        self.scene
-            .hud
-            .labels
-            .push(Label::bound(Anchor::TopLeft, "Score  ", move |state| {
-                state.score(player)
-            }));
+        self.show_score_named(player, &format!("Player {}", player.0));
     }
-
-    /// Spawn one collectible and bind its visibility to the saved award.
-    pub fn pickup(&mut self, player: Key, (x, y, z): (f64, f64, f64)) -> Result<Key> {
-        let sim = self.game.simulation();
-        let key = (sim.entity_count() as u64..)
-            .map(|i| Key::derive(player, self.game.next_tick(), i))
-            .find(|&key| !sim.contains(key))
+    pub fn show_score_named(&mut self, player: Key, name: &str) {
+        self.scene.hud.labels.push(Label::bound(
+            Anchor::TopLeft,
+            format!("{name}  "),
+            move |state| state.score(player),
+        ));
+    }
+    pub fn pickup(&mut self, point: (f64, f64, f64)) -> Result<Key> {
+        self.pickup_worth(point, 1)
+    }
+    pub fn pickup_worth(&mut self, (x, y, z): (f64, f64, f64), points: u32) -> Result<Key> {
+        let simulation = self.game.simulation();
+        let key = (simulation.entity_count() as u64..)
+            .map(|index| Key::derive(Key(0), self.game.next_tick(), index))
+            .find(|&key| !simulation.contains(key))
             .expect("pickup key space exhausted");
-        let visible = |s: &Simulation, k| s.get::<Pickup>(k).is_some_and(|p| !p.collected());
-        self.game.spawn(
-            key,
-            Pickup::for_actor(player).at(Position::metres(x, y, z)?),
-        )?;
-        self.attach(
-            key,
-            (0., 0., 0.),
-            Shape::cuboid((0.41, 0.41, 0.41), 0xff8617)
-                .rotated(32., 22., 45.)
-                .visible_when(visible),
-        )?;
-        self.attach(
-            key,
-            (0., 0.055, 0.),
-            Shape::cuboid((0.39, 0.39, 0.39), 0xffe344)
-                .rotated(32., 22., 45.)
-                .visible_when(visible),
-        )?;
+        self.game
+            .spawn(key, Pickup { points }.at(Position::metres(x, y, z)?))?;
         Ok(key)
     }
 }
@@ -206,11 +269,11 @@ fn late_events_and_capacity_have_a_permanent_cutoff() {
     assert!(!cues.first(event(11, 0)));
     assert!(cues.first(event(12, 0)));
     assert!(!cues.first(event(12, 0)));
-    for i in 0..20000 {
-        assert!(cues.first(event(20, i)));
+    for entity in 0..20000 {
+        assert!(cues.first(event(20, entity)));
     }
     assert_eq!(cues.heard.len(), 16384);
-    for i in 0..20000 {
-        assert!(!cues.first(event(20, i)));
+    for entity in 0..20000 {
+        assert!(!cues.first(event(20, entity)));
     }
 }

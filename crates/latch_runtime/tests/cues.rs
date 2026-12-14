@@ -18,7 +18,7 @@ fn score_rewinds_and_sounds_do_not_repeat() -> Result<()> {
     let player = room.walking_player(0xffad26)?;
     let mut c = room.client;
     c.show_score(player);
-    c.pickup(player, (0., 0.9, 0.))?;
+    c.pickup((0., 0.9, 0.))?;
     let mut script = Timeline::default();
     for tick in 1..30 {
         script.set(
@@ -54,7 +54,10 @@ fn score_rewinds_and_sounds_do_not_repeat() -> Result<()> {
                 ));
             })?;
         }
-        assert_eq!(c.scene.hud.labels[0].text(), "Score  1");
+        assert_eq!(
+            c.scene.hud.labels[0].text(),
+            format!("Player {}  1", player.0)
+        );
         if pass == 0 {
             reference = events;
         } else {
@@ -186,8 +189,8 @@ fn corrections_update_the_score_and_only_new_cues_play() -> Result<()> {
     let player = room.walking_player(0xffad26)?;
     let mut c = room.client;
     c.show_score(player);
-    let left = c.pickup(player, (-3., 1., 0.))?;
-    let right = c.pickup(player, (3., 1., 0.))?;
+    let left = c.pickup((-3., 1., 0.))?;
+    let right = c.pickup((3., 1., 0.))?;
     let log = Log::default();
     c.cues.output(log.clone());
     let save = c.game.simulation().save();
@@ -205,12 +208,215 @@ fn corrections_update_the_score_and_only_new_cues_play() -> Result<()> {
         assert_eq!(
             c.scene.hud.labels[0].text(),
             if item.is_some() {
-                "Score  1"
+                format!("Player {}  1", player.0)
             } else {
-                "Score  0"
+                format!("Player {}  0", player.0)
             }
         );
         assert_eq!(log.0.borrow().len(), heard);
     }
+    Ok(())
+}
+
+#[test]
+fn nearest_collector_then_key_survives_restore_and_removal() {
+    let run = |threads, reverse| {
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap()
+            .install(move || {
+                let mut game = Game::new();
+                let actor = |x| {
+                    CharacterSettings::default()
+                        .at(Position::metres(x, 0., 0.).unwrap())
+                        .unwrap()
+                };
+                let mut players = [(Key(0), -0.5), (Key(8), 0.5)];
+                if reverse {
+                    players.reverse();
+                }
+                for (key, x) in players {
+                    game.spawn(key, actor(x).with(Score::default())).unwrap();
+                }
+                // A closer ordinary AI has no Score, so cannot take either item.
+                game.spawn(Key(1), actor(0.)).unwrap();
+                for (id, x, points) in [(20, 0., 2), (21, 0.2, 5), (22, 0.4, 1)] {
+                    game.spawn(
+                        Key(id),
+                        Pickup { points }.at(Position::metres(x, 0., 0.).unwrap()),
+                    )
+                    .unwrap();
+                }
+                let start = game.simulation().save();
+                let mut hashes = vec![];
+                for _ in 0..2 {
+                    game.step().unwrap();
+                    let state = game.simulation();
+                    assert_eq!(state.entity_count(), 3);
+                    assert_eq!((state.score(Key(0)), state.score(Key(8))), (2, 6));
+                    assert_eq!(
+                        state
+                            .events()
+                            .iter()
+                            .map(|event| event.get::<Collected>().unwrap().collector)
+                            .collect::<Vec<_>>(),
+                        [Key(0), Key(8), Key(8)]
+                    );
+                    hashes.push(state.state_hash());
+                    let after = state.save();
+                    game.restore(&after).unwrap();
+                    game.step().unwrap();
+                    assert_eq!(game.simulation().score(Key(8)), 6);
+                    assert!(game.simulation().events().is_empty());
+                    game.restore(&start).unwrap();
+                }
+                assert_eq!(hashes[0], hashes[1]);
+                hashes
+            })
+    };
+    assert_eq!(run(1, false), run(4, true));
+}
+
+#[test]
+fn games_can_award_points_from_a_row_rule() -> Result<()> {
+    let finish = System::new("finish").writes::<Score>().each(|rows| {
+        for score in rows.write::<Score>()? {
+            score.add(15);
+        }
+        Ok(())
+    });
+    let mut game = Game::from_simulation(Simulation::new(Schedule::build(vec![finish])?, 0));
+    game.spawn(
+        Key(1),
+        latch_core::ecs::EntityBuilder::new().with(Score::default()),
+    )?;
+    game.step()?;
+    assert_eq!(game.simulation().score(Key(1)), 15);
+    Ok(())
+}
+
+#[test]
+fn other_players_are_heard_but_only_personal_and_broadcast_text_is_shown() -> Result<()> {
+    let mut room = Room::new(20., 8., 10.)?;
+    let first = room.controlled_player()?;
+    let other =
+        room.controlled_player_at(Position::metres(3., 0.9, 0.)?, CharacterSettings::default())?;
+    let client = &mut room.client;
+    let log = Log::default();
+    client.cues.output(log.clone());
+    client.show_score(first);
+    client.show_score(other);
+    client.pickup_worth((3., 0.9, 0.), 5)?;
+    client.advance(Duration::from_millis(16), |_, _| {})?;
+    assert_eq!(client.scene.hud.notice(), None);
+    assert_eq!(client.scene.hud.labels[1].text(), "Player 2  5");
+    let gains = log.0.borrow()[0].gains;
+    assert!(gains[1] > gains[0]);
+    client.pickup_worth((0., 0.9, 0.), 5)?;
+    client.advance(Duration::from_millis(16), |_, _| {})?;
+    assert_eq!(client.scene.hud.notice(), Some("+5"));
+    client.cues.on::<Collected>(|pickup| {
+        Cue::pickup()
+            .message(format!("Won {}", pickup.points))
+            .tell_everybody()
+    });
+    client.pickup_worth((3., 0.9, 0.), 2)?;
+    client.advance(Duration::from_millis(16), |_, _| {})?;
+    assert_eq!(client.scene.hud.notice(), Some("Won 2"));
+    Ok(())
+}
+
+#[test]
+fn view_contacts_use_the_same_rules_and_never_mutate_state() -> Result<()> {
+    let mut room = Room::new(20., 8., 10.)?;
+    let local = room.controlled_player()?;
+    let other = room.controlled_player()?;
+    let client = &mut room.client;
+    let log = Log::default();
+    client.cues.output(log.clone());
+    client.advance(Duration::from_millis(16), |_, _| {})?;
+    let state = client.game.simulation();
+    let hash = state.state_hash();
+    client
+        .cues
+        .local(state, &mut client.scene, other, 0, Returned);
+    assert_eq!(client.scene.hud.notice(), None);
+    client
+        .cues
+        .on::<Hit>(|hit| Cue::sound(Tone::LAND).message(format!("Step {}", hit.0)));
+    for _ in 0..2 {
+        client
+            .cues
+            .local(state, &mut client.scene, local, 0, Hit(3));
+    }
+    assert_eq!(client.scene.hud.notice(), Some("Step 3"));
+    assert_eq!(log.0.borrow().len(), 2);
+    assert_eq!(state.state_hash(), hash);
+    assert!(state.events().is_empty());
+    Ok(())
+}
+
+#[test]
+fn rollback_beyond_lateness_window_is_quiet_but_old_save_and_restart_are_fresh() -> Result<()> {
+    let mut room = Room::new(10., 8., 8.)?;
+    room.controlled_player()?;
+    let client = &mut room.client;
+    client.pickup((0., 0.9, 0.))?;
+    let log = Log::default();
+    client.cues.output(log.clone());
+    let start = client.game.simulation().save();
+    let replay = |client: &mut Client, frames| -> Result<()> {
+        for _ in 0..frames {
+            client.advance(Duration::from_millis(64), |_, _| {})?;
+        }
+        Ok(())
+    };
+    replay(client, 16)?;
+    client.game.restore(&start)?;
+    replay(client, 16)?;
+    assert_eq!(log.0.borrow().len(), 1);
+    replay(client, 32)?;
+    client.game.restore(&start)?;
+    replay(client, 1)?;
+    assert_eq!(log.0.borrow().len(), 2);
+    client.game.restore(&start)?;
+    client.cues.restart();
+    replay(client, 1)?;
+    assert_eq!(log.0.borrow().len(), 3);
+    Ok(())
+}
+
+#[test]
+fn awards_travel_with_the_actor_to_a_new_level() -> Result<()> {
+    use latch_core::{ecs::EntityBuilder, feedback::pickups, scheduler::TickInputs};
+    let level = || Simulation::new(Schedule::build(vec![pickups()]).unwrap(), 0);
+    let mut first = level();
+    let player = Key(99);
+    first.spawn(
+        player,
+        EntityBuilder::new()
+            .with(Position::default())
+            .with(Score::default()),
+    )?;
+    // Right on the sphere, one unit outside it, and inside its bounding
+    // box but outside the sphere. Include depth in the decision.
+    for (index, z) in [90_000, 90_001, 80_000].into_iter().enumerate() {
+        let position = Position {
+            x: if index == 2 { 80_000 } else { 0 },
+            y: 0,
+            z,
+        };
+        first.spawn(Key(index as u64), Pickup { points: 5 }.at(position))?;
+    }
+    first.tick(&TickInputs::new())?;
+    assert_eq!(first.score(player), 5);
+    assert_eq!(first.entity_count(), 3);
+    let mut next = level();
+    next.insert(&first.take(player)?)?;
+    assert_eq!(next.entity_count(), 1);
+    assert_eq!(next.score(player), 5);
+    next.tick(&TickInputs::new())?;
+    assert_eq!(next.score(player), 5);
     Ok(())
 }

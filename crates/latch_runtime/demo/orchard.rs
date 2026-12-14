@@ -34,7 +34,7 @@ fn decorate(mut r: Client, k: Key) -> Result<Client> {
     garden(&mut r)?;
     r.show_score(k);
     for point in [(4.35, 0.7, 0.), (8.1, 0.7, 0.), (22.95, 1.58, 0.)] {
-        r.pickup(k, point)?;
+        r.pickup(point)?;
     }
     let keeper = Key(2);
     r.game
@@ -316,7 +316,12 @@ fn same_orchard_from_public_parts() -> Result<()> {
         latch_core::level::movement(),
     ])?;
     let mut game = Game::from_simulation(Simulation::new(schedule, 0));
-    game.spawn(player, runner().at(Position::default())?)?;
+    game.spawn(
+        player,
+        runner()
+            .at(Position::default())?
+            .with(latch_runtime::Score::default()),
+    )?;
     let mut scene = Scene::new(64., 20., 18.)?;
     scene.follow(player);
     let mut built = decorate(Client::new(game, scene), player)?;

@@ -3,7 +3,7 @@ use crate::camera::{Camera, Frustum, Lighting};
 use glam::{DVec3, Mat3, Quat, Vec3};
 use latch_core::{
     character::{FallReturn, Motor},
-    ecs::Entity,
+    ecs::{Component, ComponentId, Entity},
     game::Axis,
     scheduler::Simulation,
     units::UNITS_PER_METRE,
@@ -163,6 +163,8 @@ pub struct Scene {
     pub supported_height: HeightRule,
     pub(crate) half: Vec3,
     items: Vec<Item>,
+    patterns: Vec<(ComponentId, Vec3, Shape)>,
+    repeated: Vec<Item>,
     follow: Option<Key>,
     target: Motion,
     centre: Motion,
@@ -172,7 +174,7 @@ pub struct Scene {
     swing: [f32; 2],
     sampled: Option<u64>,
     sampled_items: usize,
-    restores: u64,
+    world_id: Option<(u64, u64)>,
     teleports: Vec<Key>,
 }
 impl Scene {
@@ -191,6 +193,8 @@ impl Scene {
             supported_height: smooth_steps,
             half: size.as_vec3() * 0.5,
             items: vec![],
+            patterns: vec![],
+            repeated: vec![],
             follow: None,
             target: Motion::default(),
             centre: Motion::default(),
@@ -200,10 +204,49 @@ impl Scene {
             swing: [0.; 2],
             sampled: None,
             sampled_items: 0,
-            restores: 0,
+            world_id: None,
             teleports: vec![],
         })
     }
+    /// Draw a stationary shape for each live entity with this component.
+    /// The scene keeps the pattern across despawns and restores, never item keys.
+    pub fn repeat_static<T: Component>(
+        &mut self,
+        offset: Position,
+        shape: Shape,
+    ) -> Result<(), InvalidSize> {
+        self.add(None, offset, shape)?;
+        let item = self.items.pop().unwrap();
+        self.patterns.push((T::id(), item.offset, shape));
+        self.sampled = None;
+        Ok(())
+    }
+    fn capture_patterns(&mut self, state: &Simulation) {
+        self.repeated.clear();
+        let world = state.world();
+        for &(component, offset, shape) in &self.patterns {
+            for &id in world.archetypes_with(component) {
+                let storage = world.storage(id).unwrap();
+                let Ok(positions) = storage.column(Position::id()) else {
+                    continue;
+                };
+                for page in 0..positions.page_count() {
+                    for &position in positions
+                        .slice_read_typed::<Position>(positions.page_range(page))
+                        .unwrap()
+                    {
+                        self.repeated.push(Item {
+                            key: None,
+                            offset: xyz(position).as_vec3() + offset,
+                            shape,
+                            motion: Motion::default(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
     pub fn followed(&self) -> Option<Key> {
         self.follow
     }
@@ -254,12 +297,15 @@ impl Scene {
     pub fn capture(&mut self, state: &Simulation) {
         self.hud.refresh(state);
         let tick = state.tick_number();
-        if self.restores != state.restore_count() {
-            self.restores = state.restore_count();
+        if self.world_id != Some(state.local_world_id()) {
+            self.world_id = Some(state.local_world_id());
             self.teleports.clear();
             self.sampled = None;
         }
         let same_tick = self.sampled == Some(tick);
+        if !same_tick {
+            self.capture_patterns(state);
+        }
         let start = if same_tick { self.sampled_items } else { 0 };
         let reset = self.sampled.is_none();
         self.sampled_items = self.items.len();
@@ -356,7 +402,7 @@ impl Scene {
         let yaw = self.angles[0] + (self.angles[1] - self.angles[0]) * alpha;
         let facing = Quat::from_rotation_y(yaw);
         let swing = self.swing[0] + (self.swing[1] - self.swing[0]) * alpha;
-        for item in &self.items {
+        for item in self.items.iter().chain(&self.repeated) {
             if item.key.is_some() && item.motion.entity.is_none() {
                 continue;
             }

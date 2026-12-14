@@ -405,7 +405,13 @@ impl Simulation {
             let system = &mut schedule.systems[index];
             prepare_world_system(world, system, swaps);
             if let SystemCode::World(f) = &mut system.code {
-                f(world, ghosts, info).map_err(|source| SimError::System {
+                let mut output = super::WorldOutput {
+                    tick: info.tick,
+                    system: index,
+                    commands: commands.get_mut().unwrap(),
+                    events: pending.get_mut().unwrap(),
+                };
+                f(world, ghosts, info, &mut output).map_err(|source| SimError::System {
                     name: system.name.clone(),
                     source,
                 })?;
