@@ -20,6 +20,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+In a windowed game import the types from `latch_runtime` and use `room.game` for the same calls. The room's existing free walker writes position directly and has no collider. For a solid character, spawn a body, attach the artwork to its key and drive its velocity.
+
 Positions are centres. Box sizes are full lengths in metres. Add `.rotated([0., 0., 25.])?` to the box for a 25° ramp. The three angles apply around world X, Y and Z in that order. Capsule dimensions are radius and total height, including the rounded ends. Y is up.
 
 ## Controller contract

@@ -495,6 +495,7 @@ impl ComponentColumn {
         range: Range<usize>,
     ) -> Result<&mut [T], ColumnError> {
         assert_eq!(self.plan.component_id, T::id());
+        self.revision.take();
         self.validate_typed::<T>()?;
         let (page, local) = self.localize_range(range)?;
         let bytes = self.cur_pages[page].slice_bytes_mut(local.start, local.len());

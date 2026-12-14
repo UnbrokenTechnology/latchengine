@@ -12,7 +12,7 @@ pub use winit::keyboard::KeyCode;
 
 use anyhow::ensure;
 pub use anyhow::Result;
-pub use latch_core::{game::Axis, Game, Key, Position, Velocity};
+pub use latch_core::{game::Axis, Body, Game, Ground, Key, LevelBox, Position, Velocity};
 pub use latch_render::camera::{Camera, Lighting};
 pub use latch_render::scene::{Scene, Shape};
 use preview::Preview;
@@ -78,7 +78,7 @@ impl Room {
                 }
                 Ok(())
             });
-        let schedule = Schedule::build(vec![latch_core::game::movement(), walk])?;
+        let schedule = Schedule::build(vec![latch_core::level::movement(), walk])?;
         Ok(Self {
             game: Game::from_simulation(Simulation::new(schedule, 0)),
             scene,
