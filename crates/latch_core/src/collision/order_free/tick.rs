@@ -5,7 +5,7 @@ use super::gather::{gather_bodies, gather_links};
 use super::link_groups::LinkGroups;
 use super::relations::Relations;
 use super::solver::{solve, Scene};
-use super::wake::find_woken;
+use super::wake::{find_woken, Wake};
 use crate::collision::grain_writeback::write_back;
 use crate::collision::{BoxWalls, GrainComponents, GrainMotion, ResolverConfig, ResolverError, ResolverStats, SphereParams};
 use crate::ecs::World;
@@ -72,7 +72,7 @@ fn solve_related(scene: Scene, owned: usize, config: &ResolverConfig) -> (Vec<Gr
         grains: owned,
         contacts: relations.pair_count(),
         asleep: solved.iter().filter(|m| crate::collision::rest_state::is_asleep(m.rest, &params.sleep)).count(),
-        woken: woken[..owned].iter().filter(|&&w| w).count(),
+        woken: woken[..owned].iter().filter(|&&w| w != Wake::None).count(),
         ..ResolverStats::default()
     };
     (solved, stats)

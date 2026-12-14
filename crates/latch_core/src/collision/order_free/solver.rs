@@ -6,6 +6,7 @@ use super::light_body::{is_light_for, Heavier, Light, Press};
 use super::link_groups::LinkGroups;
 use super::pair_push::{together, PairState, Side, Wish};
 use super::relations::{reach, Relations};
+use super::wake::Wake;
 use crate::collision::grain_envelope::keep_in_envelope;
 use crate::collision::region_solve::contact_model;
 use crate::collision::rest_state::next_rest;
@@ -348,13 +349,13 @@ fn inside_walls(body: &Body, offset: Fixed3) -> Fixed3 {
 }
 
 impl Solved {
-    /// Body `i` at the end of the tick. `woken`: a sleeping body that wakes
-    /// next tick (it stays where it is this tick).
-    pub fn finish(&self, i: usize, scene: Scene, woken: bool) -> GrainMotion {
+    /// Body `i` at the end of the tick. A dormant body woken here stays
+    /// where it is until the next tick.
+    pub fn finish(&self, i: usize, scene: Scene, woken: Wake) -> GrainMotion {
         let Scene { bodies, params, .. } = scene;
         let (body, state) = (&bodies[i], &self.last[i]);
         if body.asleep && !state.struck {
-            let rest = if woken { REST_WOKEN } else { body.motion.rest };
+            let rest = woken.rest(body.motion.rest);
             return GrainMotion { pos: body.motion.pos, vel: [0; 3], rest };
         }
         let moved = state.end;
@@ -396,11 +397,12 @@ impl Solved {
         })
     }
 
-    /// Body `i` moved enough to wake sleeping bodies it is related to (from
-    /// before the last pass, for the same reason as above).
-    pub fn disturbs(&self, i: usize, body: &Body, params: &SphereParams) -> bool {
+    /// Body `i` moved enough to disturb sleepers. Use the displacement
+    /// before the last pass to leave one hop for the wake itself.
+    pub fn disturbing_step(&self, i: usize, body: &Body, params: &SphereParams) -> Option<[f32; 3]> {
         let state = &self.before_last[i];
-        (!body.asleep || state.struck) && largest(state.end) > i64::from(params.sleep.wake_speed) << 8
+        ((!body.asleep || state.struck) && largest(state.end) > i64::from(params.sleep.wake_speed) << 8)
+            .then(|| to_f32(state.end))
     }
 }
 
