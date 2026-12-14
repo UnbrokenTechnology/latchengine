@@ -1,21 +1,21 @@
 # Latch Engine
 
-Latch is a Rust game engine in development. Start with a moving player and replay the same inputs with or without a display.
+Latch is a Rust game engine in development. Start with a player you can control and replay inputs with or without a display.
 
 [Getting started](GETTING_STARTED.md) · [Principles for engine changes](docs/principles.md)
 
 ## Run the first room
 
-Install current stable Rust and a native C toolchain. From the checkout root, run `cargo run`. A small robot crosses a station and turns on recorded ticks. The camera follows it to both ends of the room. Close the window to exit.
+Install current stable Rust and a native C toolchain. On Linux, also install pkg-config and the libudev development package. From the checkout root, run `cargo run`. The robot starts idle. Walk with Left/Right, the physical A/D keys, the left stick or the D-pad. The camera follows to both ends of the room. Jump input is recorded but has no effect yet. Close the window to exit.
 
 ```sh
-cargo run -- --headless       # Run 1,000 ticks without a display
+cargo run -- --headless       # Play the original recording without a display
 cargo run -- --verify         # Compare each tick with the desktop window
 cargo test --workspace
 cargo build --workspace --examples
 ```
 
-The [game host](crates/latch_core/src/game.rs) runs the [scheduler](docs/system-scheduler.md) at exactly 16 ms per tick. Build a room in metres with [coloured shapes and a following camera](GETTING_STARTED.md#make-your-own-player). Input devices, jumping, online play, packaging and hot reload are future work. The [architecture](docs/architecture.md) describes the broader design.
+The [game host](crates/latch_core/src/game.rs) runs the [scheduler](docs/system-scheduler.md) at exactly 16 ms per tick. Build a room in metres with [coloured shapes and a following camera](GETTING_STARTED.md#make-your-own-player). Jump physics, online play, packaging and hot reload are future work. The [architecture](docs/architecture.md) describes the broader design.
 
 ## License
 

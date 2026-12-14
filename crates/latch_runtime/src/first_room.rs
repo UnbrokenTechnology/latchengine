@@ -24,6 +24,20 @@ pub fn room() -> Result<Room> {
     room.game
         .inputs_at(TICKS as u64)?
         .set(player, Velocity::default());
+    face(&mut room, player)?;
+    Ok(room)
+}
+
+#[allow(dead_code)] // The offscreen example uses only the recording.
+pub fn playable() -> Result<Room> {
+    let mut room = Room::new(12., 4.5)?;
+    station(&mut room)?;
+    let player = room.walking_player(0x60f4cb)?;
+    face(&mut room, player)?;
+    Ok(room)
+}
+
+fn face(room: &mut Room, player: Key) -> Result<()> {
     for (x, y, radius, colour) in [
         (0., 0.045, 0.218, 0x14314a),
         (-0.078, 0.065, 0.036, 0xfff4c5),
@@ -36,7 +50,7 @@ pub fn room() -> Result<Room> {
             Shape::Circle { radius, colour },
         )?;
     }
-    Ok(room)
+    Ok(())
 }
 
 fn station(r: &mut Room) -> Result<()> {

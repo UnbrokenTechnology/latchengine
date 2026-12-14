@@ -1,12 +1,12 @@
 # Start a game with Latch
 
-Use current stable Rust with Cargo and a C toolchain for native dependencies. On macOS, install the Xcode command line tools. On Windows, use the MSVC Rust toolchain with C++ build tools. The desktop preview needs a display and a wgpu adapter. You can run the simulation headless.
+Use current stable Rust with Cargo and a C toolchain for native dependencies. On macOS, install the Xcode command line tools. On Debian or Ubuntu, install `pkg-config` and `libudev-dev` for gamepads. On Windows, use the MSVC Rust toolchain with C++ build tools. The desktop preview needs a display and a wgpu adapter. You can run the simulation headless.
 
 ## Try the first room
 
-From the repository root, run `cargo run`. The player starts in the center, moves right and reverses after 100 ticks. Its motion comes from a short input recording. Close the window to exit.
+From the repository root, run `cargo run`. The robot starts idle. Walk with Left/Right, the physical A/D positions, the D-pad or the left stick. Connect a pad at any time. Losing focus releases all controls. Space, the W position, Up and the south button send Jump. Jump has no effect on movement yet. Close the window to exit.
 
-- `cargo run -- --headless` prints player positions, 16 seconds of simulated time and tick costs. It runs as fast as the machine allows.
+- `cargo run -- --headless` plays the original recording and prints player positions, 16 seconds of simulated time and tick costs. It runs as fast as the machine allows.
 - `cargo run -- --verify` plays the same 1,000 ticks headless and in a window. Leave the window open until it closes automatically and reports that all hashes matched.
 - `cargo test --workspace` runs the tests. `cargo build --workspace --examples` builds every example.
 
@@ -15,23 +15,29 @@ From the repository root, run `cargo run`. The player starts in the center, move
 Create a sibling project with `cargo new ../my-room`. From that project, run `cargo add latch_runtime --path ../latchengine/crates/latch_runtime`. Substitute your checkout directory for `latchengine` if needed. Replace `src/main.rs` with this program and run `cargo run`.
 
 ```rust
-use latch_runtime::{Room, Velocity};
+use latch_runtime::Room;
 
 fn main() -> latch_runtime::Result<()> {
     let mut room = Room::new(12.0, 4.5)?;
     room.rectangle((0.0, -0.42), (12.0, 0.2), 0xffb566)?;
-    let walk = Velocity::metres_per_second(2.5, 0.0, 0.0)?;
-    let player = room.player(walk, 0x60f4cb)?;
-    room.game.inputs_at(100)?.set(player, Velocity::default());
+    room.walking_player(0x60f4cb)?;
     room.run()
 }
 ```
 
-The player starts at the centre, walks four metres to the right and stops. The floor is artwork. The room bounds constrain the camera only. Draw in order with `room.rectangle(centre, size, colour)` and `room.circle(centre, radius, colour)`. Use metres, positive y up and colours in `0xRRGGBB`. See [the station](crates/latch_runtime/src/first_room.rs) for artwork attached to a moving entity.
+The player walks at up to 2.5 metres per second and stops at the room edges. The floor is artwork. Draw in order with `room.rectangle(centre, size, colour)` and `room.circle(centre, radius, colour)`. Use metres, positive y up and colours in `0xRRGGBB`. See [the station](crates/latch_runtime/src/first_room.rs) for attached artwork and scripted movement with `room.player(velocity, colour)`.
 
-The camera follows the player within an 8 by 4.5 metre view, scaled down to fit smaller rooms. Extra space on the display becomes dark bars. The view interpolates velocity motion between ticks. A new entity or a position change inconsistent with its velocity snaps into place. Objects outside the view keep moving.
+The camera follows within an 8 by 4.5 metre view, scaled down to fit smaller rooms. Extra space becomes dark bars. Position changes interpolate between ticks, including corrections and large moves. New entities and restores snap. For a teleport, queue the new position with `room.game.input(player, destination)` and call `room.scene.mark_teleport(player)` before that tick. Only the position enters the simulation.
 
-Use `Position::metres` and `Velocity::metres_per_second` to check the range and round once to integer coordinates and displacement per tick. Halfway values round away from zero. Use `room.game.input(player, walk)` for the next tick. Each value stays in effect until replaced. For the same tick, entity and component, the last value wins.
+Use `Position::metres` and `Velocity::metres_per_second` for checked conversion to integer coordinates and displacement per tick. Halfway values round away from zero.
+
+## Bind and replay actions
+
+Import `Action`, `KeyCode` and `Button` from `latch_runtime`. Before running, use `room.controls.bind_key(Action::Jump, KeyCode::KeyJ);` or `room.controls.bind_button(Action::Jump, Button::East);`. Each replaces that action’s bindings on one device type. Key names refer to physical positions on a US keyboard.
+
+The left stick ignores the central 18% and scales the rest to full speed. Each tick carries four bytes of `Actions`. Read `move_x` (−127 to 127), `held`, `pressed` and `released`. A tap between ticks sets both edges on the next tick. Repeated transitions of the same kind within one tick share a bit.
+
+Use `let recording = room.run_recorded()?;` to keep the records in memory until the window closes. For a fresh copy of the same room, keep the key returned by `let player = room.walking_player(0x60f4cb)?;`. Queue each record with `room.game.inputs_at(tick)?.set(player, actions);` starting at tick zero. Queued records take priority over devices. Call `room.game.step()?` per tick without a display, or `room.replay_windowed(recording.len())?` for a bounded window replay.
 
 ## Drive the host yourself
 

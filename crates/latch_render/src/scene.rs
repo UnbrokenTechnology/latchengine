@@ -1,8 +1,6 @@
 //! Presentation only. Shapes and camera history never enter simulation hashes.
 use glam::DVec2;
-use latch_core::{
-    ecs::Entity, scheduler::Simulation, units::UNITS_PER_METRE, Key, Position, Velocity,
-};
+use latch_core::{ecs::Entity, scheduler::Simulation, units::UNITS_PER_METRE, Key, Position};
 
 /// Sizes are in metres. Colours are opaque sRGB 0xRRGGBB. Draw in insertion order.
 #[derive(Clone, Copy, Debug)]
@@ -42,7 +40,6 @@ fn xy(p: Position) -> DVec2 {
 #[derive(Default, Clone, Copy)]
 struct Motion {
     entity: Option<Entity>,
-    last: Position,
     previous: DVec2,
     current: DVec2,
 }
@@ -55,17 +52,10 @@ impl Motion {
         };
         let entity = state.local_entity(key);
         let next = xy(p);
-        // A direct position change (even a short warp) is not velocity motion.
-        // Compare integer endpoints to avoid guessing a speed threshold.
-        let continuous = !reset
-            && entity == self.entity
-            && state.get::<Velocity>(key).is_some_and(|v| {
-                self.last.x.saturating_add(v.x) == p.x && self.last.y.saturating_add(v.y) == p.y
-            });
+        let continuous = !reset && entity == self.entity;
         self.previous = if continuous { self.current } else { next };
         self.current = next;
         self.entity = entity;
-        self.last = p;
         !continuous
     }
 
@@ -92,6 +82,9 @@ pub struct Scene {
     target: Motion,
     camera: Motion,
     sampled: Option<u64>,
+    sampled_items: usize,
+    restores: u64,
+    teleports: Vec<Key>,
 }
 
 impl Scene {
@@ -107,13 +100,15 @@ impl Scene {
             target: Motion::default(),
             camera: Motion::default(),
             sampled: None,
+            sampled_items: 0,
+            restores: 0,
+            teleports: Vec::new(),
         })
     }
 
     pub fn follow(&mut self, key: Key) {
         self.follow = Some(key);
         self.target = Motion::default();
-        self.sampled = None;
     }
 
     pub fn place(&mut self, centre: Position, shape: Shape) -> Result<(), InvalidSize> {
@@ -144,30 +139,44 @@ impl Scene {
             half,
             colour_kind: [r, g, b, kind],
         });
-        if key.is_some() {
-            self.sampled = None;
-        }
         Ok(())
+    }
+
+    /// Snap this entity and its following camera on the next tick.
+    /// Mark the view separately from the simulation command that moves it.
+    pub fn mark_teleport(&mut self, key: Key) {
+        self.teleports.push(key);
     }
 
     /// Capture each completed tick, including intermediate catch-up steps.
     pub fn capture(&mut self, state: &Simulation) {
         let tick = state.tick_number();
-        if self.sampled == Some(tick) {
-            return;
+        if self.restores != state.restore_count() {
+            self.restores = state.restore_count();
+            self.teleports.clear();
+            self.sampled = None;
         }
-        let reset = self.sampled != tick.checked_sub(1) || self.sampled.is_none();
+        let same_tick = self.sampled == Some(tick);
+        let start = if same_tick { self.sampled_items } else { 0 };
+        let reset = self.sampled.is_none();
+        self.sampled_items = self.items.len();
         self.sampled = Some(tick);
-        for item in &mut self.items {
+        for item in &mut self.items[start..] {
             if let Some(key) = item.key {
-                item.motion.sample(state, key, reset);
+                item.motion
+                    .sample(state, key, reset || self.teleports.contains(&key));
             }
         }
-        if let Some(key) = self.follow {
-            let snap = self.target.sample(state, key, reset);
-            if self.target.entity.is_none() {
-                return;
-            }
+        let snap = self.follow.is_some_and(|key| {
+            (!same_tick || self.target.entity.is_none())
+                && self
+                    .target
+                    .sample(state, key, reset || self.teleports.contains(&key))
+        });
+        if !same_tick && !reset {
+            self.teleports.clear();
+        }
+        if self.target.entity.is_some() && (!same_tick || snap) {
             let limit = (self.bounds - self.half_view).max(DVec2::ZERO);
             let goal = self.target.current.clamp(-limit, limit);
             let old = self.camera.current;
@@ -222,7 +231,7 @@ mod tests {
     use latch_core::{
         ecs::EntityBuilder,
         scheduler::{Schedule, TickInputs},
-        Game,
+        Game, Velocity,
     };
 
     const DOT: Shape = Shape::Circle {
@@ -242,16 +251,70 @@ mod tests {
         scene.capture(game.simulation());
         game.step().unwrap();
         scene.capture(game.simulation());
+        scene.attach(key, Position::default(), DOT).unwrap();
         scene.capture(game.simulation());
         assert_eq!(scene.items[0].motion.at(0.5).x, 0.02);
         assert!((scene.camera.at(0.5).x - 0.004).abs() < 1e-10);
         for x in [5., -5.] {
+            scene.mark_teleport(key);
             game.input(key, Position::metres(x, 0., 0.).unwrap());
             game.step().unwrap();
             scene.capture(game.simulation());
             assert_eq!(scene.camera.at(0.).x, x.signum() * 2.);
             assert_eq!(scene.items[0].motion.at(0.).x, x + 0.04);
         }
+    }
+
+    #[test]
+    fn wall_corrections_slide_and_stop_without_snapping() {
+        let mut game = Game::new();
+        let key = Key(1);
+        let mut scene = Scene::new(12., 4.5).unwrap();
+        scene.attach(key, Position::default(), DOT).unwrap();
+        game.spawn_mover(key, Velocity::new(4000, 0, 0)).unwrap();
+        scene.capture(game.simulation());
+        // A wall limits x to 2 cm despite a requested 4 cm displacement.
+        for (y, mid_y) in [(0, 0.), (4000, 0.02), (8000, 0.06)] {
+            game.input(key, Position { x: -2000, y, z: 0 });
+            game.step().unwrap();
+            scene.capture(game.simulation());
+            assert_eq!(
+                scene.items[0].motion.at(0.5),
+                DVec2::new(if y == 0 { 0.01 } else { 0.02 }, mid_y)
+            );
+        }
+    }
+
+    #[test]
+    fn position_only_steps_short_teleport_and_same_tick_restore() {
+        let key = Key(42);
+        let mut scene = Scene::new(12., 4.5).unwrap();
+        let mut game = Game::new();
+        game.spawn(key, EntityBuilder::new().with(Position::default()))
+            .unwrap();
+        scene.attach(key, Position::default(), DOT).unwrap();
+        scene.capture(game.simulation());
+        for (i, x) in [1., 2., 3., 11.].into_iter().enumerate() {
+            game.inputs_at(i as u64)
+                .unwrap()
+                .set(key, Position::metres(x, 0., 0.).unwrap());
+        }
+        game.advance_with(std::time::Duration::from_millis(64), |_, state| {
+            scene.capture(state)
+        })
+        .unwrap();
+        assert_eq!(scene.items[0].motion.at(0.5).x, 7.);
+        let saved = game.simulation().save();
+        let hash = game.simulation().state_hash();
+        game.restore(&saved).unwrap();
+        scene.capture(game.simulation());
+        assert_eq!(scene.items[0].motion.at(0.).x, 11.);
+        assert_eq!(hash, game.simulation().state_hash());
+        game.input(key, Position::metres(11.03, 0., 0.).unwrap());
+        scene.mark_teleport(key);
+        game.step().unwrap();
+        scene.capture(game.simulation());
+        assert_eq!(scene.items[0].motion.at(0.).x, 11.03);
     }
 
     #[test]
