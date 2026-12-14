@@ -2,6 +2,8 @@
 
 A Rust-first, TypeScript-scripted, cross-platform game engine focused on fast dev iteration, deterministic simulation, and "works everywhere" shipping.
 
+[Principles for engine changes](docs/principles.md)
+
 ## Project Structure
 
 ```
