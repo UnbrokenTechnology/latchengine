@@ -1,0 +1,71 @@
+//! Static bounding volume tree. Use visit to query intersecting bounds.
+use super::geometry::{Bounds, Solid};
+
+struct Node {
+    bounds: Bounds,
+    end: usize,
+    leaf: Option<usize>,
+}
+#[derive(Default)]
+pub struct Index {
+    nodes: Vec<Node>,
+    boxes: Vec<Solid>,
+}
+impl Index {
+    /// Build once from solids with unique, stable IDs. An empty index is valid.
+    pub fn new(solids: impl IntoIterator<Item = Solid>) -> Self {
+        let mut boxes: Vec<_> = solids.into_iter().collect();
+        let mut nodes = Vec::new();
+        if !boxes.is_empty() {
+            build(&mut nodes, &mut boxes, 0);
+        }
+        Self { nodes, boxes }
+    }
+    pub fn visit(&self, area: Bounds, mut f: impl FnMut(&Solid)) {
+        let mut i = 0;
+        while i < self.nodes.len() {
+            let node = &self.nodes[i];
+            if !node.bounds.overlaps(area) {
+                i = node.end;
+                continue;
+            }
+            if let Some(leaf) = node.leaf {
+                f(&self.boxes[leaf]);
+            }
+            i += 1;
+        }
+    }
+}
+
+fn build(nodes: &mut Vec<Node>, boxes: &mut [Solid], start: usize) {
+    let bounds = boxes
+        .iter()
+        .map(|b| b.bounds)
+        .reduce(Bounds::include)
+        .unwrap();
+    let i = nodes.len();
+    nodes.push(Node {
+        bounds,
+        end: 0,
+        leaf: (boxes.len() == 1).then_some(start),
+    });
+    if boxes.len() > 1 {
+        let extent = bounds.hi - bounds.lo;
+        let axis = if extent.x >= extent.y.max(extent.z) {
+            0
+        } else if extent.y >= extent.z {
+            1
+        } else {
+            2
+        };
+        let midpoint = |b: &Solid| b.bounds.lo[axis] + b.bounds.hi[axis];
+        let mid = boxes.len() / 2;
+        boxes.select_nth_unstable_by(mid, |a, b| {
+            midpoint(a).total_cmp(&midpoint(b)).then(a.id.cmp(&b.id))
+        });
+        let (left, right) = boxes.split_at_mut(mid);
+        build(nodes, left, start);
+        build(nodes, right, start + mid);
+    }
+    nodes[i].end = nodes.len();
+}

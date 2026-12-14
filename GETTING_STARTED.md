@@ -94,6 +94,10 @@ Use deterministic AI callbacks that read the pre-tick simulation. Keep any evolv
 
 Use `cargo run -- --verify 30`, `60` or `144` to feed fixed frame durations to a real window. Use `cargo run --release --example intent_cost` for 10,000 AI actors.
 
+## Walk on a solid level
+
+See [solid levels](docs/solid-level.md) for boxes, ramps, spheres and upright capsules. Run `cargo run --release -p latch_core --example solid_level` to follow a character across two floor tiles, up a ramp and onto a lower platform without a window.
+
 ## Drive the host yourself
 
 Use `latch_core` directly for a display-free dependency. Call `game.step()?` for one tick or feed elapsed time once per frame to `game.advance(elapsed)?`. The first tick is zero. A local frame accepts up to 192 ms of total backlog, enough to recover a short hitch in three batches of four ticks. It runs at most four ticks and carries up to eight forward. Additional wall time counts as a pause. Tick IDs and queued inputs stay intact. A network client would need to resync with its authority after a long pause. The interpolation fraction stays between zero and one.

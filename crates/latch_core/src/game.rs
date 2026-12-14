@@ -101,9 +101,10 @@ impl Default for Game {
 }
 
 impl Game {
-    /// A deterministic local game with free movement and seed zero.
+    /// Free movers and solid level physics, with seed zero.
     pub fn new() -> Self {
-        let schedule = Schedule::build(vec![movement()]).expect("built-in movement schedule");
+        let schedule =
+            Schedule::build(vec![crate::level::movement()]).expect("built-in movement schedule");
         Self::from_simulation(Simulation::new(schedule, 0))
     }
 

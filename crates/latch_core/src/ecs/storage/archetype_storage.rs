@@ -11,7 +11,7 @@ use std::{
     ops::Range,
     ptr::{self, NonNull},
     slice,
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 use thiserror::Error;
 
@@ -283,6 +283,9 @@ pub enum StorageError {
 }
 
 pub struct ComponentColumn {
+    // A cache can hold this token while the current buffer is unchanged.
+    // Only watched columns allocate one. A restored column gets a new token.
+    revision: OnceLock<Arc<()>>,
     plan: ColumnPlan,
     rows_per_page: usize,
     stride: usize,
@@ -295,6 +298,10 @@ pub struct ComponentColumn {
 }
 
 impl ComponentColumn {
+    pub(crate) fn revision(&self) -> &Arc<()> {
+        self.revision.get_or_init(|| Arc::new(()))
+    }
+
     pub fn new(plan: ColumnPlan, rows_per_page: usize) -> Self {
         debug_assert!(rows_per_page.is_power_of_two());
         let stride = plan.meta.stride;
@@ -310,6 +317,7 @@ impl ComponentColumn {
             mask,
             cur_pages: Vec::new(),
             nxt_pages: Vec::new(),
+            revision: OnceLock::new(),
             len: 0,
         }
     }
@@ -366,6 +374,7 @@ impl ComponentColumn {
     }
 
     pub fn alloc_one(&mut self) -> usize {
+        self.revision.take();
         let page_idx = self.ensure_page_with_space();
         let local = self.cur_pages[page_idx].alloc_one();
         self.nxt_pages[page_idx].alloc_one();
@@ -375,6 +384,7 @@ impl ComponentColumn {
     }
 
     pub fn alloc_bulk(&mut self, mut count: usize) -> Vec<Range<usize>> {
+        self.revision.take();
         let mut spans = Vec::new();
         while count > 0 {
             let page_idx = self.ensure_page_with_space();
@@ -392,6 +402,7 @@ impl ComponentColumn {
     }
 
     pub fn write_cur_at(&mut self, gidx: usize, bytes: &[u8]) -> Result<(), ColumnError> {
+        self.revision.take();
         self.validate_stride(bytes.len())?;
         let (page_idx, local_idx) = self.global_to_local(gidx)?;
         self.cur_pages[page_idx].write_row(local_idx, bytes);
@@ -414,6 +425,7 @@ impl ComponentColumn {
     /// Write whole rows from `start` on into both buffers (rows must
     /// exist). For bulk restores: one copy per page, not per row.
     pub fn write_rows_both(&mut self, start: usize, bytes: &[u8]) -> Result<(), ColumnError> {
+        self.revision.take();
         if !bytes.len().is_multiple_of(self.stride) {
             return Err(ColumnError::StrideMismatch {
                 expected: self.stride,
@@ -483,6 +495,7 @@ impl ComponentColumn {
         range: Range<usize>,
     ) -> Result<&mut [T], ColumnError> {
         assert_eq!(self.plan.component_id, T::id());
+        self.revision.take();
         self.validate_typed::<T>()?;
         let (page, local) = self.localize_range(range)?;
         let bytes = self.cur_pages[page].slice_bytes_mut(local.start, local.len());
@@ -544,6 +557,7 @@ impl ComponentColumn {
     }
 
     pub fn swap_buffers(&mut self) {
+        self.revision.take();
         std::mem::swap(&mut self.cur_pages, &mut self.nxt_pages);
     }
 
@@ -686,6 +700,7 @@ impl ComponentColumn {
     }
 
     fn pop_last(&mut self) {
+        self.revision.take();
         if self.len == 0 {
             return;
         }
