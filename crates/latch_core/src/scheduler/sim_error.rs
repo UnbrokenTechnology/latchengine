@@ -1,5 +1,7 @@
 use super::{AccessError, Key, SystemError};
-use crate::ecs::{ColumnError, ComponentId, EntityBuilderError, StorageError, WorldError};
+use crate::ecs::{
+    ColumnError, ComponentId, EntityBuilderError, LayoutError, StorageError, WorldError,
+};
 use thiserror::Error;
 
 /// Why a simulation call failed. After a failed `tick` the state is part
@@ -16,6 +18,10 @@ pub enum SimError {
     Builder(#[from] EntityBuilderError),
     #[error(transparent)]
     Access(#[from] AccessError),
+    #[error(transparent)]
+    Layout(#[from] LayoutError),
+    #[error("snapshot is malformed: {reason}")]
+    BadSnapshot { reason: String },
     #[error("system '{name}' failed: {source}")]
     System { name: String, source: SystemError },
     #[error("an entity with key {key:?} already exists here")]
