@@ -48,7 +48,7 @@ impl GrainComponents for Sand {
     type Velocity = Vel;
 
     fn load(p: Pos, v: Vel) -> GrainMotion {
-        GrainMotion { pos: [p.x, p.y, p.z], vel: [v.x, v.y, v.z], rest: v.rest }
+        GrainMotion { pos: [p.x, p.y, p.z], vel: [v.x, v.y, v.z], rest: v.rest, frac: [0; 3] }
     }
 
     fn store(m: GrainMotion) -> (Pos, Vel) {

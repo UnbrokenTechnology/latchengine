@@ -89,7 +89,7 @@ fn start(scene: MixedScene, params: latch_core::collision::SphereParams, config:
     for b in &scene.balls {
         let [x, y, z] = b.vel;
         let rest = if b.key == Key(1) { 0 } else { params.sleep.ticks };
-        spawn!(world, b.key, Pos::at(b.pos), Vel { x, y, z, rest }, b.body);
+        spawn!(world, b.key, Pos::at(b.pos), Vel { x, y, z, rest, ..Vel::ZERO }, b.body);
     }
     let mut run = MixedRun::new(scene, params, config);
     run.world = world;

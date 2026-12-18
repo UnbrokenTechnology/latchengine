@@ -123,7 +123,7 @@ mod tests {
             sleep: SleepParams::OFF,
         };
         let body = |key, y| {
-            let motion = GrainMotion { pos: [0, y, 0], vel: [0; 3], rest: 0 };
+            let motion = GrainMotion { pos: [0, y, 0], vel: [0; 3], rest: 0, frac: [0; 3] };
             Body::new(key, motion, SphereBody { diameter: 2_000, mass: 1 }, false, &params)
         };
         let gravity = params.gravity.map(f32::from);
