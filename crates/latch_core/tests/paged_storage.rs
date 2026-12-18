@@ -837,8 +837,10 @@ fn random_spawn_despawn_churn_stays_consistent_every_tick() {
 
 // ---------------------------------------------------------------- determinism
 
-/// Every archetype's rows as (entity bits, Tag, Extra) in row order.
-fn layout_trace(world: &World) -> Vec<(ArchetypeId, Vec<(u64, u64, Option<u64>)>)> {
+/// Each archetype with its rows as (entity bits, Tag, Extra), in row order.
+type Trace = Vec<(ArchetypeId, Vec<(u64, u64, Option<u64>)>)>;
+
+fn layout_trace(world: &World) -> Trace {
     world
         .archetypes()
         .map(|(archetype, storage)| {
@@ -860,7 +862,7 @@ fn layout_trace(world: &World) -> Vec<(ArchetypeId, Vec<(u64, u64, Option<u64>)>
         .collect()
 }
 
-fn scripted_run(page_budget: PageBudget) -> Vec<Vec<(ArchetypeId, Vec<(u64, u64, Option<u64>)>)>> {
+fn scripted_run(page_budget: PageBudget) -> Vec<Trace> {
     let mut world = World::with_page_budget(page_budget);
     let mut model = Model::new();
     let mut rng = Lcg(0xDE7E_2219);

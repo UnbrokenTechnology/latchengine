@@ -227,7 +227,7 @@ fn archetype_moves_through_take_and_insert_keep_key_and_values() {
     for round in 0..4u64 {
         let keys: Vec<Key> = expected.keys().copied().collect();
         for (i, key) in keys.into_iter().enumerate() {
-            if (i as u64 + round) % 3 != 0 {
+            if !(i as u64 + round).is_multiple_of(3) {
                 continue;
             }
             let mut record = sim.take(key).unwrap();
