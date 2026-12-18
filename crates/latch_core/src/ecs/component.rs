@@ -15,6 +15,8 @@ use std::{
     sync::RwLock,
 };
 
+use super::layout::{check_layout, LayoutError};
+
 /// Unique identifier assigned to each registered component.
 pub type ComponentId = u32;
 
@@ -108,23 +110,20 @@ fn register_internal(
     meta: ComponentMeta,
     rust_type: Option<(TypeId, &'static str)>,
 ) -> ComponentHandle {
-    let ComponentMeta {
-        id,
-        size,
-        align,
-        stride,
-        ..
-    } = meta;
+    try_register_internal(meta, rust_type).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn try_register_internal(
+    meta: ComponentMeta,
+    rust_type: Option<(TypeId, &'static str)>,
+) -> Result<ComponentHandle, LayoutError> {
+    check_layout(&meta)?;
+    let id = meta.id;
     let name = meta.name.as_ref();
-    assert!(
-        align.is_power_of_two(),
-        "component alignment must be power-of-two"
-    );
-    assert!(stride >= size, "stride must be >= size");
-    assert!(
-        stride % align == 0,
-        "stride must be a multiple of alignment"
-    );
+    let refuse = |reason: String| LayoutError::BadLayout {
+        name: name.into(),
+        reason: reason.into(),
+    };
 
     let mut reg = registry_mut();
     if let Some(&old_id) = reg.by_name.get(name) {
@@ -142,21 +141,21 @@ fn register_internal(
         // A rejected registration must not poison the process-wide lock.
         drop(reg);
         if let Some(reason) = conflict {
-            panic!("component '{name}' {reason}");
+            return Err(refuse(format!("component '{name}' {reason}")));
         }
-        return meta.handle();
+        return Ok(meta.handle());
     }
     if let Some(existing) = reg.by_id.get(&id) {
         let first = existing.name.clone();
         drop(reg);
-        panic!("component id {id} conflicts between '{first}' and '{name}'; choose a unique name or explicit id");
+        return Err(refuse(format!("component id {id} conflicts between '{first}' and '{name}'; choose a unique name or explicit id")));
     }
     if let Some(info) = rust_type {
         reg.rust_types.insert(id, info);
     }
     reg.by_name.insert(meta.name.clone(), meta.id);
     reg.by_id.insert(meta.id, meta.clone());
-    meta.handle()
+    Ok(meta.handle())
 }
 
 /// Register a Rust-side component layout.
@@ -183,6 +182,32 @@ pub fn register_external_component_with_fields(
     register_component_with_id(name_id(name), name, size, align, stride, pod, fields)
 }
 
+/// Register a component described from outside Rust (a script, a tool, a
+/// save), returning an error instead of panicking when the layout is
+/// malformed (bad alignment, stride, fields out of bounds or overlapping)
+/// or conflicts with an earlier registration of the same name or id.
+pub fn try_register_external_component(
+    name: &str,
+    size: usize,
+    align: usize,
+    stride: usize,
+    fields: Vec<FieldMeta>,
+    pod: bool,
+) -> Result<ComponentHandle, LayoutError> {
+    try_register_internal(
+        ComponentMeta {
+            id: name_id(name),
+            name: name.into(),
+            size,
+            align,
+            stride,
+            pod,
+            fields: fields.into(),
+        },
+        None,
+    )
+}
+
 /// Register a Rust component with an explicit, stable component id.
 pub fn register_component_with_id(
     id: ComponentId,
@@ -205,6 +230,13 @@ pub fn register_component_with_id(
         },
         None,
     )
+}
+
+/// Run `f` on the registered metadata of `id` without cloning it.
+pub(crate) fn with_meta<R>(id: ComponentId, f: impl FnOnce(&ComponentMeta) -> R) -> Option<R> {
+    let lock = REGISTRY.get()?;
+    let reg = lock.read().ok()?;
+    reg.by_id.get(&id).map(f)
 }
 
 /// Retrieve metadata by id.

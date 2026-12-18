@@ -1,7 +1,7 @@
 use crate::ecs::{
     storage::{plan_archetype, ArchetypeStorage, PageBudget, PlanError, StorageError},
     ArchetypeId, ArchetypeLayout, Component, ComponentId, Entity, EntityBuilder,
-    EntityBuilderError, EntityId, EntityLoc, Generation, SystemDescriptor, SystemHandle,
+    EntityBuilderError, EntityId, EntityLoc, Generation, LayoutError, SystemDescriptor, SystemHandle,
     SystemRegistrationError, SystemRegistry,
 };
 use std::{
@@ -51,6 +51,8 @@ pub enum WorldError {
     Builder(#[from] EntityBuilderError),
     #[error(transparent)]
     Plan(#[from] PlanError),
+    #[error(transparent)]
+    Layout(#[from] LayoutError),
     #[error(transparent)]
     Storage(#[from] StorageError),
     #[error("entity {entity:?} refers to unknown index")]
@@ -156,6 +158,9 @@ impl World {
                 got: components.len(),
             });
         }
+        // Check every value before the world changes: a refused entity
+        // leaves no archetype, slot or row behind.
+        crate::ecs::check_values(layout.components().iter().copied().zip(components.iter().copied()))?;
         let archetype_id = layout.id();
         self.ensure_archetype_exists(layout)?;
         let (entity, entity_id) = self.allocate_entity()?;
@@ -197,6 +202,10 @@ impl World {
                 expected: layout.components().len(),
                 got: columns.len(),
             });
+        }
+        // Once per column, before any entity is allocated.
+        for (&component, bytes) in layout.components().iter().zip(columns) {
+            crate::ecs::raw_codec(component)?.check_column(rows, bytes)?;
         }
         if rows == 0 {
             return Ok(Vec::new());
