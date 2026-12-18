@@ -1,7 +1,7 @@
 //! Passes over all bodies, each reading only the pass before it.
 
 use super::body::Body;
-use super::fixed::{add, from_units, round_to_units, sub, to_f32, to_fixed, Fixed3};
+use super::fixed::{add, from_units, remainder, round_to_units, split, sub, to_f32, to_fixed, Fixed3};
 use super::light_body::{is_light_for, Heavier, Light, Press};
 use super::link_groups::LinkGroups;
 use super::pair_pass::{empty_presses, Found, PairTable, PassContext, PassMemory};
@@ -31,6 +31,9 @@ pub(crate) struct PassState {
     /// Displacement over the tick from the shifted start as its momentum
     /// wants it: this becomes its velocity.
     pub off: Fixed3,
+    /// Velocity the impact estimate took out of `off` when it rounded
+    /// towards zero. No pass reads it; `finish` adds it to what is stored.
+    pub kept: Fixed3,
     /// The part of `off` that comes from contacts between light and heavy
     /// bodies. It is worked out anew in every pass (see `light_body`).
     pressed: Fixed3,
@@ -526,7 +529,7 @@ impl Solved {
         let (body, state) = (&bodies[i], &self.last[i]);
         if body.asleep && !state.struck {
             let rest = woken.rest(body.motion.rest);
-            return GrainMotion { pos: body.motion.pos, vel: [0; 3], rest };
+            return GrainMotion { pos: body.motion.pos, vel: [0; 3], rest, frac: [0; 3] };
         }
         let moved = state.end;
         let pos = [0, 1, 2].map(|a| {
@@ -541,14 +544,21 @@ impl Solved {
         let rest = if state.struck { 0 } else { next_rest(body.motion.rest, self.is_at_rest(i, moved, scene), &params.sleep) };
         // A linked group falls asleep as a whole (see `LinkGroups::build`).
         if params.sleep.ticks > 0 && rest >= params.sleep.ticks && !state.struck && !body.linked {
-            return GrainMotion { pos, vel: [0; 3], rest };
+            return GrainMotion { pos, vel: [0; 3], rest, frac: [0; 3] };
         }
         let damping = if state.touched { params.linear_damping.to_f32() } else { 1.0 };
         // Only contacts lift a body out of something it stands on.
         let shift = if state.lifted { to_f32(state.shift) } else { [0.0; 3] };
         let carried = carried_velocity(shift, to_f32(state.off), params);
-        let vel = carried.map(|v| (v * damping).round().clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16);
-        GrainMotion { pos, vel, rest }
+        // What the last tick could not store and what the impact estimate
+        // set aside in this one are velocity like the rest: damped with it,
+        // added before rounding, and the new left-over stored. Per body and
+        // in whole 1/256 units, so no order or region split changes it.
+        let left = [0, 1, 2].map(|a| remainder(body.motion.vel[a], body.motion.frac[a]) + state.kept[a]);
+        let left = if damping == 1.0 { left } else { to_fixed(to_f32(left).map(|v| v * damping)) };
+        let total = add(to_fixed(carried.map(|v| v * damping)), left);
+        let stored = total.map(split);
+        GrainMotion { pos, vel: stored.map(|s| s.0), rest, frac: stored.map(|s| s.1) }
     }
 
     /// The body moved little and ends overlapping nothing by much. Other
@@ -645,7 +655,7 @@ mod tests {
             sleep: SleepParams::for_diameter(2_000),
         };
         let body = |key, x| {
-            let motion = GrainMotion { pos: [x, 0, 0], vel: [0; 3], rest: params.sleep.ticks - 1 };
+            let motion = GrainMotion { pos: [x, 0, 0], vel: [0; 3], rest: params.sleep.ticks - 1, frac: [0; 3] };
             Body::new(key, motion, SphereBody { diameter: 2_000, mass: 1 }, false, &params)
         };
         let bodies = [body(1, 0), body(2, 1_903)];
