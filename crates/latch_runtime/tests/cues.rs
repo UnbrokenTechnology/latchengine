@@ -90,7 +90,7 @@ fn fall_return_and_replaced_cues() -> Result<()> {
         Cue::pickup()
     });
     for _ in 0..30 {
-        c.advance(Duration::from_millis(16), |_, _| {})?;
+        c.advance(latch_core::time::TICK_DURATION, |_, _| {})?;
         let events = c.game.simulation().events();
         if !events.is_empty() {
             assert_eq!(events.len(), 2);
@@ -161,7 +161,7 @@ fn hard_landings_are_louder_than_small_drops() -> Result<()> {
         let c = &mut room.client;
         c.cues.output(log.clone());
         for _ in 0..70 {
-            c.advance(Duration::from_millis(16), |_, _| {})?;
+            c.advance(latch_core::time::TICK_DURATION, |_, _| {})?;
             if let Some(hit) = c
                 .game
                 .simulation()
@@ -308,13 +308,13 @@ fn other_players_are_heard_but_only_personal_and_broadcast_text_is_shown() -> Re
     client.show_score(first);
     client.show_score(other);
     client.pickup_worth((3., 0.9, 0.), 5)?;
-    client.advance(Duration::from_millis(16), |_, _| {})?;
+    client.advance(latch_core::time::TICK_DURATION, |_, _| {})?;
     assert_eq!(client.scene.hud.notice(), None);
     assert_eq!(client.scene.hud.labels[1].text(), "Player 2  5");
     let gains = log.0.borrow()[0].gains;
     assert!(gains[1] > gains[0]);
     client.pickup_worth((0., 0.9, 0.), 5)?;
-    client.advance(Duration::from_millis(16), |_, _| {})?;
+    client.advance(latch_core::time::TICK_DURATION, |_, _| {})?;
     assert_eq!(client.scene.hud.notice(), Some("+5"));
     client.cues.on::<Collected>(|pickup| {
         Cue::pickup()
@@ -322,7 +322,7 @@ fn other_players_are_heard_but_only_personal_and_broadcast_text_is_shown() -> Re
             .tell_everybody()
     });
     client.pickup_worth((3., 0.9, 0.), 2)?;
-    client.advance(Duration::from_millis(16), |_, _| {})?;
+    client.advance(latch_core::time::TICK_DURATION, |_, _| {})?;
     assert_eq!(client.scene.hud.notice(), Some("Won 2"));
     Ok(())
 }
@@ -335,7 +335,7 @@ fn view_contacts_use_the_same_rules_and_never_mutate_state() -> Result<()> {
     let client = &mut room.client;
     let log = Log::default();
     client.cues.output(log.clone());
-    client.advance(Duration::from_millis(16), |_, _| {})?;
+    client.advance(latch_core::time::TICK_DURATION, |_, _| {})?;
     let state = client.game.simulation();
     let hash = state.state_hash();
     client
@@ -446,7 +446,7 @@ fn walking_sounds_are_local_replaceable_and_quiet_during_rollback() -> Result<()
         let mut hashes = Vec::new();
         for _ in 0..ticks {
             let before = log.0.borrow().len();
-            client.advance(Duration::from_millis(16), |_, state| {
+            client.advance(latch_core::time::TICK_DURATION, |_, state| {
                 hashes.push(state.state_hash());
                 assert!(state
                     .events()

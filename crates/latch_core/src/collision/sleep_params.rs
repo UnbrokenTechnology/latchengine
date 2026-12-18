@@ -25,8 +25,8 @@ impl SleepParams {
     /// Never sleep.
     pub const OFF: Self = Self { ticks: 0, rest_speed: 0, rest_overlap: 0, wake_speed: 0 };
 
-    /// Defaults for grains of `diameter`: 30 ticks at rest (half a second
-    /// at 60 Hz), moving at most 1/50 of a diameter per tick and
+    /// Defaults for grains of `diameter`: 30 ticks at rest (0.48 s at the
+    /// 16 ms tick), moving at most 1/50 of a diameter per tick and
     /// overlapping by at most 1/20; woken by a neighbour moving more than
     /// 1/25 of a diameter per tick.
     pub fn for_diameter(diameter: i32) -> Self {

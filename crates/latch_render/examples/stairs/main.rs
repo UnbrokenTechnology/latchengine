@@ -7,7 +7,7 @@ use latch_core::{
 use latch_render::walking::{Event, Frame, Terrain, Travel, Walker};
 use std::{fmt::Write as _, fs, hint::black_box, time::Instant};
 mod measure;
-const DT: f64 = 0.016;
+const DT: f64 = latch_core::time::TICK_DURATION.as_secs_f64();
 
 #[derive(Clone, Copy)]
 struct Sample {
