@@ -487,3 +487,22 @@ fn disabling_impact_estimates_keeps_the_two_hops_needed_to_wake_a_squeezed_pair(
         assert_eq!(resolver.copy_distance(7_500, 1_500), passes.max(2) as u64 * 11_000);
     }
 }
+
+/// Issue #63. A slow push on 48 lights reaches the far heavy end only as
+/// a fraction of a unit of velocity per tick. Rounded to whole units, it
+/// is lost every tick, so the far end never takes the momentum. Whole
+/// unit drops of the near end lose more. Fails until #63 is fixed.
+#[test]
+#[ignore = "issue #63: momentum lost through a row longer than the impact reach"]
+fn a_slow_push_through_a_long_row_keeps_its_momentum() {
+    let mut run = impact("floor", 48, 1000, 300, 10);
+    let initial = run.momentum()[0];
+    for _ in 0..300 {
+        run.tick();
+    }
+    let lost = initial - run.momentum()[0];
+    // Half a unit for each heavy end and each light.
+    assert!(lost.abs() <= 0.5 * (2. * 1000. + 48.), "lost {lost} of {initial}");
+    assert!(run.state(99).1.x > 0, "far end {:?}", run.state(99));
+}
+
