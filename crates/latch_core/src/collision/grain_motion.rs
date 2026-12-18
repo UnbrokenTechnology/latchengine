@@ -4,9 +4,32 @@
 /// one grain. `rest` counts ticks at rest; at `SleepParams::ticks` the grain
 /// is asleep. It is motion state like velocity (store it with the velocity
 /// component, so it rolls back with it); games only need to keep it.
+///
+/// `frac` is the part of the velocity below one unit that `vel` cannot hold,
+/// in 1/256 units, so that a gain smaller than half a unit per tick adds up
+/// over ticks and is not rounded away each time. Only the order-free solver
+/// writes it; it is zero for a sleeping grain. It is motion state too: store
+/// it next to `vel`, copy it wherever `vel` goes, and set it to zero when the
+/// game sets a velocity itself. A game that does not store it (loads zero)
+/// forgets each tick's remainder, as before. A velocity component of three
+/// `i16`, the `u16` rest counter and these three bytes needs a fourth named
+/// byte: components are hashed and copied as bytes, so none may be padding.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct GrainMotion {
     pub pos: [i32; 3],
     pub vel: [i16; 3],
     pub rest: u16,
+    /// Encoded by the solver (see `order_free::fixed::split`): keep or zero it, nothing else.
+    pub frac: [i8; 3],
+}
+
+impl GrainMotion {
+    /// The velocity with its remainder, in 1/256 units per tick.
+    pub fn exact_velocity(&self) -> [i32; 3] {
+        [0, 1, 2].map(|a| {
+            // `+128` is stored as `-128` below a negative whole.
+            let left = if self.frac[a] == -128 && self.vel[a] < 0 { 128 } else { i32::from(self.frac[a]) };
+            i32::from(self.vel[a]) * 256 + left
+        })
+    }
 }

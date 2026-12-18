@@ -117,7 +117,7 @@ mod tests {
             let jitter = |seed: &mut u64| next(seed, 601) as i32 - 300;
             let pos = [i % 8 * 1_900 + 300, i / 64 * 2_000 + 1_500, i / 8 % 8 * 1_900 + 300];
             let pos = pos.map(|c| c + jitter(&mut seed));
-            start.push(GrainMotion { pos, vel: [next(&mut seed, 3_000) as i16, 0, 0], rest: 0 });
+            start.push(GrainMotion { pos, vel: [next(&mut seed, 3_000) as i16, 0, 0], rest: 0, frac: [0; 3] });
         }
         let (mut plain, mut shuffled) = (start.clone(), start);
         let links = LinkGroups::default();
