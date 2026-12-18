@@ -36,10 +36,18 @@ impl TickInputs {
     }
 
     fn bytes<T: Component + Copy>(value: T) -> Box<[u8]> {
+        debug_assert!(
+            crate::ecs::padding_bytes(&crate::ecs::meta_of(T::id()).expect("registered")) == 0,
+            "input component {} has padding",
+            T::NAME
+        );
         let bytes = {
-            // SAFETY: `value` is a live `T`; components are plain data, so
-            // viewing its bytes is valid. Padding bytes of `T` would be
-            // copied as they are, so input types should have none.
+            // SAFETY: `value` is a live `T` of `size_of::<T>()` bytes,
+            // borrowed for the slice's whole life. Reading them as `u8` is
+            // defined only if `T` has no padding (padding is uninitialised).
+            // `T: Copy` rules out owned resources; padding is checked below
+            // in debug builds against declared fields, and an input type
+            // must declare none (see `ecs::layout`).
             unsafe {
                 slice::from_raw_parts(ptr::from_ref(&value).cast::<u8>(), mem::size_of::<T>())
             }
