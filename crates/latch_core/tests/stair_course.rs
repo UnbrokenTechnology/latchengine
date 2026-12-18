@@ -10,6 +10,7 @@ fn support(b: Body) -> Option<u64> {
     b.tread()
 }
 const SCALE: f64 = 100000.;
+const TICK_SECS: f64 = latch_core::time::TICK_DURATION.as_secs_f64();
 fn slab(a: f64, b: f64, y: f64, z: f64, w: f64) -> LevelBox {
     LevelBox::metres([(a + b) * 0.5, y - 0.02, z], [b - a, 0.04, w]).unwrap()
 }
@@ -197,10 +198,10 @@ fn route(c: &Course, mode: &str, speed: f64) -> (Position, Vec<Velocity>) {
     for (i, p) in points.windows(2).enumerate() {
         let dx = p[1][0] - p[0][0];
         let dz = p[1][1] - p[0][1];
-        let n = (dx.hypot(dz) / (speed * 0.016)).ceil() as i32;
+        let n = (dx.hypot(dz) / (speed * TICK_SECS)).ceil() as i32;
         // Keep the requested speed until the final partial tick of each leg.
         let coord = |d: f64, j: i32| {
-            (d * SCALE * (speed * 0.016 * j as f64 / dx.hypot(dz)).min(1.)).round() as i32
+            (d * SCALE * (speed * TICK_SECS * j as f64 / dx.hypot(dz)).min(1.)).round() as i32
         };
         if i == 1 && ["stop", "turn", "jump"].contains(&mode) {
             commands.extend([Velocity::default(); 32]);

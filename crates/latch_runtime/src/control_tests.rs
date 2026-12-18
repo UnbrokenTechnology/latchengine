@@ -124,7 +124,7 @@ fn live_intents_replay_at_every_display_rate() -> crate::Result<()> {
             800 => room.devices.controls(0).focus(false),
             _ => {}
         }
-        room.advance(Duration::from_millis(16), |_, s| {
+        room.advance(latch_core::time::TICK_DURATION, |_, s| {
             records.push(s.get::<Locomotion>(player).unwrap());
             hashes.push(s.state_hash());
         })?;
@@ -163,12 +163,12 @@ fn camera_relative_input_is_world_space_and_speed_is_bounded() -> crate::Result<
     let (mut room, k) = fixed_speed_fixture(5.)?;
     room.scene.camera.orbit(90., 0.);
     room.devices.controls(0).key(KeyCode::KeyW, true);
-    room.advance(std::time::Duration::from_millis(16), |_, _| {})?;
+    room.advance(latch_core::time::TICK_DURATION, |_, _| {})?;
     let a = room.game.get::<Locomotion>(k).unwrap();
     assert_eq!((a.move_x, a.move_z), (-127, 0));
     assert_eq!(a.jump, crate::Jump::NONE);
     room.devices.controls(0).key(KeyCode::KeyD, true);
-    room.advance(std::time::Duration::from_millis(16), |_, _| {})?;
+    room.advance(latch_core::time::TICK_DURATION, |_, _| {})?;
     let p = room.game.get::<crate::Position>(k).unwrap();
     let d = (p.x + 4000).pow(2) + p.z.pow(2);
     assert!((3998 * 3998..=4000 * 4000).contains(&d));
