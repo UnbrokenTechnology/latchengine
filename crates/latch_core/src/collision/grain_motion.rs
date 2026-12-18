@@ -11,7 +11,9 @@
 /// writes it; it is zero for a sleeping grain. It is motion state too: store
 /// it next to `vel`, copy it wherever `vel` goes, and set it to zero when the
 /// game sets a velocity itself. A game that does not store it (loads zero)
-/// gets the old behaviour: each tick's remainder is forgotten.
+/// forgets each tick's remainder, as before. A velocity component of three
+/// `i16`, the `u16` rest counter and these three bytes needs a fourth named
+/// byte: components are hashed and copied as bytes, so none may be padding.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct GrainMotion {
     pub pos: [i32; 3],
