@@ -1,8 +1,8 @@
 use crate::ecs::{
     storage::{plan_archetype, ArchetypeStorage, PageBudget, PlanError, StorageError},
     ArchetypeId, ArchetypeLayout, Component, ComponentId, Entity, EntityBuilder,
-    EntityBuilderError, EntityId, EntityLoc, Generation, LayoutError, SystemDescriptor, SystemHandle,
-    SystemRegistrationError, SystemRegistry,
+    EntityBuilderError, EntityId, EntityLoc, Generation, LayoutError, SystemDescriptor,
+    SystemHandle, SystemRegistrationError, SystemRegistry,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -160,7 +160,13 @@ impl World {
         }
         // Check every value before the world changes: a refused entity
         // leaves no archetype, slot or row behind.
-        crate::ecs::check_values(layout.components().iter().copied().zip(components.iter().copied()))?;
+        crate::ecs::check_values(
+            layout
+                .components()
+                .iter()
+                .copied()
+                .zip(components.iter().copied()),
+        )?;
         let archetype_id = layout.id();
         self.ensure_archetype_exists(layout)?;
         let (entity, entity_id) = self.allocate_entity()?;

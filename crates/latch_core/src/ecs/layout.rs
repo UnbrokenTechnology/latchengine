@@ -144,7 +144,10 @@ pub(crate) fn check_layout(meta: &ComponentMeta) -> Result<(), LayoutError> {
             )));
         }
         if field.offset < end {
-            return Err(bad(format!("field '{}' overlaps the one before it", field.name)));
+            return Err(bad(format!(
+                "field '{}' overlaps the one before it",
+                field.name
+            )));
         }
         end = field.offset + field.size;
     }
