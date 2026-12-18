@@ -76,6 +76,8 @@ mod tests {
         for total in -70_000..=70_000_i64 {
             let (vel, frac) = split(total);
             assert_eq!(i64::from(vel) * 256 + remainder(vel, frac), total);
+            let motion = crate::collision::GrainMotion { vel: [vel, 0, 0], frac: [frac, 0, 0], ..Default::default() };
+            assert_eq!(i64::from(motion.exact_velocity()[0]), total);
             assert_eq!(i64::from(vel), round_to_units(total));
             let (mirrored, other) = split(-total);
             assert_eq!((mirrored, remainder(mirrored, other)), (-vel, -remainder(vel, frac)));

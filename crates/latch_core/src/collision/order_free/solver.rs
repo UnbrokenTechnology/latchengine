@@ -711,7 +711,7 @@ mod tests {
                     let at = if i % 16 == 15 { i - 1 } else { i };
                     let pos = [at % 8 * 1_800 + 500, at / 64 * 2_000 + 2_000, at / 8 % 8 * 1_800 + 500];
                     let pos = if at == i { pos.map(|c| c + jitter(500)) } else { pos };
-                    GrainMotion { pos, vel: [jitter(600) as i16, 0, jitter(600) as i16], rest: 0 }
+                    GrainMotion { pos, vel: [jitter(600) as i16, 0, jitter(600) as i16], rest: 0, frac: [0; 3] }
                 })
                 .collect();
             let links = LinkGroups::default();
@@ -770,7 +770,7 @@ mod tests {
             .map(|i| {
                 let mut jitter = |span: usize| next(&mut seed, span) as i32 - span as i32 / 2;
                 let pos = [i % 8 * 1_800 + 500, i / 64 * 2_000 + 2_000, i / 8 % 8 * 1_800 + 500].map(|c| c + jitter(500));
-                GrainMotion { pos, vel: [jitter(600) as i16, 0, jitter(600) as i16], rest: 0 }
+                GrainMotion { pos, vel: [jitter(600) as i16, 0, jitter(600) as i16], rest: 0, frac: [0; 3] }
             })
             .collect();
         let links = LinkGroups::default();
@@ -801,5 +801,55 @@ mod tests {
             grains = (0..bodies.len()).map(|i| fresh.finish(i, scene, Wake::None)).collect();
         }
         assert!(acted > 5_000, "only {acted} bodies were pushed");
+    }
+
+    fn alone(motion: GrainMotion, params: &SphereParams, off: [f32; 3], kept: [f32; 3]) -> GrainMotion {
+        let bodies = [Body::new(1, motion, SphereBody { diameter: 2_000, mass: 1 }, false, params)];
+        let links = LinkGroups::default();
+        let relations = Relations::find(&bodies, &links, 500);
+        let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params };
+        let last = PassState { end: to_fixed(off), off: to_fixed(off), kept: to_fixed(kept), touched: true, ..PassState::default() };
+        Solved { last: vec![last], before_last: vec![PassState::default()] }.finish(0, scene, Wake::None)
+    }
+
+    fn space(linear_damping: crate::Fraction, sleep: SleepParams) -> SphereParams {
+        SphereParams { diameter: 2_000, walls: BoxWalls::OPEN, gravity: [0; 3], contact_margin: 500, linear_damping, tangent_friction: crate::Fraction::new(0.0), sleep }
+    }
+
+    #[test]
+    fn gains_below_half_a_unit_add_up_over_ticks() {
+        let params = space(crate::Fraction::new(1.0), SleepParams::OFF);
+        let mut motion = GrainMotion::default();
+        let mut speeds = Vec::new();
+        for _ in 0..8 {
+            // Each tick the passes leave its whole velocity plus 5/16 and
+            // the estimate set 1/16 aside, towards -z as towards +x.
+            let off = [f32::from(motion.vel[0]) + 0.3125, 0.0, f32::from(motion.vel[2]) - 0.3125];
+            motion = alone(motion, &params, off, [0.0625, 0.0, -0.0625]);
+            speeds.push(motion.vel[0]);
+            assert_eq!(motion.vel[2], -motion.vel[0]);
+            assert_eq!(motion.exact_velocity()[2], -motion.exact_velocity()[0]);
+        }
+        // 3/8 a tick: 0.375, 0.75, 1.125, 1.5, 1.875, 2.25, 2.625, 3.
+        assert_eq!(speeds, [0, 1, 1, 2, 2, 2, 3, 3]);
+        assert_eq!(motion.exact_velocity(), [768, 0, -768]);
+    }
+
+    #[test]
+    fn damping_slows_the_remainder_too() {
+        let params = space(crate::Fraction::new(0.5), SleepParams::OFF);
+        let motion = GrainMotion { vel: [1, 0, 0], frac: [64, 0, 0], ..GrainMotion::default() };
+        // (1 + 1/4 + 1/4 set aside) halved.
+        assert_eq!(alone(motion, &params, [1.0, 0.0, 0.0], [0.25, 0.0, 0.0]).exact_velocity(), [192, 0, 0]);
+    }
+
+    #[test]
+    fn a_body_that_falls_asleep_or_sleeps_keeps_no_remainder() {
+        let params = space(crate::Fraction::new(1.0), SleepParams::for_diameter(2_000));
+        let dozing = GrainMotion { rest: params.sleep.ticks - 1, frac: [100, -128, 7], ..GrainMotion::default() };
+        let slept = alone(dozing, &params, [0.0; 3], [0.25, 0.0, 0.0]);
+        assert_eq!((slept.rest, slept.vel, slept.frac), (params.sleep.ticks, [0; 3], [0; 3]));
+        let asleep = GrainMotion { frac: [100, -128, 7], ..slept };
+        assert_eq!(alone(asleep, &params, [0.0; 3], [0.25, 0.0, 0.0]), slept);
     }
 }
