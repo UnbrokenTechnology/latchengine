@@ -20,3 +20,14 @@ pub struct GrainMotion {
     /// Encoded by the solver (see `order_free::fixed::split`): keep or zero it, nothing else.
     pub frac: [i8; 3],
 }
+
+impl GrainMotion {
+    /// The velocity with its remainder, in 1/256 units per tick.
+    pub fn exact_velocity(&self) -> [i32; 3] {
+        [0, 1, 2].map(|a| {
+            // `+128` is stored as `-128` below a negative whole.
+            let left = if self.frac[a] == -128 && self.vel[a] < 0 { 128 } else { i32::from(self.frac[a]) };
+            i32::from(self.vel[a]) * 256 + left
+        })
+    }
+}

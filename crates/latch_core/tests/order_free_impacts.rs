@@ -493,7 +493,7 @@ fn disabling_impact_estimates_keeps_the_two_hops_needed_to_wake_a_squeezed_pair(
 /// is lost every tick, so the far end never takes the momentum. Whole
 /// unit drops of the near end lose more. Fails until #63 is fixed.
 #[test]
-#[ignore = "issue #63: momentum lost through a row longer than the impact reach"]
+#[ignore = "issue #63: with the velocity remainder 2,220 is still lost, all of it against the bodies still asleep"]
 fn a_slow_push_through_a_long_row_keeps_its_momentum() {
     let mut run = impact("floor", 48, 1000, 300, 10);
     let initial = run.momentum()[0];
@@ -506,3 +506,73 @@ fn a_slow_push_through_a_long_row_keeps_its_momentum() {
     assert!(run.state(99).1.x > 0, "far end {:?}", run.state(99));
 }
 
+
+/// The same run with nothing asleep at the start.
+fn awake(run: MixedRun) -> MixedRun {
+    let params = *run.resolver.params();
+    let mut world = World::new();
+    for b in &run.scene.balls {
+        let [x, y, z] = b.vel;
+        spawn!(world, b.key, Pos::at(b.pos), Vel { x, y, z, ..Vel::ZERO }, b.body);
+    }
+    let mut awake = MixedRun::new(run.scene, params, order_free(10));
+    awake.world = world;
+    awake
+}
+
+// Issue #63. Without the velocity remainder this lost 22,545: gains below
+// half a unit a tick were rounded away at both heavy ends, and the impact
+// estimate dropped what it rounded towards zero.
+#[test]
+fn a_slow_push_through_a_long_awake_row_keeps_its_momentum() {
+    let mut run = awake(impact("floor", 48, 1000, 300, 10));
+    let initial = run.momentum()[0];
+    for _ in 0..300 {
+        run.tick();
+    }
+    let lost = initial - run.momentum()[0];
+    // Half a unit for each heavy end and each light.
+    assert!(lost.abs() <= 0.5 * (2. * 1000. + 48.), "lost {lost} of {initial}");
+    assert!(run.state(99).1.x > 0, "far end {:?}", run.state(99));
+}
+
+/// Mass times squared speed over all bodies: (as stored, with remainders).
+fn energies(run: &MixedRun) -> (f64, f64) {
+    use latch_core::collision::GrainComponents;
+    let states = run.states();
+    let (mut stored, mut exact) = (0., 0.);
+    for b in &run.scene.balls {
+        let (p, v) = states[&b.key];
+        let square = |v: [f64; 3]| v.iter().map(|c| c * c).sum::<f64>();
+        stored += f64::from(b.body.mass) * square([v.x, v.y, v.z].map(f64::from));
+        exact += f64::from(b.body.mass) * square(common::sand_scene::Sand::load(p, v).exact_velocity().map(|c| f64::from(c) / 256.));
+    }
+    (stored, exact)
+}
+
+// The impact estimate rounds a group towards zero when storing it would
+// add energy, and the remainder gives back later what that took out.
+// Giving it back must not add energy either: over 1,000 ticks the energy
+// with remainders never rises (measured: by 0.0013% of the start once, in
+// the spaced row), and what is stored never exceeds the start.
+#[test]
+fn keeping_remainders_adds_no_energy_over_a_long_push() {
+    let runs = [
+        ("asleep", impact("floor", 48, 1000, 300, 10)),
+        ("awake", awake(impact("floor", 48, 1000, 300, 10))),
+        ("fast", impact("floor", 48, 1000, 3000, 10)),
+        ("spaced", spaced(12, 300, 100)),
+        ("free", impact("free", 48, 1000, 300, 10)),
+    ];
+    for (name, mut run) in runs {
+        let (start, _) = energies(&run);
+        let mut low = start;
+        for tick in 1..=1000 {
+            run.tick();
+            let (stored, exact) = energies(&run);
+            assert!(stored <= start, "{name} tick {tick}: stored {stored} of {start}");
+            assert!(exact - low <= 1e-4 * start, "{name} tick {tick}: {exact} after {low}");
+            low = low.min(exact);
+        }
+    }
+}

@@ -25,6 +25,9 @@ pub struct Vel {
     pub rest: u16,
     /// The resolver's velocity remainder (see `GrainMotion::frac`).
     pub frac: [i8; 3],
+    /// Always 0. Components are hashed and copied as bytes, so none may be
+    /// padding: this names the byte the alignment would add.
+    pub spare: u8,
 }
 define_component!(Vel, 8_002, "ResolverTestVel");
 
@@ -35,7 +38,7 @@ impl Pos {
 }
 
 impl Vel {
-    pub const ZERO: Self = Self { x: 0, y: 0, z: 0, rest: 0, frac: [0; 3] };
+    pub const ZERO: Self = Self { x: 0, y: 0, z: 0, rest: 0, frac: [0; 3], spare: 0 };
 }
 
 pub struct Sand;
@@ -49,7 +52,7 @@ impl GrainComponents for Sand {
     }
 
     fn store(m: GrainMotion) -> (Pos, Vel) {
-        (Pos::at(m.pos), Vel { x: m.vel[0], y: m.vel[1], z: m.vel[2], rest: m.rest, frac: m.frac })
+        (Pos::at(m.pos), Vel { x: m.vel[0], y: m.vel[1], z: m.vel[2], rest: m.rest, frac: m.frac, spare: 0 })
     }
 }
 
