@@ -1,0 +1,18 @@
+[package]
+name = "resolver_bench"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Standalone: not a member of the engine workspace.
+[workspace]
+
+[dependencies]
+# The RelationBuffer and World of main at 4e9294c (Dec 11 2026), before the region resolver.
+latch_core = { git = "https://github.com/UnbrokenTechnology/latchengine", rev = "4e9294cf440213ec279c30c62d4e9638e04692b2" }
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "thin"
+debug = false

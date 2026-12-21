@@ -1,6 +1,6 @@
 Latch Engine — Core Architecture Guide
 
-A Rust-first, scripting language compatiable (TypeScript/JavaScript first; any language that compiles to WASM or to a native binary later), cross-platform game engine focused on fast iteration, deterministic simulation, and universal compatibility.
+A Rust-first, scripting language compatible (TypeScript/JavaScript first; any language that compiles to WASM or to a native binary later), cross-platform game engine focused on fast iteration, deterministic simulation, and universal compatibility.
 
 ## Core Principles
 
@@ -64,7 +64,7 @@ A Rust-first, scripting language compatiable (TypeScript/JavaScript first; any l
 - Entity: 8-byte handle (ID) with generation
 - ComponentId: u32 (stable across Rust/TypeScript, not TypeId)
 - Archetype: SoA storage for entities with identical component sets
-- Object pooling per archetype (free list prevents fragmentation)
+- Paged pools per archetype; swap-remove keeps pages dense (no free list)
 - Parallel iteration safe (SoA enables &mut [T] per column)
 
 ## Networking (See: `.github/instructions/networking.instructions.md`)
