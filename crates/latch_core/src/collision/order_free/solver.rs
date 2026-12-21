@@ -86,7 +86,7 @@ pub(crate) fn solve(scene: Scene, passes: usize, impact_reach: usize) -> Solved 
     // One entry per body and relation, if any pair is unequal enough.
     let unequal = |i: usize| scene.relations.of(i).iter().any(|&j| is_light_for(&bodies[i], &bodies[j as usize]));
     let entries = if (0..bodies.len()).into_par_iter().any(unequal) { scene.relations.first(bodies.len()) } else { 0 };
-    if entries > 0 && impact_reach > 0 {
+    if (entries > 0 || scene.alt.estimate_follows > 0) && impact_reach > 0 {
         super::impact::seed(scene, &mut before, impact_reach);
     }
     let mut presses_before = vec![Press::default(); entries];

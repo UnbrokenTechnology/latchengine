@@ -29,6 +29,13 @@ pub struct Alternates {
     /// tick instead of at most half the contact margin: places follow the
     /// solved velocities, and the passes take out the overlap that makes.
     pub estimate_full_step: bool,
+    /// The impact estimate also solves a struck group that holds no heavier
+    /// body, so a push keeps travelling through a long row of equal bodies
+    /// at `impact_reach` bodies a tick instead of one pair a pass. 1: every
+    /// such group; 2: only where the striking body is the rear of a load
+    /// that already moves together. The estimate then runs in every scene,
+    /// also one of equal bodies. 0: off.
+    pub estimate_follows: u8,
 }
 
 /// Which bodies keep the part of their velocity below one unit to the next tick.
