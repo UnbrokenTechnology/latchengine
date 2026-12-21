@@ -3,7 +3,7 @@
 **Date**: November 8, 2025  
 **Status**: ✅ Complete
 
-> **Update (Dec 2026):** the system scheduler (`docs/system-scheduler.md`) changed two rules here: a write view starts as the current value (read-modify-write, so partial writes are safe), and buffers are swapped per stage, only for the columns written in it, rather than all at the end of the tick. Between ticks only the current buffer holds state.
+> **Update (Dec 2026):** the system scheduler (`docs/system-scheduler.md`) changed two rules here: a write view starts as the current value (read-modify-write, so partial writes are safe), and buffers are swapped per stage, only for the columns written in it, rather than all at the end of the tick. Between ticks only the current buffer holds state. So "next is write-only" and "all reads see the state from the last tick" below hold within one stage only: a later stage reads what an earlier one wrote. That is where a resolver that must see the latest values (Reddit Post 3) fits; see [design-status.md](design-status.md#tick-passes-systems-relations-resolvers).
 
 ## Problem
 
