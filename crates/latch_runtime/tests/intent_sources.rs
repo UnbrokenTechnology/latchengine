@@ -57,7 +57,7 @@ fn one_actor_five_sources_and_possession() -> Result<()> {
             16 => live.devices.key(KeyW, false),
             _ => {}
         }
-        live.advance(Duration::from_millis(16), |id, state| {
+        live.advance(latch_core::time::TICK_DURATION, |id, state| {
             let goal = state.get::<Locomotion>(HERO).unwrap();
             assert_eq!(goal, command(id));
             expected.push(state.state_hash());
@@ -165,7 +165,7 @@ fn two_seats_have_separate_keys_and_settings() -> Result<()> {
     client.sources.possess(second, client.devices.add(b));
     client.devices.key(KeyCode::KeyD, true);
     client.devices.key(KeyCode::ArrowUp, true);
-    client.advance(Duration::from_millis(16), |_, _| {})?;
+    client.advance(latch_core::time::TICK_DURATION, |_, _| {})?;
     assert_eq!(
         client.game.get::<Position>(HERO),
         Some(Position::metres(0.04, 0., 0.)?)
@@ -175,7 +175,7 @@ fn two_seats_have_separate_keys_and_settings() -> Result<()> {
         Some(Position::metres(0., 0., -0.02)?)
     );
     client.devices.key(KeyCode::KeyD, false);
-    client.advance(Duration::from_millis(16), |_, _| {})?;
+    client.advance(latch_core::time::TICK_DURATION, |_, _| {})?;
     assert_eq!(client.game.get::<Position>(HERO).unwrap().x, 4000);
     assert_eq!(client.game.get::<Position>(second).unwrap().z, -4000);
     Ok(())
@@ -217,7 +217,7 @@ fn bare_restore_keeps_renumbered_local_player() -> Result<()> {
     client
         .sources
         .possess(HERO, client.devices.add(Controls::default()));
-    let tick = Duration::from_millis(16);
+    let tick = latch_core::time::TICK_DURATION;
     client.advance(tick, |_, _| {})?;
     let before = client.game.simulation().local_entity(HERO).unwrap();
     let saved = client.game.simulation().save();

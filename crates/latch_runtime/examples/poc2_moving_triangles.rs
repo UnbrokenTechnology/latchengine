@@ -604,8 +604,8 @@ impl TriangleRenderer {
 
             timings.build_instances_us = build_start.elapsed().as_micros() as u64;
 
-            // Print micro-benchmark results every 60 ticks (~1 second)
-            if tick % 60 == 0 {
+            // Print micro-benchmark results every 125 ticks (2 s at 62.5 Hz)
+            if tick.is_multiple_of(125) {
                 println!(
                     "build_instances breakdown ({}K instances):",
                     instance_count / 1000

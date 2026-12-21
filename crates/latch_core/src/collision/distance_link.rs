@@ -24,7 +24,7 @@ pub struct DistanceLink {
     /// Always 0; keeps the component free of padding bytes.
     pub reserved: u32,
 }
-define_component!(DistanceLink, DISTANCE_LINK_COMPONENT_ID, "latch.DistanceLink");
+define_component!(DistanceLink { a, b, length, reserved }, DISTANCE_LINK_COMPONENT_ID, "latch.DistanceLink");
 
 impl DistanceLink {
     pub fn new(a: Key, b: Key, length: u32) -> Self {

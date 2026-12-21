@@ -39,6 +39,14 @@ pub struct LevelBox {
     size: Position,
     rotation: [i32; 4],
 }
+crate::define_component!(
+    LevelBox {
+        center,
+        size,
+        rotation
+    },
+    "latch.LevelBox"
+);
 
 impl LevelBox {
     pub fn metres(
@@ -96,6 +104,23 @@ pub struct Body {
     rest: i16,
     kind: i16,
 }
+crate::define_component!(
+    Body {
+        support,
+        tread,
+        obstacle,
+        obstacle_normal,
+        normal,
+        radius,
+        half_segment,
+        gravity,
+        step,
+        slope,
+        rest,
+        kind
+    },
+    "latch.Body"
+);
 
 impl Body {
     /// Radius in metres. Positive Y is up. Gravity defaults to −9.81 m/s².

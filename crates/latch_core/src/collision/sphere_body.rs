@@ -17,7 +17,11 @@ pub struct SphereBody {
     /// At least 1, or [`IMMOVABLE`](Self::IMMOVABLE).
     pub mass: u32,
 }
-define_component!(SphereBody, SPHERE_BODY_COMPONENT_ID, "latch.SphereBody");
+define_component!(
+    SphereBody { diameter, mass },
+    SPHERE_BODY_COMPONENT_ID,
+    "latch.SphereBody"
+);
 
 impl SphereBody {
     /// Infinite mass: nothing pushes the body and gravity does not pull it.

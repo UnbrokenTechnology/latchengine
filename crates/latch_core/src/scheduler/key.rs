@@ -18,7 +18,7 @@ pub const KEY_COMPONENT_ID: u32 = 0x7FFF_0000;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(transparent)]
 pub struct Key(pub u64);
-define_component!(Key, KEY_COMPONENT_ID, "latch.Key");
+define_component!(Key { 0 }, KEY_COMPONENT_ID, "latch.Key");
 
 impl Key {
     /// The key of the `n`-th entity that `parent` spawns in `tick`.

@@ -3,7 +3,6 @@ use latch_core::{
     scheduler::{Schedule, Simulation, System},
 };
 use latch_runtime::*;
-use std::time::Duration;
 
 fn starter() -> Result<(Client, Key)> {
     let mut room = Room::new(10., 8., 8.)?;
@@ -12,7 +11,7 @@ fn starter() -> Result<(Client, Key)> {
     Ok((room.client, player))
 }
 fn frame(c: &mut Client) -> Result<()> {
-    c.advance(Duration::from_millis(16), |_, _| {})
+    c.advance(latch_core::time::TICK_DURATION, |_, _| {})
 }
 fn goal(jump: Jump) -> Locomotion {
     Locomotion {

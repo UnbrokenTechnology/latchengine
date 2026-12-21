@@ -1,7 +1,7 @@
 //! The inputs of one tick.
 
 use super::Key;
-use crate::ecs::{Component, ComponentId};
+use crate::ecs::{outside_codec, Component, ComponentId, LayoutError};
 use std::collections::BTreeMap;
 use std::{mem, ptr, slice};
 
@@ -36,10 +36,18 @@ impl TickInputs {
     }
 
     fn bytes<T: Component + Copy>(value: T) -> Box<[u8]> {
+        debug_assert!(
+            crate::ecs::padding_bytes(&crate::ecs::meta_of(T::id()).expect("registered")) == 0,
+            "input component {} has padding",
+            T::NAME
+        );
         let bytes = {
-            // SAFETY: `value` is a live `T`; components are plain data, so
-            // viewing its bytes is valid. Padding bytes of `T` would be
-            // copied as they are, so input types should have none.
+            // SAFETY: `value` is a live `T` of `size_of::<T>()` bytes,
+            // borrowed for the slice's whole life. Reading them as `u8` is
+            // defined only if `T` has no padding (padding is uninitialised).
+            // `T: Copy` rules out owned resources; padding is checked below
+            // in debug builds against declared fields, and an input type
+            // must declare none (see `ecs::layout`).
             unsafe {
                 slice::from_raw_parts(ptr::from_ref(&value).cast::<u8>(), mem::size_of::<T>())
             }
@@ -48,8 +56,20 @@ impl TickInputs {
     }
 
     /// Set a component by id from raw bytes (scripts, network).
-    pub fn set_raw(&mut self, key: Key, component: ComponentId, bytes: &[u8]) {
+    ///
+    /// Refused, leaving the inputs unchanged, unless the component has an
+    /// outside codec (registered, plain data, no padding, fields declared)
+    /// and `bytes` is exactly one value of it. Costs one registry lookup per call; the tick then
+    /// copies the bytes without further checks.
+    pub fn set_raw(
+        &mut self,
+        key: Key,
+        component: ComponentId,
+        bytes: &[u8],
+    ) -> Result<(), LayoutError> {
+        outside_codec(component)?.check_value(bytes)?;
         self.values.insert((key, component), bytes.into());
+        Ok(())
     }
 
     pub fn contains<T: Component>(&self, key: Key) -> bool {

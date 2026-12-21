@@ -17,7 +17,7 @@ pub struct Walker {
     speed: i32,
     radius: i32,
 }
-latch_core::define_component!(Walker, "latch.Walker");
+latch_core::define_component!(Walker { speed, radius }, "latch.Walker");
 impl Default for Walker {
     fn default() -> Self {
         Self::new(2.5, 0.32).expect("valid walker defaults")

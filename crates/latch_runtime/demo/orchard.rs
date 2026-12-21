@@ -340,7 +340,7 @@ fn same_orchard_from_public_parts() -> Result<()> {
     built.sources.possess(player, route());
     for id in 0..TICKS {
         for client in [&mut built, &mut preset] {
-            client.advance(std::time::Duration::from_millis(16), |_, _| {})?;
+            client.advance(latch_core::time::TICK_DURATION, |_, _| {})?;
         }
         assert_eq!(
             built.game.simulation().state_hash(),
@@ -356,7 +356,7 @@ fn robot_faces_travel_and_plants_both_feet_on_the_return_trip() -> Result<()> {
     let (mut client, player) = recorded()?;
     let mut planted = [false; 2];
     for tick in 0..630 {
-        client.advance(std::time::Duration::from_millis(16), |_, _| {})?;
+        client.advance(latch_core::time::TICK_DURATION, |_, _| {})?;
         let pose = client.scene.walking_pose(player, 1.).unwrap();
         if tick == 318 {
             assert!(pose.forward.x > 0.99);

@@ -6,6 +6,7 @@ use latch_core::{
 };
 
 const PLAYER: Key = Key(20);
+const TICK_SECS: f64 = latch_core::time::TICK_DURATION.as_secs_f64();
 fn block(p: [f64; 3], size: [f64; 3]) -> LevelBox {
     LevelBox::metres(p, size).unwrap()
 }
@@ -146,11 +147,11 @@ fn flush_tiles_do_not_slow_movers() {
             }
             body(&mut g, [-1., height, 0.], b);
             go(&mut g, speed, 0., 0.);
-            for i in 1..=(10. / (speed * 0.016)) as i32 {
+            for i in 1..=(10. / (speed * TICK_SECS)) as i32 {
                 ticks(&mut g, 1);
                 assert_eq!(
                     pos(&g),
-                    at([-1. + speed * 0.016 * i as f64, height, 0.]),
+                    at([-1. + speed * TICK_SECS * i as f64, height, 0.]),
                     "tick {i}"
                 );
                 assert_eq!(g.ground(PLAYER).unwrap().normal, [0., 1., 0.]);

@@ -4,7 +4,7 @@
 
 use super::{SimError, Simulation};
 use crate::ecs::storage::ComponentColumn;
-use crate::ecs::{ArchetypeId, ArchetypeLayout, Component};
+use crate::ecs::{raw_codec, ArchetypeId, ArchetypeLayout, Component, SavedLayout};
 use crate::{Position, Velocity};
 use rayon::prelude::*;
 use std::collections::VecDeque;
@@ -51,6 +51,10 @@ struct ColumnImage {
     /// The column's token when `bytes` was read. While the column still
     /// shows this token, its current buffer is still `bytes`.
     revision: Arc<()>,
+    /// The layout the bytes were read with, checked before going back
+    /// (`None` for a component raw bytes may not carry between programs:
+    /// inside one program its bytes are still put back as they were).
+    saved: Option<SavedLayout>,
 }
 
 impl Default for History {
@@ -171,6 +175,18 @@ impl History {
         let Some(index) = self.frames.iter().position(|f| f.tick == tick) else {
             return Err(SimError::TickNotHeld { tick, oldest });
         };
+        // As for a snapshot, nothing is changed before every column is
+        // known to hold whole values of the layout it was kept with.
+        for archetype in &self.frames[index].archetypes {
+            let components = archetype.layout.components();
+            for (&component, image) in components.iter().zip(&archetype.columns) {
+                if let Some(saved) = &image.saved {
+                    let codec = raw_codec(component)?;
+                    codec.check_saved(saved)?;
+                    codec.check_column(archetype.rows, &image.bytes)?;
+                }
+            }
+        }
         while self.frames.len() > index + 1 {
             let later = self.frames.pop_back().expect("length checked");
             self.reclaim(later);
@@ -248,6 +264,7 @@ fn capture(
                 columns.push(ColumnImage {
                     bytes: image.bytes.clone(),
                     revision: image.revision.clone(),
+                    saved: image.saved,
                 });
                 continue;
             }
@@ -257,6 +274,9 @@ fn capture(
             columns.push(ColumnImage {
                 bytes: Arc::new(bytes),
                 revision: column.revision().clone(),
+                saved: raw_codec(column.plan().component_id)
+                    .ok()
+                    .map(|codec| codec.saved()),
             });
         }
         archetypes.push(ArchetypeFrame {

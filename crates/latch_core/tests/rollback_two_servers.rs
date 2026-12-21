@@ -62,15 +62,16 @@ fn stream(seed: u64) -> Vec<Intent> {
 }
 
 /// The inputs of tick `t` as far as they have arrived.
-fn inputs_of(t: u64, extra: &BTreeMap<u64, TickInputs>) -> TickInputs {
+fn inputs_of(t: u64, extra: &Intents) -> TickInputs {
     let mut all = inputs(t, WALKERS);
-    if let Some(more) = extra.get(&t) {
-        for (key, component, bytes) in more.iter() {
-            all.set_raw(key, component, bytes);
-        }
+    for (&walker, &thrust) in extra.get(&t).into_iter().flatten() {
+        all.set(walker_key(walker), thrust);
     }
     all
 }
+
+/// Per tick, the thrust each walker asked for.
+type Intents = BTreeMap<u64, BTreeMap<usize, Thrust>>;
 
 #[test]
 fn a_late_intent_on_two_servers_matches_one_server_on_time() {
@@ -90,12 +91,9 @@ fn late_on_two_servers(seed: u64) {
     assert!(intents.iter().any(|i| i.late == ROLLBACK_TICKS));
 
     // One server, every intent on time.
-    let mut on_time: BTreeMap<u64, TickInputs> = BTreeMap::new();
+    let mut on_time = Intents::new();
     for i in &intents {
-        on_time
-            .entry(i.tick)
-            .or_default()
-            .set(walker_key(i.walker), i.thrust);
+        on_time.entry(i.tick).or_default().insert(i.walker, i.thrust);
     }
     let mut single = build(scene(WALKERS, TETHERS), PageBudget::detect(), 0);
     let mut reference = Vec::new();
@@ -118,7 +116,7 @@ fn late_on_two_servers(seed: u64) {
     }
     exchange(&mut servers);
     let mut histories = [History::new(), History::new()];
-    let mut log: BTreeMap<u64, TickInputs> = BTreeMap::new();
+    let mut log = Intents::new();
     let mut hashes: BTreeMap<u64, u64> = BTreeMap::new();
     let (mut rollbacks, mut rerun, mut handed_again, mut split_again) = (0, 0u64, 0, 0);
     let mut late_on = [0usize; 2];
@@ -128,9 +126,7 @@ fn late_on_two_servers(seed: u64) {
         let mut from = now;
         for i in arrivals.remove(&now).unwrap_or_default() {
             assert!(histories[0].holds(i.tick) || i.tick == now, "{i:?}");
-            log.entry(i.tick)
-                .or_default()
-                .set(walker_key(i.walker), i.thrust);
+            log.entry(i.tick).or_default().insert(i.walker, i.thrust);
             if i.tick < now {
                 let owner = usize::from(!servers[0].contains(walker_key(i.walker)));
                 late_on[owner] += 1;
@@ -211,8 +207,8 @@ fn late_on_two_servers(seed: u64) {
 fn single_at<'a>(
     reference: &'a [(u64, BTreeMap<latch_core::Key, latch_core::scheduler::EntityRecord>)],
     now: u64,
-    log: &BTreeMap<u64, TickInputs>,
-    on_time: &BTreeMap<u64, TickInputs>,
+    log: &Intents,
+    on_time: &Intents,
 ) -> Option<&'a BTreeMap<latch_core::Key, latch_core::scheduler::EntityRecord>> {
     let complete = (0..=now).all(|t| log.get(&t) == on_time.get(&t));
     complete.then(|| &reference[now as usize].1)

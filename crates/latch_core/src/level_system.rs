@@ -13,9 +13,6 @@ use crate::{
 use rayon::prelude::*;
 use std::sync::Arc;
 
-crate::define_component!(LevelBox, "latch.LevelBox");
-crate::define_component!(Body, "latch.Body");
-
 /// Default movement, also available to custom schedules. Include once in
 /// place of free movement. Supply nearby level boxes as copies on a border.
 pub fn movement() -> System {

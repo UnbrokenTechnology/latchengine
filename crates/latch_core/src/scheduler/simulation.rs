@@ -263,7 +263,12 @@ impl Simulation {
 
     /// Replace the owned state by `snapshot` (border copies are cleared:
     /// send them again for the snapshot's tick).
+    ///
+    /// The snapshot is checked against the registered component layouts
+    /// first (see [`Snapshot::validate`]); a mismatch is refused and the
+    /// simulation is left as it was.
     pub fn restore(&mut self, snapshot: &Snapshot) -> Result<(), SimError> {
+        snapshot.validate()?;
         self.restore_columns(
             snapshot.tick,
             snapshot.seed,
