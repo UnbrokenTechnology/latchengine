@@ -73,7 +73,7 @@ pub use locked_cluster::LockedCluster;
 pub use penetration::measure_penetration;
 pub use penetration_report::PenetrationReport;
 pub use region_resolver::RegionResolver;
-pub use resolver_config::ResolverConfig;
+pub use resolver_config::{Alternates, ResolverConfig};
 pub use resolver_error::ResolverError;
 pub use resolver_stats::ResolverStats;
 pub use rest_state::REST_WOKEN;

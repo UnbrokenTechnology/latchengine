@@ -235,6 +235,18 @@ impl PairState {
         (mine, mine * pushes.0 + other * pushes.1)
     }
 
+    /// How much this body is above the other along `normal` (see `shares`).
+    #[inline]
+    pub fn height(&self, model: &ContactModel, normal: [f32; 3]) -> f32 {
+        height(model, normal)
+    }
+
+    /// The contact normal of the two as their momentum moves them, if they meet.
+    #[inline]
+    pub fn normal_by_momentum(&self) -> Option<[f32; 3]> {
+        first_touch(self.start, self.off, self.reach).map(|(_, at)| self.unit(at))
+    }
+
     #[inline]
     pub fn unit(&self, v: [f32; 3]) -> [f32; 3] {
         let len = dot(v, v).sqrt();

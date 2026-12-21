@@ -59,7 +59,7 @@ fn solve_bodies(bodies: &[Body], links: &LinkGroups, owned: usize, params: &Sphe
     // Nothing moves or wakes in a world that is asleep: no need to look.
     let still = !waking && bodies.iter().all(Body::is_still);
     let relations = if still { Relations::none(bodies.len()) } else { Relations::find(bodies, links, margin) };
-    solve_related(Scene { bodies, relations: &relations, links, params }, owned, config)
+    solve_related(Scene { bodies, relations: &relations, links, params, alt: config.alternates }, owned, config)
 }
 
 fn solve_related(scene: Scene, owned: usize, config: &ResolverConfig) -> (Vec<GrainMotion>, ResolverStats) {
@@ -133,7 +133,7 @@ mod tests {
             let natural: Vec<Vec<u32>> = (0..before.len()).map(|i| relations.of(i).to_vec()).collect();
             relations.shuffle(|bound| next(&mut seed, bound));
             reordered |= (0..before.len()).any(|i| relations.of(i) != natural[i]);
-            shuffled = solve_related(Scene { bodies: &before, relations: &relations, links: &links, params: &params }, before.len(), &ResolverConfig::default()).0;
+            shuffled = solve_related(Scene { bodies: &before, relations: &relations, links: &links, params: &params, alt: Default::default() }, before.len(), &ResolverConfig::default()).0;
             assert!(plain == shuffled, "tick {tick}");
         }
         assert!(reordered, "the shuffle changed no order");

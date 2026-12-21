@@ -576,3 +576,65 @@ fn keeping_remainders_adds_no_energy_over_a_long_push() {
         }
     }
 }
+
+/// Issue #63: the figures of one slow push, for comparing solver variants.
+/// `LOST` momentum and `ENDS` (near and far speed) after 300 and 1,000
+/// ticks, `T95` the first tick at which the far end has 95% of the common
+/// speed (0: not within 3,000), `RISE` the largest rise of the energy with
+/// remainders above an earlier low within 1,000 ticks, in percent of the
+/// start, `AWAKE` the bodies not asleep at tick 3,000.
+#[test]
+#[ignore = "measurement"]
+fn slow_push_figures() {
+    let profile = std::env::var_os("PROFILE").is_some();
+    for (name, n, speed, mut run) in [
+        ("asleep48", 48, 300, impact("floor", 48, 1000, 300, 10)),
+        ("awake48", 48, 300, awake(impact("floor", 48, 1000, 300, 10))),
+        ("asleep96", 96, 300, impact("floor", 96, 1000, 300, 10)),
+        ("fast48", 48, 3000, impact("floor", 48, 1000, 3000, 10)),
+        ("asleep24", 24, 300, impact("floor", 24, 1000, 300, 10)),
+        ("fast96", 96, 3000, impact("floor", 96, 1000, 3000, 10)),
+        ("awakefast48", 48, 3000, awake(impact("floor", 48, 1000, 3000, 10))),
+    ] {
+        let common = f64::from(speed) * 1000. / f64::from(2000 + n);
+        let initial = run.momentum()[0];
+        let (start, _) = energies(&run);
+        let (mut low, mut rise, mut t95) = (start, 0f64, 0);
+        let mut out = format!("SLOW {name} common {common:.1}");
+        let rises = std::env::var("RISES").is_ok_and(|r| r == name);
+        for tick in 1..=3000 {
+            let before = run.states();
+            run.tick();
+            if rises && tick <= 1000 && energies(&run).1 - low > 1e-5 * start {
+                let after = run.states();
+                let changed: Vec<_> = before.iter().enumerate().filter(|(_, (k, (_, v)))| (after[k].1.x - v.x).abs() > 20).map(|(i, (k, (_, v)))| (i, v.x, v.rest, after[k].1.x)).collect();
+                println!("RISES {name} {tick} by {:.4}% {changed:?}", 100. * (energies(&run).1 - low) / start);
+            }
+            let far = f64::from(run.state(99).1.x);
+            if t95 == 0 && far >= 0.95 * common {
+                t95 = tick;
+            }
+            if tick <= 1000 {
+                let (_, exact) = energies(&run);
+                rise = rise.max(exact - low);
+                low = low.min(exact);
+            }
+            if tick == 300 || tick == 1000 || tick == 3000 {
+                let (stored, _) = energies(&run);
+                out += &format!(
+                    " | t{tick} LOST {:.0} ENDS {} {} E {:.4} OVL {:.2}",
+                    initial - run.momentum()[0],
+                    run.state(1).1.x,
+                    run.state(99).1.x,
+                    stored / start,
+                    run.overlap().0
+                );
+            }
+            if profile && [1, 2, 3, 5, 10, 20, 50, 100, 300].contains(&tick) {
+                let s = run.states();
+                println!("PROFILE {name} {tick} {:?}", s.values().map(|(_, v)| (v.x, v.rest)).collect::<Vec<_>>());
+            }
+        }
+        println!("{out} | T95 {t95} RISE {:.4}% AWAKE {}", 100. * rise / start, run.stats.grains - run.stats.asleep);
+    }
+}

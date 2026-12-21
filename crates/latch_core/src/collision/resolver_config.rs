@@ -1,5 +1,21 @@
 //! Tuning of the region resolver.
 
+/// Alternates for issue #63 (a slow push through a long row of light
+/// spheres), each on its own switch so they can be measured alone and
+/// together. All off: the solver as before. All servers must agree.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Alternates {
+    /// A sleeping body takes its share of a push that is too slow to wake it
+    /// as a strike, and passes it on. It wakes when what it gathered in the
+    /// tick reaches this many units per tick; less is dropped. 0: a sleeper
+    /// is a wall for such pushes and takes nothing.
+    pub sleepers_pass: i32,
+    /// A push too slow to wake a sleeper leaves the pushing body its
+    /// momentum (its place is still held back), unless it is above the
+    /// sleeper and rests on it. Off: the sleeper is a wall that takes it.
+    pub sleepers_keep: bool,
+}
+
 /// How the resolver partitions and how long it iterates.
 #[derive(Clone, Copy, Debug)]
 pub struct ResolverConfig {
@@ -34,6 +50,8 @@ pub struct ResolverConfig {
     /// contacts and agree bit for bit (`docs/order-free-solver.md`). Needs a
     /// `Key` on every grain. Off: region-by-region sweeps.
     pub order_free: bool,
+    /// Experiments for issue #63, off by default.
+    pub alternates: Alternates,
 }
 
 impl Default for ResolverConfig {
@@ -48,6 +66,7 @@ impl Default for ResolverConfig {
             fast_cells: 2,
             lock_sleeping: false,
             order_free: false,
+            alternates: Alternates::default(),
         }
     }
 }
