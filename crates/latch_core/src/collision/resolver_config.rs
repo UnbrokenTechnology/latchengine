@@ -14,6 +14,26 @@ pub struct Alternates {
     /// momentum (its place is still held back), unless it is above the
     /// sleeper and rests on it. Off: the sleeper is a wall that takes it.
     pub sleepers_keep: bool,
+    /// Which bodies keep the part of their velocity below one unit.
+    pub remainder: Remainder,
+    /// A body that ends a tick slower than this many units per tick on every
+    /// axis stops: velocity and remainder are set to zero. 0: no cut-off.
+    pub cut_off: i32,
+    /// The cut-off also stops bodies that touched something in the tick.
+    /// Off: only bodies that touched nothing.
+    pub cut_off_in_contact: bool,
+}
+
+/// Which bodies keep the part of their velocity below one unit to the next tick.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Remainder {
+    /// Every moving body.
+    #[default]
+    Always,
+    /// Only a body that touched another in the tick; a free one rounds.
+    InContact,
+    /// None: every velocity is rounded to whole units each tick.
+    Never,
 }
 
 /// How the resolver partitions and how long it iterates.

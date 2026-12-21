@@ -12,6 +12,7 @@ use crate::collision::region_solve::contact_model;
 use crate::collision::rest_state::next_rest;
 use crate::collision::sphere_kernel::ContactModel;
 use crate::collision::vec3::{self, dot};
+use crate::collision::Remainder;
 use crate::collision::{Alternates, GrainMotion, SphereParams};
 use rayon::prelude::*;
 
@@ -413,10 +414,21 @@ impl Solved {
         // set aside in this one are velocity like the rest: damped with it,
         // added before rounding, and the new left-over stored. Per body and
         // in whole 1/256 units, so no order or region split changes it.
-        let left = [0, 1, 2].map(|a| remainder(body.motion.vel[a], body.motion.frac[a]) + state.kept[a]);
+        let keeps = match scene.alt.remainder {
+            Remainder::Always => true,
+            Remainder::InContact => state.touched,
+            Remainder::Never => false,
+        };
+        let left = [0, 1, 2].map(|a| if keeps { remainder(body.motion.vel[a], body.motion.frac[a]) + state.kept[a] } else { 0 });
         let left = if damping == 1.0 { left } else { to_fixed(to_f32(left).map(|v| v * damping)) };
         let total = add(to_fixed(carried.map(|v| v * damping)), left);
-        let stored = total.map(split);
+        let cut = i64::from(scene.alt.cut_off) << 8;
+        let stops = largest(total) < cut && (scene.alt.cut_off_in_contact || !state.touched);
+        let stored = total.map(|v| match (stops, keeps) {
+            (true, _) => (0, 0),
+            (false, true) => split(v),
+            (false, false) => (split(v).0, 0),
+        });
         let rest = if state.struck { 0 } else { next_rest(body.motion.rest, self.is_at_rest(i, moved, scene), &params.sleep) };
         // A linked group falls asleep as a whole (see `LinkGroups::build`).
         if params.sleep.ticks > 0 && rest >= params.sleep.ticks && !state.struck && !body.linked {
