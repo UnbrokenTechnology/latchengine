@@ -14,7 +14,7 @@ use latch_core::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 struct Hp(u32);
-define_component!(Hp, "test.raw.hp");
+define_component!(Hp { 0 }, "test.raw.hp");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
@@ -22,7 +22,7 @@ struct Pos {
     x: i32,
     y: i32,
 }
-define_component!(Pos, "test.raw.pos");
+define_component!(Pos { x, y }, "test.raw.pos");
 
 fn sim() -> Simulation {
     let mut sim = Simulation::new(Schedule::build(vec![]).unwrap(), 7);
@@ -239,7 +239,7 @@ fn bad_records_leave_the_simulation_unchanged() {
 fn snapshot_bytes_round_trip() {
     let mut a = sim();
     let saved = a.save();
-    let bytes = saved.to_bytes();
+    let bytes = saved.to_bytes().unwrap();
     let read = Snapshot::from_bytes(&bytes).unwrap();
     assert_eq!(read, saved);
     let hash = a.state_hash();
@@ -283,7 +283,7 @@ fn restore_bytes(bytes: &[u8]) -> Result<(), SimError> {
 
 #[test]
 fn malformed_saves_are_refused() {
-    let bytes = sim().save().to_bytes();
+    let bytes = sim().save().to_bytes().unwrap();
     let hp = entry_of(&bytes, Hp::id());
 
     // Truncated anywhere: header, table or column bytes.
@@ -345,7 +345,7 @@ fn malformed_saves_are_refused() {
 
 #[test]
 fn snapshot_column_shorter_than_its_rows_is_refused() {
-    let bytes = sim().save().to_bytes();
+    let bytes = sim().save().to_bytes().unwrap();
     // Row count of the first archetype one higher than its columns hold.
     let mut rows = bytes.clone();
     rows[28] += 1;
@@ -417,4 +417,140 @@ fn malformed_external_layouts_are_refused_without_panicking() {
         try_register_external_component("test.raw.hp", 8, 4, 8, vec![], true),
         Err(LayoutError::BadLayout { .. })
     ));
+}
+
+// --- undeclared fields ----------------------------------------------------
+
+/// Two fields and no field list: the engine cannot see inside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+struct Opaque {
+    a: i32,
+    b: i32,
+}
+define_component!(Opaque, "test.raw.opaque");
+
+#[test]
+fn undeclared_fields_stay_inside_the_process() {
+    let value = Opaque { a: 1, b: 2 };
+    let mut a = Simulation::new(Schedule::build(vec![]).unwrap(), 0);
+    a.spawn(Key(1), EntityBuilder::new().with(value)).unwrap();
+
+    // Rollback and hand-over work.
+    let saved = a.save();
+    a.restore(&saved).unwrap();
+    let mut b = Simulation::new(Schedule::build(vec![]).unwrap(), 0);
+    b.insert(&a.record(Key(1)).unwrap()).unwrap();
+    assert_eq!(b.get::<Opaque>(Key(1)), Some(value));
+
+    // Bytes from or for outside do not, and a save fails when it is
+    // written, not when it is loaded.
+    let refused = |e: &LayoutError| matches!(e, LayoutError::FieldsNotDeclared { component, .. } if *component == Opaque::id());
+    assert!(matches!(saved.to_bytes(), Err(SimError::Layout(e)) if refused(&e)));
+    let mut inputs = TickInputs::new();
+    let set = inputs.set_raw(Key(1), Opaque::id(), &[0; 8]);
+    assert!(refused(&set.unwrap_err()));
+    assert!(matches!(
+        EntityBuilder::new().with_raw_bytes(Opaque::id(), vec![0; 8]),
+        Err(EntityBuilderError::Layout(e)) if refused(&e)
+    ));
+}
+
+#[test]
+fn saves_with_a_missing_or_repeated_key_are_refused() {
+    let bytes = sim().save().to_bytes().unwrap();
+    let key = entry_of(&bytes, Key::id());
+    // The first archetype with a key: give two rows the same one, or, if it
+    // holds one row, use the other archetype.
+    let mut at = key;
+    let rows = |at: usize| u64::from_le_bytes(bytes[at + 20..at + 28].try_into().unwrap()) / 8;
+    if rows(at) < 2 {
+        let id = Key::id().to_le_bytes();
+        at = (key + 28..bytes.len() - 28)
+            .find(|&i| bytes[i..i + 4] == id && rows(i) == 3)
+            .unwrap();
+    }
+    let mut twice = bytes.clone();
+    twice.copy_within(at + 28..at + 36, at + 36);
+    assert!(matches!(
+        restore_bytes(&twice),
+        Err(SimError::DuplicateKey { .. })
+    ));
+
+    // One archetype of one row that holds only an `Hp`.
+    let mut keyless = bytes[..24].to_vec();
+    keyless.extend(1u32.to_le_bytes());
+    keyless.extend(1u64.to_le_bytes());
+    keyless.extend(1u32.to_le_bytes());
+    let hp = entry_of(&bytes, Hp::id());
+    keyless.extend(&bytes[hp..hp + 20]);
+    keyless.extend(4u64.to_le_bytes());
+    keyless.extend([0; 4]);
+    assert!(matches!(
+        restore_bytes(&keyless),
+        Err(SimError::BadSnapshot { .. })
+    ));
+}
+
+// --- a component gains a field (docs/system-scheduler.md) -----------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+struct MoverV1 {
+    vel: [i32; 3],
+}
+define_component!(MoverV1 { vel }, "test.raw.mover");
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
+struct Mover {
+    vel: [i32; 3],
+    frac: [i8; 3],
+    spare: u8,
+}
+define_component!(Mover { vel, frac, spare }, "test.raw.mover.2");
+
+#[test]
+fn an_old_save_is_carried_over_when_a_component_gains_a_field() {
+    let mut old = sim();
+    old.spawn(
+        Key(20),
+        EntityBuilder::new()
+            .with(MoverV1 { vel: [1, 2, 3] })
+            .with(Hp(5)),
+    )
+    .unwrap();
+    old.tick(&TickInputs::new()).unwrap();
+    let file = old.save().to_bytes().unwrap();
+
+    let mut sim = Simulation::new(Schedule::build(vec![]).unwrap(), 0);
+    sim.restore(&Snapshot::from_bytes(&file).unwrap()).unwrap();
+    for key in sim.keys() {
+        let Some(v1) = sim.get::<MoverV1>(key) else {
+            continue;
+        };
+        let new = EntityBuilder::new().with(Mover {
+            vel: v1.vel,
+            frac: [0; 3],
+            spare: 0,
+        });
+        let mut record = sim.take(key).unwrap();
+        record.components.retain(|(id, _)| *id != MoverV1::id());
+        for new in new.build().unwrap().components() {
+            record
+                .components
+                .push((new.component_id(), new.bytes().to_vec()));
+        }
+        sim.insert(&record).unwrap();
+    }
+
+    assert_eq!(sim.tick_number(), 1);
+    assert_eq!(sim.entity_count(), old.entity_count());
+    assert_eq!(sim.get::<MoverV1>(Key(20)), None);
+    assert_eq!(sim.get::<Hp>(Key(20)), Some(Hp(5)));
+    let moved = sim.get::<Mover>(Key(20)).unwrap();
+    assert_eq!((moved.vel, moved.frac), ([1, 2, 3], [0; 3]));
+    // The new save reads back.
+    let again = sim.save().to_bytes().unwrap();
+    sim.restore(&Snapshot::from_bytes(&again).unwrap()).unwrap();
 }

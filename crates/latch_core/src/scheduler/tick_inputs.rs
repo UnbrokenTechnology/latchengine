@@ -1,7 +1,7 @@
 //! The inputs of one tick.
 
 use super::Key;
-use crate::ecs::{raw_codec, Component, ComponentId, LayoutError};
+use crate::ecs::{outside_codec, Component, ComponentId, LayoutError};
 use std::collections::BTreeMap;
 use std::{mem, ptr, slice};
 
@@ -57,9 +57,9 @@ impl TickInputs {
 
     /// Set a component by id from raw bytes (scripts, network).
     ///
-    /// Refused, leaving the inputs unchanged, unless the component has a raw
-    /// codec (registered, plain data, no padding) and `bytes` is exactly
-    /// one value of it. Costs one registry lookup per call; the tick then
+    /// Refused, leaving the inputs unchanged, unless the component has an
+    /// outside codec (registered, plain data, no padding, fields declared)
+    /// and `bytes` is exactly one value of it. Costs one registry lookup per call; the tick then
     /// copies the bytes without further checks.
     pub fn set_raw(
         &mut self,
@@ -67,7 +67,7 @@ impl TickInputs {
         component: ComponentId,
         bytes: &[u8],
     ) -> Result<(), LayoutError> {
-        raw_codec(component)?.check_value(bytes)?;
+        outside_codec(component)?.check_value(bytes)?;
         self.values.insert((key, component), bytes.into());
         Ok(())
     }

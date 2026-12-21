@@ -14,6 +14,20 @@
 //! declared fields, if any, cover every byte). Padding bytes have no defined
 //! value, so bytes received for them could not be stored or hashed
 //! deterministically.
+//!
+//! There are two strengths. Bytes that never left the process (rollback
+//! snapshots, hand-overs, border copies) need [`raw_codec`]. Bytes from
+//! outside (raw tick inputs, `with_raw_bytes`, saved files) need
+//! [`outside_codec`], which also requires declared fields: without them
+//! neither padding nor two swapped fields of one size could be noticed.
+//!
+//! # When a component changes
+//!
+//! Adding, removing, moving or renaming a field changes the layout hash, so
+//! older saves are refused. To keep reading them, give the new layout a new
+//! name (and id, if explicit), keep the old type under the old name, load
+//! the save and replace the old component entity by entity. See
+//! `docs/system-scheduler.md`, "When a component changes".
 
 use super::component::{with_meta, ComponentId, ComponentMeta, FieldMeta};
 use thiserror::Error;
@@ -35,6 +49,11 @@ pub enum LayoutError {
         size: usize,
         stride: usize,
         padding: usize,
+    },
+    #[error("component '{name}' ({component}) does not declare its fields, so bytes from outside cannot be checked; list them: define_component!(Type {{ a, b }}, \"{name}\")")]
+    FieldsNotDeclared {
+        component: ComponentId,
+        name: Box<str>,
     },
     #[error("component {component} takes {expected} bytes, got {got}")]
     WrongSize {
@@ -193,6 +212,22 @@ pub fn raw_codec(component: ComponentId) -> Result<RawCodec, LayoutError> {
             align: meta.align,
             hash: layout_hash(meta),
         })
+    })
+    .unwrap_or(Err(LayoutError::UnknownComponent { component }))
+}
+
+/// The codec of `component` for bytes from outside the process: a
+/// [`raw_codec`] whose fields are declared (a component of size 0 has none).
+pub fn outside_codec(component: ComponentId) -> Result<RawCodec, LayoutError> {
+    let codec = raw_codec(component)?;
+    with_meta(component, |meta| {
+        if meta.fields.is_empty() && meta.size != 0 {
+            return Err(LayoutError::FieldsNotDeclared {
+                component,
+                name: meta.name.clone(),
+            });
+        }
+        Ok(codec)
     })
     .unwrap_or(Err(LayoutError::UnknownComponent { component }))
 }

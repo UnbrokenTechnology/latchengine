@@ -17,11 +17,20 @@ pub struct Locomotion {
     pub move_z: i8,
     pub jump: Jump,
 }
-crate::define_component!(Locomotion, "latch.Locomotion");
+crate::define_component!(
+    Locomotion {
+        move_x,
+        move_z,
+        jump
+    },
+    "latch.Locomotion"
+);
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub struct Jump(u8);
+// SAFETY: a transparent `u8`; every value is a valid set of flags.
+unsafe impl crate::ecs::RawField for Jump {}
 impl Jump {
     pub const NONE: Self = Self(0);
     pub const TAKE_OFF: Self = Self(1);
@@ -136,7 +145,21 @@ pub struct Motor {
     grace: u16,
     buffer: u16,
 }
-crate::define_component!(Motor, "latch.Motor");
+crate::define_component!(
+    Motor {
+        speed,
+        acceleration,
+        braking,
+        air_acceleration,
+        air_braking,
+        launch,
+        gravity,
+        max_down,
+        grace,
+        buffer
+    },
+    "latch.Motor"
+);
 
 /// Every field is part of the actor's snapshot and state hash.
 #[repr(C)]
@@ -149,7 +172,16 @@ pub struct JumpState {
     // Zero means release has no claim on the current velocity.
     expected_jump_speed: i32,
 }
-crate::define_component!(JumpState, "latch.JumpState");
+crate::define_component!(
+    JumpState {
+        grace_left,
+        buffer_left,
+        requesting,
+        air_jumps_used,
+        expected_jump_speed
+    },
+    "latch.JumpState"
+);
 
 impl CharacterSettings {
     pub fn at(self, centre: Position) -> Result<EntityBuilder, CharacterError> {
@@ -377,7 +409,14 @@ pub struct FallReturn {
     centre: Position,
     limit: i32,
 }
-crate::define_component!(FallReturn, "latch.FallReturn");
+crate::define_component!(
+    FallReturn {
+        body,
+        centre,
+        limit
+    },
+    "latch.FallReturn"
+);
 
 impl FallReturn {
     /// A scene can snap on the next tick when this rule is installed.

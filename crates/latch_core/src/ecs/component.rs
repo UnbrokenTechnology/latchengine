@@ -323,9 +323,81 @@ pub trait Component: 'static + Send + Sync {
     }
 }
 
-/// Helper macro for trivial POD components.
+/// Define a plain-data component.
+///
+/// List the fields, `define_component!(Pos { x, y }, "my_room.Pos")`, for
+/// every component that is saved to bytes or set from raw bytes. The
+/// compiler then refuses a forgotten field, padding, and a field type that
+/// is not valid for every bit pattern (see [`RawField`](crate::ecs::RawField)),
+/// and saves notice a changed, moved or renamed field. A tuple struct lists
+/// its indices: `Score { 0 }`.
+///
+/// Without the list, `define_component!(Pos, "my_room.Pos")`, the component
+/// works inside one process (ticks, `save`/`restore`, hand-overs), but bytes
+/// from outside are refused with `LayoutError::FieldsNotDeclared`.
+///
+/// An explicit id goes before the name.
+///
+/// ```
+/// #[derive(Clone, Copy)]
+/// #[repr(C)]
+/// struct Heat { now: i32, limit: i32 }
+/// latch_core::define_component!(Heat { now, limit }, "my_room.Heat");
+/// ```
+/// A forgotten field does not compile:
+/// ```compile_fail,E0027
+/// #[derive(Clone, Copy)]
+/// #[repr(C)]
+/// struct Heat { now: i32, limit: i32 }
+/// latch_core::define_component!(Heat { now }, "my_room.Heat");
+/// ```
+/// Nor does padding (three bytes after `on`):
+/// ```compile_fail,E0080
+/// #[derive(Clone, Copy)]
+/// #[repr(C)]
+/// struct Heat { now: i32, on: u8 }
+/// latch_core::define_component!(Heat { now, on }, "my_room.Heat");
+/// ```
+/// Nor a type with invalid bit patterns:
+/// ```compile_fail,E0277
+/// #[derive(Clone, Copy)]
+/// #[repr(C)]
+/// struct Heat { on: bool }
+/// latch_core::define_component!(Heat { on }, "my_room.Heat");
+/// ```
 #[macro_export]
 macro_rules! define_component {
+    ($ty:ident { $($field:tt),+ $(,)? }, $name:expr) => {
+        impl $crate::ecs::Component for $ty {
+            const NAME: &'static str = $name;
+            $crate::__component_fields!($ty { $($field),+ });
+        }
+        $crate::__component_raw!($ty { $($field),+ });
+
+        impl $ty {
+            pub fn component_id() -> $crate::ecs::ComponentId {
+                <$ty as $crate::ecs::Component>::id()
+            }
+        }
+    };
+
+    ($ty:ident { $($field:tt),+ $(,)? }, $id:expr, $name:expr) => {
+        impl $crate::ecs::Component for $ty {
+            const NAME: &'static str = $name;
+            const EXPLICIT_ID: Option<$crate::ecs::ComponentId> = Some($id);
+            $crate::__component_fields!($ty { $($field),+ });
+        }
+        $crate::__component_raw!($ty { $($field),+ });
+
+        impl $ty {
+            pub const ID: $crate::ecs::ComponentId = $id;
+
+            pub fn component_id() -> $crate::ecs::ComponentId {
+                <$ty as $crate::ecs::Component>::id()
+            }
+        }
+    };
+
     ($ty:ty, $name:expr) => {
         impl $crate::ecs::Component for $ty {
             const NAME: &'static str = $name;
@@ -364,6 +436,52 @@ macro_rules! define_component {
                 <$ty as $crate::ecs::Component>::id()
             }
         }
+    };
+}
+
+/// The methods of a `Component` impl with declared fields.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __component_fields {
+    ($ty:ident { $($field:tt),+ }) => {
+        fn fields() -> Vec<$crate::ecs::FieldMeta> {
+            vec![$($crate::ecs::FieldMeta::new(
+                stringify!($field),
+                ::core::mem::offset_of!($ty, $field),
+                $crate::ecs::__field_size(|v: &$ty| &v.$field),
+            )),+]
+        }
+
+        fn handle() -> $crate::ecs::ComponentHandle {
+            static HANDLE: $crate::ecs::__ComponentOnceCell<$crate::ecs::ComponentHandle> =
+                $crate::ecs::__ComponentOnceCell::new();
+            *HANDLE.get_or_init(<$ty as $crate::ecs::Component>::register_layout)
+        }
+    };
+}
+
+/// Compile-time proof that a component with declared fields is raw data.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __component_raw {
+    ($ty:ident { $($field:tt),+ }) => {
+        const _: () = {
+            // Every field is listed.
+            #[allow(dead_code)]
+            fn every_field_is_listed(v: $ty) {
+                let $ty { $($field: _),+ } = v;
+            }
+            // Together they cover every byte.
+            let mut covered = 0;
+            $(covered += $crate::ecs::__field_size(|v: &$ty| &v.$field);)+
+            assert!(
+                covered == ::core::mem::size_of::<$ty>(),
+                "component has padding bytes: reorder its fields or name the gap as a field"
+            );
+        };
+        // SAFETY: `__field_size` accepts only `RawField` fields, and the
+        // checks above show that they are all of the type's bytes.
+        unsafe impl $crate::ecs::RawField for $ty {}
     };
 }
 

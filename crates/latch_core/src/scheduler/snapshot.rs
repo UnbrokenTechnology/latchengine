@@ -1,7 +1,12 @@
 //! A saved simulation state.
 
+use super::Key;
 use super::SimError;
-use crate::ecs::{raw_codec, ArchetypeLayout, ComponentId, LayoutError, SavedLayout, World};
+use crate::ecs::{
+    outside_codec, raw_codec, ArchetypeLayout, Component, ComponentId, LayoutError, SavedLayout,
+    World,
+};
+use std::collections::HashSet;
 
 /// The whole owned state of a simulation at a tick boundary: tick number,
 /// seed and the current value of every component of every owned entity,
@@ -138,7 +143,12 @@ impl Snapshot {
     /// row count (u64), component count (u32); per component id (u32),
     /// stride (u32), alignment (u32), layout hash (u64), byte length
     /// (u64) and the column bytes.
-    pub fn to_bytes(&self) -> Vec<u8> {
+    ///
+    /// Refused if [`Snapshot::from_bytes`] could not read the result back:
+    /// every stored component must declare its fields. So a game learns
+    /// this when it first saves, not when a player loads.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, SimError> {
+        self.validate_outside()?;
         let mut out = Vec::with_capacity(self.byte_len() + 64);
         out.extend_from_slice(&MAGIC);
         out.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
@@ -157,13 +167,40 @@ impl Snapshot {
                 out.extend_from_slice(bytes);
             }
         }
-        out
+        Ok(out)
+    }
+
+    /// [`Snapshot::validate`] for bytes that leave or entered the process:
+    /// fields must be declared, and every entity has a `Key` of its own.
+    fn validate_outside(&self) -> Result<(), SimError> {
+        self.validate()?;
+        let mut keys = HashSet::with_capacity(self.entity_count());
+        for image in &self.archetypes {
+            for &component in image.layout.components() {
+                outside_codec(component)?;
+            }
+            let column = image
+                .layout
+                .components()
+                .iter()
+                .position(|&c| c == Key::id())
+                .ok_or_else(|| bad("entities without a key"))?;
+            for key in image.columns[column].as_chunks::<8>().0 {
+                let key = Key(u64::from_le_bytes(*key));
+                if !keys.insert(key) {
+                    return Err(SimError::DuplicateKey { key });
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Read a snapshot written by [`Snapshot::to_bytes`] and check it with
     /// [`Snapshot::validate`]. Truncated or trailing bytes, an unknown
-    /// format version, components out of order or repeated, and any column
-    /// whose layout differs from the registered one are refused.
+    /// format version, components out of order or repeated, entities with no
+    /// key or the same one, and any column whose layout differs from the
+    /// registered one are refused. Every component in the save must be
+    /// registered first (a Rust type registers when its `id()` is used).
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, SimError> {
         let mut r = Reader { bytes, at: 0 };
         if r.take(4)? != MAGIC {
@@ -221,7 +258,7 @@ impl Snapshot {
             seed,
             archetypes,
         };
-        snapshot.validate()?;
+        snapshot.validate_outside()?;
         Ok(snapshot)
     }
 }

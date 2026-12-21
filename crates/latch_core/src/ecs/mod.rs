@@ -14,6 +14,7 @@ mod component;
 mod entity;
 mod layout;
 pub mod query;
+mod raw_field;
 pub mod storage;
 mod system_descriptor;
 mod system_handle;
@@ -31,12 +32,14 @@ pub use component::{
 };
 pub use entity::{Entity, EntityId, EntityLoc, Generation};
 pub use layout::{
-    check_values, layout_hash, padding_bytes, raw_codec, LayoutError, RawCodec, SavedLayout,
+    check_values, layout_hash, outside_codec, padding_bytes, raw_codec, LayoutError, RawCodec,
+    SavedLayout,
 };
 pub use query::{
     QueryRegistry, RelationAccelerator, RelationBuffer, RelationIter, RelationPayloadRange,
     RelationRecord, RelationType, SpatialHashConfig, SpatialHashGrid,
 };
+pub use raw_field::{__field_size, RawField};
 pub use storage::{
     plan_archetype, ArchetypePlan, ArchetypeStorage, ColumnError, PageBudget, PagedSlices,
     PagedSlicesMut, PlanError, StorageError, TileMut,

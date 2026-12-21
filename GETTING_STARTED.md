@@ -161,7 +161,7 @@ Use `latch_core` directly for a display-free dependency. Call `game.step()?` for
 
 Use `game.advance_with` to observe every completed tick, including catch-up ticks. Save with `game.simulation().save()`. After `game.restore(&snapshot)?`, queue recorded inputs again starting at `game.next_tick()`. Restore clears frame debt, pending inputs and timing history.
 
-For custom rules, use [the scheduler](docs/system-scheduler.md) and wrap your simulation with `Game::from_simulation`. Use `latch_core::level::movement()` for solid levels or `latch_core::game::movement()` for free motion. Define custom plain-data components without padding using `define_component!(Score, "my_room.Score")`. The registered name determines the component ID across processes. Keep the name stable. Conflicting IDs, types or layouts fail at registration. Explicit IDs remain available for existing schemas.
+For custom rules, use [the scheduler](docs/system-scheduler.md) and wrap your simulation with `Game::from_simulation`. Use `latch_core::level::movement()` for solid levels or `latch_core::game::movement()` for free motion. Define custom plain-data components with their fields: `define_component!(Score { points, streak }, "my_room.Score")`. The compiler refuses padding and forgotten fields. A component without the field list cannot be saved to bytes. If a saved component changes, see [when a component changes](docs/system-scheduler.md#when-a-component-changes). The registered name determines the component ID across processes. Keep the name stable. Conflicting IDs, types or layouts fail at registration. Explicit IDs remain available for existing schemas.
 
 ## Check the view
 

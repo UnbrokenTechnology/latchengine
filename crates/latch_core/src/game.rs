@@ -32,7 +32,7 @@ pub struct Position {
     pub y: i32,
     pub z: i32,
 }
-crate::define_component!(Position, "latch.Position");
+crate::define_component!(Position { x, y, z }, "latch.Position");
 
 /// Displacement per 16 ms tick in the same units as Position.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,7 +42,7 @@ pub struct Velocity {
     pub y: i32,
     pub z: i32,
 }
-crate::define_component!(Velocity, "latch.Velocity");
+crate::define_component!(Velocity { x, y, z }, "latch.Velocity");
 
 impl Velocity {
     /// Low-level displacement in integer units per tick.
