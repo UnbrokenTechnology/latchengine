@@ -70,7 +70,7 @@ Idea, not built: "sub-tick processing for graph coloring" at borders for cross-e
 | Item | Status | Where |
 |---|---|---|
 | Tick of exactly 16 ms | **Built**: `TICK_DURATION` and the game host | `crates/latch_core/src/time.rs`, `game.rs` |
-| Tick number = wall-clock milliseconds >> 4, so servers agree on the tick without talking | **Decided**, not built | [#35](https://github.com/UnbrokenTechnology/latchengine/issues/35) |
+| Tick number = wall-clock milliseconds >> 4, so servers agree on the tick without talking | **Decided**, partly built: `time::tick_at(ms)` does the shift; the game host still counts from its own start, not from a shared wall clock | `crates/latch_core/src/time.rs`, [#35](https://github.com/UnbrokenTechnology/latchengine/issues/35) |
 | A tick depends only on the state at its start and its inputs, so restore + re-run gives the same bits, on any number of servers or threads | **Built** and tested in one process (one and two servers) | `tests/schedule_replay.rs`, `tests/schedule_two_servers.rs` |
 | Save and restore the whole owned state at a tick boundary (`Snapshot`: tick, seed, every owned column's current buffer) | **Built** | `scheduler/snapshot.rs`; snapshot cost in `examples/schedule_bench.rs` |
 | After `Game::restore`, the caller queues recorded inputs again from `next_tick()` | **Built** | [GETTING_STARTED.md](../GETTING_STARTED.md) |
