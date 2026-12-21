@@ -55,6 +55,10 @@ Component bytes from outside the process (a save file, a script, a packet) are c
 
 All servers and clients of one world must run the same layouts: a hand-over or border copy carries component ids and bytes but no hash, so only its sizes are checked. Two limits remain: the hash does not see a field's type (`i32` to `u32` or `f32`), nor a change of meaning, such as another unit. Give the component a new name for those.
 
+## Rollback
+
+`Game` keeps the state before each of the last 16 ticks and the inputs of each, and runs again from the tick of an intent that comes late. `History` is the part a host of several servers uses directly. See [rollback.md](rollback.md) for the rule, the proof and the costs.
+
 ## Servers and relations
 
 A system can write only entities its simulation owns: write views cover owned rows only, and border copies live in a separate world that is only read. A relation is an entity of its own (for example `Link { a, b }`); `relation_owner(a, owner_a, b, owner_b)` gives it to the owner of the endpoint with the smaller key, which both sides compute alone. The owner updates the relation; the endpoints' servers read it as a border copy. A relation without state of its own, such as two bodies touching, needs no owner: every server that cares solves it and gets the same bits (`docs/order-free-solver.md`). Inputs are applied to border copies too, so both sides start the tick from the same state. `tests/schedule_two_servers.rs` shows the whole exchange: after each tick, hand over what changed owner, then send each server border copies of what its systems will look up.
@@ -69,6 +73,6 @@ Different servers can have different sets of grains and region boundaries. Use [
 
 ## Not done yet
 
-- Spawns from outside the tick (`Simulation::spawn`, a player joining) are not inputs: the network layer must log them with the inputs to replay them.
+- Spawns from outside the tick are logged and replayed by `Game::spawn` ([rollback.md](rollback.md)). A bare `Simulation::spawn` is not an input: who calls it must log it with the inputs to replay it.
 - Lookups go through a hash map per call (about 50-100 ns); fine for relations, not for spatial queries over many neighbours.
 - `World::register_system` and `SystemDescriptor` are the older, unchecked registry and are not used by the scheduler.

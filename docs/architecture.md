@@ -78,6 +78,7 @@ Temporary high-frequency simulation regions spawned during combat. Merge back af
 - Server runs authoritative sim
 - Client rolls back and resimulates on correction
 - 2-tick input buffer, 16-tick (256 ms) rollback window
+- The game loop keeps the 16 ticks and runs again from a late intent by itself: see [rollback.md](rollback.md)
 
 ## Crate Responsibilities
 

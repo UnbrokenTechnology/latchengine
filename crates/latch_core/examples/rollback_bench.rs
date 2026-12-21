@@ -67,7 +67,6 @@ struct Cooldown {
 }
 define_component!(Cooldown, 8_205, "BenchCooldown");
 
-
 // The kernels, shared by both versions.
 #[inline(always)]
 fn steer(v: Vel, t: Thrust, p: Pos) -> Vel {
@@ -183,7 +182,6 @@ fn sim(walkers: usize, props: usize) -> Simulation {
     sim
 }
 
-
 fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1e3
 }
@@ -195,11 +193,7 @@ fn median(mut v: Vec<f64>) -> f64 {
 
 /// Median ms of `tick` and of `keep` (called before each tick), after a
 /// warm-up of 20 ticks.
-fn measure(
-    sim: &mut Simulation,
-    ticks: usize,
-    mut keep: impl FnMut(&Simulation),
-) -> (f64, f64) {
+fn measure(sim: &mut Simulation, ticks: usize, mut keep: impl FnMut(&Simulation)) -> (f64, f64) {
     let inputs = TickInputs::new();
     let (mut kept, mut ticked) = (Vec::new(), Vec::new());
     for i in 0..ticks + 20 {

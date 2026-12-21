@@ -105,4 +105,3 @@ pub fn exchange(servers: &mut [Simulation; 2]) -> (usize, usize) {
 pub fn state(all: &BTreeMap<Key, (usize, EntityRecord)>) -> BTreeMap<Key, EntityRecord> {
     all.iter().map(|(k, (_, r))| (*k, r.clone())).collect()
 }
-

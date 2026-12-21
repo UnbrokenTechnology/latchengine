@@ -172,7 +172,10 @@ impl Game {
     pub fn spawn(&mut self, key: Key, entity: EntityBuilder) -> Result<(), SimError> {
         self.simulation.spawn(key, entity)?;
         if let Some(record) = self.simulation.record(key) {
-            self.spawns.entry(self.next_tick()).or_default().push(record);
+            self.spawns
+                .entry(self.next_tick())
+                .or_default()
+                .push(record);
         }
         Ok(())
     }
@@ -354,10 +357,18 @@ impl Game {
         self.simulation.tick(&commands)?;
         // What can no longer be run again needs no log.
         let oldest = self.history.oldest().unwrap_or(tick);
-        while self.inputs.first_key_value().is_some_and(|(&t, _)| t < oldest) {
+        while self
+            .inputs
+            .first_key_value()
+            .is_some_and(|(&t, _)| t < oldest)
+        {
             self.inputs.pop_first();
         }
-        while self.spawns.first_key_value().is_some_and(|(&t, _)| t < oldest) {
+        while self
+            .spawns
+            .first_key_value()
+            .is_some_and(|(&t, _)| t < oldest)
+        {
             self.spawns.pop_first();
         }
         self.spent += start.elapsed();

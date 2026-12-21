@@ -93,7 +93,10 @@ fn late_on_two_servers(seed: u64) {
     // One server, every intent on time.
     let mut on_time = Intents::new();
     for i in &intents {
-        on_time.entry(i.tick).or_default().insert(i.walker, i.thrust);
+        on_time
+            .entry(i.tick)
+            .or_default()
+            .insert(i.walker, i.thrust);
     }
     let mut single = build(scene(WALKERS, TETHERS), PageBudget::detect(), 0);
     let mut reference = Vec::new();
@@ -156,7 +159,9 @@ fn late_on_two_servers(seed: u64) {
             }
             hashes.insert(
                 t,
-                servers[0].state_hash().wrapping_add(servers[1].state_hash()),
+                servers[0]
+                    .state_hash()
+                    .wrapping_add(servers[1].state_hash()),
             );
             if t == now {
                 // The present tick: compare the whole state, entity by entity.
@@ -181,7 +186,11 @@ fn late_on_two_servers(seed: u64) {
         }
     }
     for (t, (hash, _)) in reference.iter().enumerate() {
-        assert_eq!(hashes[&(t as u64)], *hash, "seed {seed}: tick {t} at the end");
+        assert_eq!(
+            hashes[&(t as u64)],
+            *hash,
+            "seed {seed}: tick {t} at the end"
+        );
     }
     let split = state(&all_records(&[&servers[0], &servers[1]]));
     assert_eq!(split, reference.last().unwrap().1);
@@ -196,7 +205,10 @@ fn late_on_two_servers(seed: u64) {
         servers[1].entity_count()
     );
     assert!(rollbacks > 30);
-    assert!(handed_again > 20, "entities must cross inside spans run again");
+    assert!(
+        handed_again > 20,
+        "entities must cross inside spans run again"
+    );
     assert!(split_again > 20);
     assert!(late_on[0] > 0 && late_on[1] > 0);
     assert!(servers[0].entity_count() > 0 && servers[1].entity_count() > 0);
@@ -205,7 +217,10 @@ fn late_on_two_servers(seed: u64) {
 /// The reference state of tick `now`, when every intent up to it has
 /// arrived (only then must the two servers show it already).
 fn single_at<'a>(
-    reference: &'a [(u64, BTreeMap<latch_core::Key, latch_core::scheduler::EntityRecord>)],
+    reference: &'a [(
+        u64,
+        BTreeMap<latch_core::Key, latch_core::scheduler::EntityRecord>,
+    )],
     now: u64,
     log: &Intents,
     on_time: &Intents,

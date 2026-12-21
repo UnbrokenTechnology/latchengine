@@ -188,8 +188,12 @@ fn late_intents_give_the_state_of_intents_on_time() {
         );
 
         // The scene did what the test is about, inside spans run again.
-        let spawned = on_time.windows(2).any(|w| w[1].keys.len() > w[0].keys.len());
-        let despawned = on_time.windows(2).any(|w| w[1].keys.len() < w[0].keys.len());
+        let spawned = on_time
+            .windows(2)
+            .any(|w| w[1].keys.len() > w[0].keys.len());
+        let despawned = on_time
+            .windows(2)
+            .any(|w| w[1].keys.len() < w[0].keys.len());
         assert!(spawned && despawned);
         assert!(on_time.iter().any(|o| !o.events.is_empty()));
         assert!(game.simulation().contains(Key(77)));
@@ -313,7 +317,8 @@ fn several_late_intents_in_one_frame_cost_one_rerun() {
     }
     assert_eq!(game.pending_rerun(), Some(20));
     let mut seen = Vec::new();
-    game.step_observed(|_, _| {}, |tick, _| seen.push(tick)).unwrap();
+    game.step_observed(|_, _| {}, |tick, _| seen.push(tick))
+        .unwrap();
     assert_eq!(seen, (20..=30).collect::<Vec<_>>());
     assert_eq!(game.rollbacks().count, 1);
     assert_eq!(game.rollbacks().ticks_rerun, 10);

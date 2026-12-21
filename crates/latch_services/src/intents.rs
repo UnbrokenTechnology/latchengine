@@ -391,7 +391,10 @@ impl Sources {
     fn change(&mut self, change: impl Fn(&mut Sources) + 'static) {
         change(self);
         self.changed = true;
-        self.set.entry(self.front).or_default().push(Rc::new(change));
+        self.set
+            .entry(self.front)
+            .or_default()
+            .push(Rc::new(change));
     }
     fn edit<T: Intent>(&mut self, actor: Key, edit: Edit<T>) {
         self.change(move |sources| sources.slot::<T>(actor).edit(edit.clone()));
@@ -431,10 +434,16 @@ impl Sources {
     }
 
     pub fn possess<T: Intent>(&mut self, actor: Key, source: impl Source<T>) {
-        self.edit(actor, Edit::Possess(Some(Rc::new(source) as Rc<dyn Source<T>>)));
+        self.edit(
+            actor,
+            Edit::Possess(Some(Rc::new(source) as Rc<dyn Source<T>>)),
+        );
     }
     pub fn possess_at<T: Intent>(&mut self, tick: u64, actor: Key, source: impl Source<T>) {
-        self.edit(actor, Edit::Schedule(tick, Rc::new(source) as Rc<dyn Source<T>>));
+        self.edit(
+            actor,
+            Edit::Schedule(tick, Rc::new(source) as Rc<dyn Source<T>>),
+        );
     }
     pub fn release<T: Intent>(&mut self, actor: Key) {
         self.edit::<T>(actor, Edit::Possess(None));

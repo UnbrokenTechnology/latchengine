@@ -62,8 +62,7 @@ fn cast() -> Result<Cast> {
 
 fn chase(target: Key, speed: i8) -> impl Source<Locomotion> {
     ai(move |me, state| {
-        let (Some(mine), Some(theirs)) =
-            (state.get::<Position>(me), state.get::<Position>(target))
+        let (Some(mine), Some(theirs)) = (state.get::<Position>(me), state.get::<Position>(target))
         else {
             return Locomotion::default();
         };
@@ -179,7 +178,11 @@ fn late_packets_give_the_game_of_packets_on_time() -> Result<()> {
     assert_eq!(on_time.rollbacks.count, 0);
     assert_eq!(on_time.score, 1, "the remote player takes the pickup");
     assert_eq!(on_time.sounds[0], 1);
-    assert!(on_time.sounds[1] >= 4 && on_time.sounds[2] >= 4, "{:?}", on_time.sounds);
+    assert!(
+        on_time.sounds[1] >= 4 && on_time.sounds[2] >= 4,
+        "{:?}",
+        on_time.sounds
+    );
     // The packets matter: without them the game is another one.
     let silent = play(|_| None)?;
     assert_ne!(silent.hashes[30], on_time.hashes[30]);
@@ -188,10 +191,18 @@ fn late_packets_give_the_game_of_packets_on_time() -> Result<()> {
     for seed in [1, 5, 99, 2026, 77, 4242] {
         let mut next = lcg(seed);
         let late = play(|_| Some(next(17)))?;
-        assert!(late.rollbacks.count > 20, "seed {seed}: {:?}", late.rollbacks);
+        assert!(
+            late.rollbacks.count > 20,
+            "seed {seed}: {:?}",
+            late.rollbacks
+        );
         assert_eq!(late.rollbacks.deepest, 16);
         assert_eq!(late.rollbacks.refused, 0);
-        assert_eq!(late.settled, on_time.hashes[..late.settled.len()], "seed {seed}");
+        assert_eq!(
+            late.settled,
+            on_time.hashes[..late.settled.len()],
+            "seed {seed}"
+        );
         assert_eq!(late.hashes, on_time.hashes, "seed {seed}");
         assert_eq!(late.score, 1);
         // No sound twice. One whose tick is more than 8 ticks old when it
@@ -257,7 +268,8 @@ fn the_same_packet_twice_runs_nothing_again() -> Result<()> {
     for tick in 20..30 {
         cast.remote.receive(tick, &wish(tick).encode())?;
     }
-    cast.client.advance(Duration::ZERO, |_, _| panic!("no tick is due"))?;
+    cast.client
+        .advance(Duration::ZERO, |_, _| panic!("no tick is due"))?;
     assert_eq!(cast.client.game.rollbacks().count, 0);
 
     // A different goal for a past tick: settled at once, before any new tick.
