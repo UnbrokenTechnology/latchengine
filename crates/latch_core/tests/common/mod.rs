@@ -9,6 +9,7 @@ pub mod keyed_pile;
 pub mod limits_scene;
 pub mod locked_scene;
 pub mod logic_game;
+pub mod logic_pair;
 pub mod mixed_pair;
 pub mod mixed_scene;
 pub mod pile_overlap;

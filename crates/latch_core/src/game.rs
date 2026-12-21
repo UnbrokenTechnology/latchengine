@@ -11,7 +11,9 @@
 //! ```
 
 use crate::ecs::{Component, EntityBuilder};
-use crate::scheduler::{Key, Schedule, SimError, Simulation, Snapshot, System, TickInputs};
+use crate::scheduler::{
+    EntityRecord, History, Key, Schedule, SimError, Simulation, Snapshot, System, TickInputs,
+};
 use crate::time::FrameClock;
 use std::collections::{BTreeMap, VecDeque};
 use std::time::{Duration, Instant};
@@ -86,11 +88,39 @@ pub struct Timing {
 
 const HISTORY: usize = 256;
 
-/// A local simulation, its pending inputs and its frame clock.
+/// What rollback did since construction or the last `restore`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Rollbacks {
+    /// Times the game went back to an earlier tick and ran forward again.
+    pub count: u64,
+    /// Ticks run again, over all of them.
+    pub ticks_rerun: u64,
+    /// The most ticks run again in one of them.
+    pub deepest: u64,
+    /// Inputs refused because their tick had left the window.
+    pub refused: u64,
+}
+
+/// A local simulation, its inputs by tick, the last 16 ticks of state and
+/// its frame clock.
+///
+/// An input for a tick that already ran is not an error while that tick is
+/// one of the last [`ROLLBACK_TICKS`](crate::scheduler::ROLLBACK_TICKS): the game goes back to the start of
+/// that tick, applies it and runs forward to the present again, before the
+/// next step. The result is the state the game would have had if the input
+/// had been there on time. An input for an older tick is refused
+/// ([`PastTick`]): see `docs/rollback.md`.
 pub struct Game {
     simulation: Simulation,
     clock: FrameClock,
+    /// Given inputs: the queue for coming ticks and the log of the window.
     inputs: BTreeMap<u64, TickInputs>,
+    /// Entities added between ticks, by the tick they were added before.
+    spawns: BTreeMap<u64, Vec<EntityRecord>>,
+    history: History,
+    rerun_from: Option<u64>,
+    rollbacks: Rollbacks,
+    spent: Duration,
     costs: VecDeque<Duration>,
 }
 
@@ -120,6 +150,11 @@ impl Game {
             simulation,
             clock: FrameClock::default(),
             inputs: BTreeMap::new(),
+            spawns: BTreeMap::new(),
+            history: History::new(),
+            rerun_from: None,
+            rollbacks: Rollbacks::default(),
+            spent: Duration::ZERO,
             costs: VecDeque::with_capacity(HISTORY),
         }
     }
@@ -132,8 +167,14 @@ impl Game {
         &self.simulation
     }
 
+    /// Add an entity before the next tick. The game remembers it for as
+    /// long as that tick can be run again.
     pub fn spawn(&mut self, key: Key, entity: EntityBuilder) -> Result<(), SimError> {
-        self.simulation.spawn(key, entity)
+        self.simulation.spawn(key, entity)?;
+        if let Some(record) = self.simulation.record(key) {
+            self.spawns.entry(self.next_tick()).or_default().push(record);
+        }
+        Ok(())
     }
 
     /// Start at the origin. The key identifies this entity across replay.
@@ -167,14 +208,65 @@ impl Game {
             .set(key, value);
     }
 
-    /// Queue recorded commands. Past ticks require a restore first.
-    /// The last value for the same entity and component at a tick wins.
+    /// The inputs of `tick`, to add to. The last value for the same entity
+    /// and component at a tick wins.
+    ///
+    /// `tick` may be one of the last 16 ticks that already
+    /// ran: the game then runs again from that tick before its next step.
+    /// An older tick is refused, and nothing changes.
     pub fn inputs_at(&mut self, tick: u64) -> Result<&mut TickInputs, PastTick> {
-        let next = self.next_tick();
-        if tick < next {
-            return Err(PastTick { tick, next });
-        }
+        self.rerun_from(tick)?;
         Ok(self.inputs.entry(tick).or_default())
+    }
+
+    /// Set a component at the start of `tick`, as [`inputs_at`](Self::inputs_at).
+    pub fn input_at<T: Component + Copy>(
+        &mut self,
+        tick: u64,
+        key: Key,
+        value: T,
+    ) -> Result<(), PastTick> {
+        self.inputs_at(tick)?.set(key, value);
+        Ok(())
+    }
+
+    /// Say that what a tick's sampler answers for `tick` has changed (a
+    /// late packet in a source the sampler reads). The game runs again from
+    /// `tick` before its next step. Nothing to do for a tick still to come.
+    pub fn rerun_from(&mut self, tick: u64) -> Result<(), PastTick> {
+        let next = self.next_tick();
+        if tick >= next {
+            return Ok(());
+        }
+        if !self.history.holds(tick) {
+            self.rollbacks.refused += 1;
+            return Err(PastTick {
+                tick,
+                next,
+                oldest: self.history.oldest(),
+            });
+        }
+        self.rerun_from = Some(self.rerun_from.map_or(tick, |t| t.min(tick)));
+        Ok(())
+    }
+
+    /// The tick the game will run again from at its next step, if any.
+    pub fn pending_rerun(&self) -> Option<u64> {
+        self.rerun_from
+    }
+
+    /// The oldest tick an input is still accepted for.
+    pub fn oldest_open_tick(&self) -> u64 {
+        self.history.oldest().unwrap_or(self.next_tick())
+    }
+
+    pub fn rollbacks(&self) -> Rollbacks {
+        self.rollbacks
+    }
+
+    /// The kept start-of-tick states (for their size).
+    pub fn history(&self) -> &History {
+        &self.history
     }
 
     /// Execute exactly one tick independent of frame pacing. As for Simulation,
@@ -183,19 +275,102 @@ impl Game {
         self.step_with(|_, _| {})
     }
 
+    /// `sample` adds to the inputs of the tick about to run. After a late
+    /// input it is asked again for every tick run again, oldest first, with
+    /// the state of that tick: it must answer from the state, the tick
+    /// number and values it kept for that tick, never from a device as it
+    /// is now. (`latch_services::intents::Sources` keeps device samples.)
     pub fn step_with(
         &mut self,
-        sample: impl FnOnce(&Simulation, &mut TickInputs),
+        sample: impl FnMut(&Simulation, &mut TickInputs),
+    ) -> Result<(), SimError> {
+        self.step_observed(sample, |_, _| {})
+    }
+
+    /// As `step_with`; `after_tick` sees every completed tick, the ticks
+    /// run again included, in order.
+    pub fn step_observed(
+        &mut self,
+        mut sample: impl FnMut(&Simulation, &mut TickInputs),
+        mut after_tick: impl FnMut(u64, &Simulation),
+    ) -> Result<(), SimError> {
+        self.settle(&mut sample, &mut after_tick)?;
+        let id = self.next_tick();
+        self.run_tick(&mut sample)?;
+        self.count_cost();
+        after_tick(id, &self.simulation);
+        Ok(())
+    }
+
+    /// Go back to the tick of the oldest late input and run forward to the
+    /// present again. Entities added between ticks are added again at the
+    /// same tick boundary.
+    fn settle(
+        &mut self,
+        sample: &mut dyn FnMut(&Simulation, &mut TickInputs),
+        after_tick: &mut dyn FnMut(u64, &Simulation),
+    ) -> Result<(), SimError> {
+        let Some(from) = self.rerun_from.take() else {
+            return Ok(());
+        };
+        let present = self.next_tick();
+        if from >= present {
+            return Ok(());
+        }
+        let start = Instant::now();
+        self.history.rewind(&mut self.simulation, from)?;
+        self.spent += start.elapsed();
+        self.rollbacks.count += 1;
+        self.rollbacks.ticks_rerun += present - from;
+        self.rollbacks.deepest = self.rollbacks.deepest.max(present - from);
+        while self.next_tick() < present {
+            let id = self.next_tick();
+            if id > from {
+                self.spawn_again(id)?;
+            }
+            self.run_tick(sample)?;
+            after_tick(id, &self.simulation);
+        }
+        self.spawn_again(present)
+    }
+
+    fn spawn_again(&mut self, tick: u64) -> Result<(), SimError> {
+        for record in self.spawns.get(&tick).into_iter().flatten() {
+            self.simulation.insert(record)?;
+        }
+        Ok(())
+    }
+
+    /// Keep the state, take the given inputs, ask the sampler, tick.
+    fn run_tick(
+        &mut self,
+        sample: &mut dyn FnMut(&Simulation, &mut TickInputs),
     ) -> Result<(), SimError> {
         let start = Instant::now();
-        let mut commands = self.inputs.remove(&self.next_tick()).unwrap_or_default();
+        let tick = self.next_tick();
+        self.history.record(&self.simulation);
+        let mut commands = self.inputs.get(&tick).cloned().unwrap_or_default();
         sample(&self.simulation, &mut commands);
         self.simulation.tick(&commands)?;
+        // What can no longer be run again needs no log.
+        let oldest = self.history.oldest().unwrap_or(tick);
+        while self.inputs.first_key_value().is_some_and(|(&t, _)| t < oldest) {
+            self.inputs.pop_first();
+        }
+        while self.spawns.first_key_value().is_some_and(|(&t, _)| t < oldest) {
+            self.spawns.pop_first();
+        }
+        self.spent += start.elapsed();
+        Ok(())
+    }
+
+    /// One timing sample per new tick: the tick, keeping its state, and
+    /// any ticks run again before it.
+    fn count_cost(&mut self) {
         if self.costs.len() == HISTORY {
             self.costs.pop_front();
         }
-        self.costs.push_back(start.elapsed());
-        Ok(())
+        self.costs.push_back(std::mem::take(&mut self.spent));
     }
 
     /// Feed elapsed wall time once per frame. Keep up to three batches of four steps.
@@ -214,6 +389,9 @@ impl Game {
     }
 
     /// Sample live input once per actual step, including catch-up steps.
+    /// Late inputs are settled first, also when no step is due: both
+    /// closures then see the ticks run again (see `step_with`). The
+    /// returned count is of new ticks only.
     pub fn advance_with_input(
         &mut self,
         elapsed: Duration,
@@ -221,9 +399,11 @@ impl Game {
         mut after_tick: impl FnMut(u64, &Simulation),
     ) -> Result<u32, SimError> {
         let count = self.clock.add(elapsed);
+        self.settle(&mut before_tick, &mut after_tick)?;
         for _ in 0..count {
             let id = self.next_tick();
-            self.step_with(&mut before_tick)?;
+            self.run_tick(&mut before_tick)?;
+            self.count_cost();
             self.clock.consume();
             after_tick(id, &self.simulation);
         }
@@ -240,11 +420,17 @@ impl Game {
     }
 
     /// Restore a tick boundary. Requeue recorded commands from this tick on.
-    /// Wall time, timing history and speculative input do not survive a rewind.
+    /// Wall time, timing history, speculative input and the rollback
+    /// history do not survive: inputs for ticks before this one are refused.
     pub fn restore(&mut self, snapshot: &Snapshot) -> Result<(), SimError> {
         self.simulation.restore(snapshot)?;
         self.clock = FrameClock::default();
         self.inputs.clear();
+        self.spawns.clear();
+        self.history.clear();
+        self.rerun_from = None;
+        self.rollbacks = Rollbacks::default();
+        self.spent = Duration::ZERO;
         self.costs.clear();
         Ok(())
     }
@@ -274,10 +460,15 @@ impl Game {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("input tick {tick} has already run (next tick {next}); restore before replaying it")]
+#[error(
+    "input tick {tick} is older than the rollback window \
+     (oldest tick held {oldest:?}, next tick {next})"
+)]
 pub struct PastTick {
     pub tick: u64,
     pub next: u64,
+    /// The oldest tick an input was still accepted for, if any is held.
+    pub oldest: Option<u64>,
 }
 
 #[cfg(test)]

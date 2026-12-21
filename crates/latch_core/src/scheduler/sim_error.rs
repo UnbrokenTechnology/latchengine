@@ -26,4 +26,6 @@ pub enum SimError {
     GhostIsOwned { key: Key },
     #[error("input for entity {key:?} sets component {component}, which it does not have")]
     InputComponentMissing { key: Key, component: ComponentId },
+    #[error("tick {tick} is not in the history (oldest tick held: {oldest:?})")]
+    TickNotHeld { tick: u64, oldest: Option<u64> },
 }

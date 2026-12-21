@@ -67,6 +67,12 @@ pub struct Cues {
     pub(crate) steps: Footsteps,
     rules: BTreeMap<&'static str, Rule>,
     heard: BTreeSet<EventId>,
+    /// The tick presented last, and the span of ticks last run again
+    /// (first tick, tick that was the latest when it began).
+    shown: Option<u64>,
+    again: Option<(u64, u64)>,
+    /// Events of that span that happened again in the new run.
+    confirmed: BTreeSet<EventId>,
     history: PresentationHistory,
     restarting: bool,
     retired: Option<EventId>,
@@ -79,6 +85,9 @@ impl Default for Cues {
             steps: Default::default(),
             rules: BTreeMap::new(),
             heard: BTreeSet::new(),
+            shown: None,
+            again: None,
+            confirmed: BTreeSet::new(),
             history: Default::default(),
             restarting: false,
             retired: None,
@@ -129,14 +138,48 @@ impl Cues {
     fn first(&mut self, id: EventId) -> bool {
         if self.history.latest_tick().saturating_sub(id.tick) > LATE_TICKS
             || self.retired.is_some_and(|old| id <= old)
-            || !self.heard.insert(id)
         {
             return false;
         }
+        if self.heard.contains(&id) {
+            self.confirmed.insert(id);
+            return false;
+        }
+        if let Some(moved) = self.moved(id) {
+            // Heard already, for a tick the correction took it away from.
+            self.heard.remove(&moved);
+            self.heard.insert(id);
+            self.confirmed.insert(id);
+            return false;
+        }
+        self.heard.insert(id);
         if self.heard.len() > HISTORY_LIMIT {
             self.retired = self.heard.pop_first();
         }
         true
+    }
+
+    /// After ticks were run again with a late intent, an event can come
+    /// out a few ticks earlier or later than in the run that was heard (a
+    /// pickup reached two ticks later). It is the same event to the ear:
+    /// find the heard one that the new run has not confirmed, of the same
+    /// entity, kind and number, at most `LATE_TICKS` away.
+    fn moved(&self, id: EventId) -> Option<EventId> {
+        let (from, to) = self.again?;
+        let first = EventId {
+            tick: id.tick.saturating_sub(LATE_TICKS).max(from),
+            entity: Key(0),
+            kind: "",
+            occurrence: 0,
+        };
+        self.heard
+            .range(first..)
+            .take_while(|old| old.tick <= to && old.tick <= id.tick + LATE_TICKS)
+            .find(|old| {
+                (old.entity, old.kind, old.occurrence) == (id.entity, id.kind, id.occurrence)
+                    && !self.confirmed.contains(old)
+            })
+            .copied()
     }
 
     /// Start a new playthrough explicitly, including a restart near tick zero.
@@ -153,12 +196,21 @@ impl Cues {
             self.steps = Default::default();
             self.retired = None;
             self.heard.clear();
+            self.shown = None;
+            self.again = None;
+            self.confirmed.clear();
         }
     }
 
     /// Present after each completed tick, including catch-up.
     pub fn present(&mut self, state: &Simulation, scene: &mut Scene) {
         self.observe(state, scene);
+        let tick = state.tick_number().saturating_sub(1);
+        if let Some(last) = self.shown.filter(|&last| tick <= last) {
+            self.again = Some((tick, last));
+            self.confirmed.clear();
+        }
+        self.shown = Some(tick);
         for event in state.events() {
             self.respond(state, scene, event.id, event.payload(), Priority::Normal);
         }

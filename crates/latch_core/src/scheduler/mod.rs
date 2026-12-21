@@ -17,6 +17,9 @@
 //!   advances it; `save`/`restore`, `take`/`insert` (hand-over) and
 //!   `set_ghosts` (border copies) are what the network layer uses between
 //!   ticks.
+//! * [`History`]: the start-of-tick states of the last [`ROLLBACK_TICKS`]
+//!   ticks. `Game` keeps one and re-runs from the tick of a late input
+//!   (`docs/rollback.md`).
 //!
 //! What the result depends on: the state at the start of the tick, the
 //! [`TickInputs`], the tick number and the seed ([`TickInfo`]). It does not
@@ -29,6 +32,7 @@ mod chunk;
 mod command;
 mod compiled_system;
 mod entity_record;
+mod history;
 mod key;
 mod key_index;
 mod relation_owner;
@@ -46,6 +50,7 @@ mod tick_inputs;
 pub use access_error::AccessError;
 pub use chunk::Chunk;
 pub use entity_record::EntityRecord;
+pub use history::{History, ROLLBACK_TICKS};
 pub use key::{Key, KEY_COMPONENT_ID};
 pub use relation_owner::relation_owner;
 pub use schedule::Schedule;
