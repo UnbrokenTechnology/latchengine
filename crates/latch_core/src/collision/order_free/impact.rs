@@ -344,7 +344,7 @@ fn solve_group(
     // velocity and its remainder (`PassState::kept`), so the passes of this
     // tick work with the slower whole speeds and nothing is lost over ticks.
     let mut kept = vec![DVec3::ZERO; group.len()];
-    if gain > 0. {
+    if gain > 0. && !scene.alt.estimate_exact {
         for (v, k) in solved.iter_mut().zip(&mut kept) {
             *k = *v - v.trunc();
             *v = v.trunc();
@@ -354,7 +354,8 @@ fn solve_group(
     // tick for everyone. A stationary neighbour can move only half the
     // margin. Shortening only its path would crush it under the striker.
     let fastest = solved.iter().map(|v| v.length()).fold(0., f64::max);
-    let remaining = (1. - f64::from(time)).min(0.5 * f64::from(params.contact_margin.max(0)) / fastest.max(1.));
+    let whole = 1. - f64::from(time);
+    let remaining = if scene.alt.estimate_full_step { whole } else { whole.min(0.5 * f64::from(params.contact_margin.max(0)) / fastest.max(1.)) };
     for (l, &i) in group.iter().enumerate() {
         let off = to_fixed(solved[l].to_array().map(|x| x as f32));
         states[i].kept = to_fixed(kept[l].to_array().map(|x| x as f32));

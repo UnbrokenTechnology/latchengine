@@ -79,6 +79,8 @@ pub fn alternates() -> Alternates {
         match name {
             "sleep" => alt.sleepers_pass = value.parse().unwrap_or(2),
             "keep" => alt.sleepers_keep = true,
+            "exact" => alt.estimate_exact = true,
+            "fullstep" => alt.estimate_full_step = true,
             "rem" => alt.remainder = match value { "contact" => Remainder::InContact, "never" => Remainder::Never, _ => panic!("rem={value}") },
             "cut" => alt.cut_off = value.parse().unwrap_or(2),
             "cutall" => (alt.cut_off, alt.cut_off_in_contact) = (value.parse().unwrap_or(2), true),

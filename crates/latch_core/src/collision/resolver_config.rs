@@ -22,6 +22,13 @@ pub struct Alternates {
     /// The cut-off also stops bodies that touched something in the tick.
     /// Off: only bodies that touched nothing.
     pub cut_off_in_contact: bool,
+    /// The impact estimate stores what it solved and never rounds a group's
+    /// velocities towards zero (the remainder holds the part below a unit).
+    pub estimate_exact: bool,
+    /// The impact estimate moves a struck group for the whole rest of the
+    /// tick instead of at most half the contact margin: places follow the
+    /// solved velocities, and the passes take out the overlap that makes.
+    pub estimate_full_step: bool,
 }
 
 /// Which bodies keep the part of their velocity below one unit to the next tick.
