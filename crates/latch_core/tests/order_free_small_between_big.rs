@@ -4,12 +4,13 @@
 mod common;
 
 use common::mixed_scene::*;
-use common::pressed_in::Pile;
+use common::pressed_in::{Pile, Watch};
 use common::sand_scene::{Pos, Sand, Vel};
 use latch_core::collision::{RegionResolver, SleepParams, SphereBody, SphereParams};
 use latch_core::ecs::World;
 use latch_core::scheduler::Key;
 use latch_core::spawn;
+use rayon::prelude::*;
 
 const PASSES: usize = 10;
 
@@ -80,7 +81,10 @@ fn nothing_goes_through_in_other_piles() {
 /// moving after they had settled.
 #[test]
 fn same_mass_piles_sleep_without_deep_overlap_or_pass_through() {
-    for (seed, peak_limit) in [(1, 24.0), (2, 25.0), (3, 25.0), (5, 30.0)] {
+    // How deep the worst press of a fall goes is chance: 24% on average, 4%
+    // either way (`measure_many_piles`).
+    let peak_limit = 35.0;
+    for seed in [1, 2, 3, 5] {
         let mut pile = Pile::changed(2_880, seed, PASSES, |b| b.body.mass = 1);
         let watch = pile.watch(1_500);
         let name = format!("one mass, seed {seed}");
@@ -160,6 +164,36 @@ fn measure_mixed_piles() {
                 println!("{passes} passes, {what}, pile {seed}: {:?}", Pile::changed(2_880, seed, passes, change).watch(1_500));
             }
         }
+    }
+}
+
+/// One pile says little, as chance decides its worst press: averages over 32.
+#[test]
+#[ignore = "measurement"]
+fn measure_many_piles() {
+    let kinds: [(&str, fn(&mut Ball)); 3] = [
+        ("sizes and masses differ", |_| {}),
+        ("only sizes differ", |b| b.body.mass = 1),
+        ("all alike", |b| b.body = SphereBody { diameter: 1_500, mass: 1 }),
+    ];
+    for (what, change) in kinds {
+        let watch = |seed| {
+            let mut pile = Pile::changed(2_880, seed, PASSES, change);
+            (pile.watch(250), pile.watch(150))
+        };
+        let seen: Vec<_> = (100..132u64).into_par_iter().map(watch).collect();
+        let column = |name: &str, of: &dyn Fn(&(Watch, Watch)) -> f64| {
+            let values: Vec<f64> = seen.iter().map(of).collect();
+            let mean = values.iter().sum::<f64>() / values.len() as f64;
+            let spread = (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (values.len() - 1) as f64).sqrt();
+            println!("{what}, {name}: {mean:.3}, spread {spread:.3}, most {:.1}", values.iter().copied().fold(0.0, f64::max));
+        };
+        column("worst overlap", &|w| w.0.worst);
+        column("ticks over 25%", &|w| w.0.ticks_over_25 as f64);
+        column("awake after 250 ticks", &|w| w.0.awake_at_end as f64);
+        column("awake after 400 ticks", &|w| w.1.awake_at_end as f64);
+        column("worst overlap after 400 ticks", &|w| w.1.worst_at_end);
+        column("mean overlap after 400 ticks", &|w| w.1.mean_at_end);
     }
 }
 
