@@ -10,6 +10,15 @@ pub struct ResolverConfig {
     /// Maximum number of neighbour steps from a strike for the initial
     /// impact estimate. Zero disables the estimate. All servers must agree.
     pub impact_reach: usize,
+    /// Order-free solver with impact records (`GrainMotion::record`): at the
+    /// edge of its reach an impact estimate counts the mass of the bodies
+    /// that push from outside it, and they pay the change of velocity back
+    /// in a later tick. Off (the default): only as far as the estimate
+    /// itself adds no kinetic energy to its bodies, so the energy never
+    /// rises. On: in full, so a push crosses a long row `impact_reach` bodies
+    /// a tick, and the row has too much energy and momentum until the far
+    /// pushers have paid (a few ticks). All servers must agree.
+    pub impact_lends: bool,
     /// A block is `2^block_shift` cells along each axis (cells are one
     /// diameter wide). 3 gives 8³ = 512 cells, about 600 packed grains.
     pub block_shift: u32,
@@ -41,6 +50,7 @@ impl Default for ResolverConfig {
         Self {
             iterations: 10,
             impact_reach: 16,
+            impact_lends: false,
             block_shift: 3,
             target_region_grains: 1_000,
             max_region_blocks: 4,

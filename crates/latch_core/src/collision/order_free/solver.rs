@@ -5,6 +5,7 @@ use super::fixed::{add, from_units, remainder, round_to_units, split, sub, to_f3
 use super::light_body::{is_light_for, Heavier, Light, Press};
 use super::link_groups::LinkGroups;
 use super::pair_push::{together, PairState, Side, Wish};
+use super::record::{self, Mark};
 use super::relations::{reach, Relations};
 use super::wake::Wake;
 use crate::collision::grain_envelope::keep_in_envelope;
@@ -12,7 +13,7 @@ use crate::collision::region_solve::contact_model;
 use crate::collision::rest_state::next_rest;
 use crate::collision::sphere_kernel::ContactModel;
 use crate::collision::vec3::{self, dot};
-use crate::collision::{GrainMotion, SphereParams};
+use crate::collision::{GrainMotion, ImpactRecord, ResolverConfig, SphereParams};
 use rayon::prelude::*;
 
 /// How many relations are assumed to push a body in the first pass, when
@@ -61,6 +62,8 @@ pub(crate) struct PassState {
 pub(crate) struct Solved {
     pub last: Vec<PassState>,
     pub before_last: Vec<PassState>,
+    /// Every body's impact record as this tick leaves it.
+    pub marks: Vec<Mark>,
 }
 
 /// The tick's bodies and what connects them.
@@ -75,7 +78,8 @@ pub(crate) struct Scene<'a> {
 /// Run `passes` passes. After pass `k` a body's state depends on the bodies
 /// at most `k` relations away from the initial impact estimates. A linked group counts
 /// as one body.
-pub(crate) fn solve(scene: Scene, passes: usize, impact_reach: usize) -> Solved {
+pub(crate) fn solve(scene: Scene, config: &ResolverConfig) -> Solved {
+    let (passes, impact_reach) = (config.iterations, config.impact_reach);
     let Scene { bodies, links, params, .. } = scene;
     let model = contact_model(params);
     let mut before: Vec<PassState> =
@@ -84,14 +88,20 @@ pub(crate) fn solve(scene: Scene, passes: usize, impact_reach: usize) -> Solved 
     // One entry per body and relation, if any pair is unequal enough.
     let unequal = |i: usize| scene.relations.of(i).iter().any(|&j| is_light_for(&bodies[i], &bodies[j as usize]));
     let entries = if (0..bodies.len()).into_par_iter().any(unequal) { scene.relations.first(bodies.len()) } else { 0 };
+    // Records of earlier impacts, cut down to what still touches. Only an
+    // impact estimate writes one, so a world without any skips all of this.
+    let recorded = bodies.par_iter().with_min_len(1024).any(|b| b.motion.record.behind != 0);
+    let mut marks: Vec<Mark> =
+        if recorded { (0..bodies.len()).into_par_iter().map(|i| record::carried(i, scene)).collect() } else { vec![Mark::default(); bodies.len()] };
     if entries > 0 && impact_reach > 0 {
-        super::impact::seed(scene, &mut before, impact_reach);
+        super::impact::seed(scene, &mut before, &mut marks, impact_reach, config.impact_lends);
     }
+    let owing = marks.par_iter().with_min_len(1024).any(|m| m.owed != [0; 3]);
     let mut presses_before = vec![Press::default(); entries];
     let mut presses = presses_before.clone();
     for pass in 0..passes {
         let which = Pass { first: pass == 0, last: pass + 1 == passes };
-        let read = Before { states: &before, presses: &presses_before };
+        let read = Before { states: &before, presses: &presses_before, marks: owing.then_some(&marks[..]) };
         let relax_all = |(task, (states, presses)): (usize, (&mut [PassState], &mut [Press]))| {
             let first = task * TASK;
             let mut rest = presses;
@@ -120,7 +130,7 @@ pub(crate) fn solve(scene: Scene, passes: usize, impact_reach: usize) -> Solved 
         }
         std::mem::swap(&mut before, &mut after);
     }
-    Solved { last: before, before_last: after }
+    Solved { last: before, before_last: after, marks }
 }
 
 /// The bodies in groups of `TASK`, each with the entries of its relations
@@ -154,6 +164,8 @@ struct Wishes<'a> {
 struct Before<'a> {
     states: &'a [PassState],
     presses: &'a [Press],
+    /// The records, if any body still owes a change of velocity.
+    marks: Option<&'a [Mark]>,
 }
 
 #[derive(Clone, Copy)]
@@ -193,13 +205,14 @@ fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactMode
         if sleeps && (other_sleeps || (other.immovable && other.disp == [0; 3])) {
             continue;
         }
+        let seen = before.marks.map_or([0; 3], |marks| record::seen(i, j as usize, marks, bodies, params.contact_margin));
         let mut pair = PairState {
-            me: side(body, &me, other, pass),
-            other: side(other, it, body, pass),
+            me: side(body, &me, other, pass, params),
+            other: side(other, it, body, pass, params),
             reach: reach(body, other),
             start: to_f32(sub(add(start_offset(body, other), me.shift), it.shift)),
             end: to_f32(sub(sub(me.end, me.shift), sub(it.end, it.shift))),
-            off: to_f32(sub(me.off, it.off)),
+            off: to_f32(sub(me.off, add(it.off, seen))),
         };
         // A sleeping body does not yield to what merely leans on it, but a
         // hit moves it at once: otherwise a pebble would stop a truck.
@@ -236,7 +249,7 @@ fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactMode
             // The lighter one works out the push, the heavier one takes it a
             // pass later. (One that sleeps works out nothing.)
             if light {
-                heavier.push(Heavier { entry: k, body: other, state: it, pair });
+                heavier.push(Heavier { entry: k, body: other, state: it, seen, pair });
             } else {
                 let theirs = before.presses[relations.mirror(entry + k)];
                 pressed = add(pressed, theirs.push);
@@ -314,7 +327,7 @@ fn confine(body: &Body, state: PassState, params: &SphereParams, model: &Contact
 }
 
 /// What a relation needs to know of one of its bodies.
-fn side(body: &Body, state: &PassState, other: &Body, pass: Pass) -> Side {
+fn side(body: &Body, state: &PassState, other: &Body, pass: Pass, params: &SphereParams) -> Side {
     let pushes = |counted: u32| {
         // How many neighbours of the other's size fit around this body.
         let around = (body.diameter as f32 + other.diameter as f32) / (2.0 * other.diameter as f32);
@@ -323,6 +336,7 @@ fn side(body: &Body, state: &PassState, other: &Body, pass: Pass) -> Side {
     Side {
         key: body.key,
         mass: body.mass,
+        place: record::place_mass(body, other, params.contact_margin),
         fixed: body.immovable || (body.asleep && !state.struck),
         held: state.held || body.supported || body.is_still(),
         stopped: state.stopped,
@@ -362,7 +376,7 @@ impl Solved {
         let (body, state) = (&bodies[i], &self.last[i]);
         if body.asleep && !state.struck {
             let rest = woken.rest(body.motion.rest);
-            return GrainMotion { pos: body.motion.pos, vel: [0; 3], rest, frac: [0; 3] };
+            return GrainMotion { pos: body.motion.pos, vel: [0; 3], rest, frac: [0; 3], record: ImpactRecord::default() };
         }
         let moved = state.end;
         let pos = [0, 1, 2].map(|a| {
@@ -377,7 +391,7 @@ impl Solved {
         let rest = if state.struck { 0 } else { next_rest(body.motion.rest, self.is_at_rest(i, moved, scene), &params.sleep) };
         // A linked group falls asleep as a whole (see `LinkGroups::build`).
         if params.sleep.ticks > 0 && rest >= params.sleep.ticks && !state.struck && !body.linked {
-            return GrainMotion { pos, vel: [0; 3], rest, frac: [0; 3] };
+            return GrainMotion { pos, vel: [0; 3], rest, frac: [0; 3], record: ImpactRecord::default() };
         }
         let damping = if state.touched { params.linear_damping } else { 1.0 };
         // Only contacts lift a body out of something it stands on.
@@ -391,7 +405,10 @@ impl Solved {
         let left = if damping == 1.0 { left } else { to_fixed(to_f32(left).map(|v| v * damping)) };
         let total = add(to_fixed(carried.map(|v| v * damping)), left);
         let stored = total.map(split);
-        GrainMotion { pos, vel: stored.map(|s| s.0), rest, frac: stored.map(|s| s.1) }
+        let mark = &self.marks[i];
+        let owed = mark.owed.map(|v| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
+        let record = if mark.behind == 0 { ImpactRecord::default() } else { ImpactRecord { behind: mark.behind, owed } };
+        GrainMotion { pos, vel: stored.map(|s| s.0), rest, frac: stored.map(|s| s.1), record }
     }
 
     /// The body moved little and ends overlapping nothing by much. Other
@@ -488,14 +505,14 @@ mod tests {
             sleep: SleepParams::for_diameter(2_000),
         };
         let body = |key, x| {
-            let motion = GrainMotion { pos: [x, 0, 0], vel: [0; 3], rest: params.sleep.ticks - 1, frac: [0; 3] };
+            let motion = GrainMotion { pos: [x, 0, 0], rest: params.sleep.ticks - 1, ..GrainMotion::default() };
             Body::new(key, motion, SphereBody { diameter: 2_000, mass: 1 }, false, &params)
         };
         let bodies = [body(1, 0), body(2, 1_903)];
         let links = LinkGroups::default();
         let relations = Relations::find(&bodies, &links, 500);
         let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params: &params };
-        let mut state = Solved { last: vec![PassState::default(); 2], before_last: vec![PassState::default(); 2] };
+        let mut state = Solved { last: vec![PassState::default(); 2], before_last: vec![PassState::default(); 2], marks: vec![Mark::default(); 2] };
         // Three units to spare. Both see a stationary neighbour in the
         // previous pass. Rounding 1.5 units inward twice costs four.
         for (step, sleeps) in [(1.5, false), (1.0, true)] {
@@ -512,7 +529,7 @@ mod tests {
         let relations = Relations::find(&bodies, &links, 500);
         let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params };
         let last = PassState { end: to_fixed(off), off: to_fixed(off), kept: to_fixed(kept), touched: true, ..PassState::default() };
-        Solved { last: vec![last], before_last: vec![PassState::default()] }.finish(0, scene, Wake::None)
+        Solved { last: vec![last], before_last: vec![PassState::default()], marks: vec![Mark::default()] }.finish(0, scene, Wake::None)
     }
 
     fn space(linear_damping: f32, sleep: SleepParams) -> SphereParams {

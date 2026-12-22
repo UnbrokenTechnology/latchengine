@@ -91,7 +91,7 @@ In `order_free_impacts.rs`, straight horizontal rows on the floor start asleep e
 
 At 1,000:1, all 30 floor rows with 3, 6 or 12 lights and gaps of 1, 10, 50, 100 or 400 reached 95% by tick 18 at 300 or tick 10 at 3,000. The largest overlaps were 2.65% and 9.65% respectively. In the original three-light bend at 3,000, peak overlap fell from 16.19% with the first estimate to 0.03%. At three angles with friction 0 or 0.2 the largest fast peak was 6.66%. None of these rows crossed in 601 ticks.
 
-The default reach is the smallest tested that gave every length from 1 to 26 lights at least 95% by tick five at both speeds. For fewer copies, R = 13 shares speed on impact through 12 lights but reached 79.55% compression somewhere in that longer sweep. At ten passes, R = 4, 7, 10, 13, 16 and 20 give 23, 32, 41, 50, 59 and 71 hops respectively. Run the ignored `measure_reach` test for individual lengths and `order_free_cost` with `REACH` and optionally `SETTLE=1` for timings.
+The default reach is the smallest tested that gave every length from 1 to 26 lights at least 95% by tick five at both speeds. For fewer copies, R = 13 shares speed on impact through 12 lights but reached 79.55% compression somewhere in that longer sweep. At ten passes, R = 4, 7, 10, 13, 16 and 20 give 24, 33, 42, 51, 60 and 72 hops respectively. Run the ignored `measure_reach` test for individual lengths and `order_free_cost` with `REACH` and optionally `SETTLE=1` for timings.
 
 The following sweep uses 1,000:1 straight rows on a floor with sleeping on, no friction or damping loss and ten passes. The first length column gives the last length with all speeds equal to the rounded common speed on the first tick. The next three give all lengths reaching 95% at the far end. Peaks cover 20 ticks. Times in the last column predate the sleep changes and are medians of three separate runs of 20,000 active mixed spheres per reach, independent of the row speed. Differences between settings were smaller than the variation between runs.
 
@@ -114,6 +114,54 @@ The following sweep uses 1,000:1 straight rows on a floor with sleeping on, no f
 
 Equal masses skip the estimate but still check the placement limit. Profiling 100,000 active equal grains showed that computing the swept contact separately for placement and momentum was expensive. Inlining `PairState::touch` lets each caller use only the fields it needs. Five paired release runs on an M1 Max gave 179.24 → 165.72 ms per tick for active equal grains and 53.01 → 53.02 for 20,000 active mixed spheres, excluding copying. With identical settled beds and 20 bodies still falling, times were 43.50 → 41.77 and 8.65 → 8.93 respectively. These are medians of 50-tick medians. All four scene checksums matched between builds.
 
+## Impact records
+
+An estimate reaches R bodies from a strike and starts anew every tick. A body at its far edge used to meet the rest of a long row as if it were alone, though a truck stood behind it. Beyond the reach a slow push crossed only by ordinary passes, about 0.03 units of speed per tick at the far end (#63).
+
+Every body therefore stores an `ImpactRecord` (16 bytes in `GrainMotion::record`, copied with the velocity):
+
+- `behind` (`u32`): the mass of the bodies that push it, itself included. A strike's estimate sets it: sort the members by their whole-number position along the striker's motion and add up the masses from the striker on; members level with each other get the same value. A touching neighbour (within the contact margin) with a smaller nonzero value is one of the bodies that push this one.
+- `owed` (`[i32; 3]`, 1/256 units per tick): a change of velocity that its pushers have not taken yet.
+
+The next tick's estimate uses the records in three ways.
+
+1. Pushers join the group of the body they push while the reach lasts, with a contact that lets them come closer by the gap between them and no more. Rounding leaves gaps of up to 42 units inside a row that moves as one.
+2. A member whose pushers lie outside the group gets them as one extra body in the solve: their recorded mass and their velocity by mass, both whole-number sums. What the solve takes from that body is noted as `owed` on the member. Until it is paid, ordinary passes see those pushers as if they had taken it already.
+3. A body that owes starts an estimate of its own over its pushers, before any other strike in the same layer can claim them. Every body behind takes the change directly, and a member with pushers farther back passes it on to them as its own `owed`. If more mass is reached than was recorded, the change is smaller by that ratio. If less, the debt waits.
+
+Placement shares also use the mass behind each side, still capped at 2:1.
+
+**When a record ends.** At the start of each tick it is cut to what still touches the body, from stored state of the body and its neighbours only. No pusher and nothing pushed within the margin: the record is cleared. `behind` is at most the body's own mass plus its pushers' as they are now, so a broken row forgets the far part one body per tick. `owed` survives only while a pusher touches. A body that is asleep, falls asleep, is immovable, or moves faster than the contact margin per tick has no record. Sleeping bodies count as mass the usual way: the strike wakes them and its estimate records them.
+
+**Two limits.** A group with any member faster than the margin per tick counts no pushers outside and keeps no records. The estimate holds its members to half the margin in the tick of a hit, and faster pushers outside would run through them (at hit speed 3,000 this added a third of the momentum). A strike along gravity (within 60 degrees) keeps no records either. That push is weight, which resting contacts carry already; with records of it a free-standing pyramid slumped from 13,735 to 4,260.
+
+**Lending.** A member that moves on the account of pushers outside its group has momentum that nobody has given up yet. `ResolverConfig::impact_lends` decides how much of that is allowed.
+
+- Off (default): count only the largest share of the outside mass (to 1/4096) at which the group's own bodies end with no more kinetic energy than they had. Energy never rises. Momentum does: by up to 11% (32,240 of 300,000), on 56 to 91 ticks, the last of them between tick 181 and 335, because a small debt is paid slowly.
+- On: count all of it. A push crosses R bodies per tick. Until the far pushers have paid, the row has up to 23% more energy (on 1 to 10 ticks) and 50% more momentum (on 3 to 26 ticks) than it started with.
+
+Straight rows on the floor, 1,000:1, hit at 300, sleeping on (`slow_push_table`, common speed 146.5 for 48 lights and 143.1 for 96):
+
+| | Before | Sleeper fix only | Records | Records, lending |
+|---|---|---|---|---|
+| 48 lights: lost of 300,000 at 300 / 1,000 ticks | 2,220 / 2,838 | 1,286 / 1,660 | 423 / 951 | 992 / 992 |
+| far end at 300 / 1,000 ticks | 7 / 26 | 8 / 27 | 84 / 108 | 146 / 146 |
+| far end at 95% of common speed | never | never | never | tick 4 |
+| overlap at 1,000 ticks | 17.75% | 17.95% | 1.15% | 0.00% |
+| energy above the start | never | never | never | 18.1%, 2 ticks |
+| momentum above the start, at most | 0 | 0 | 30,367 | 143,297 |
+| 96 lights: far end at 300 / 1,000 ticks | 0 / 6 | 0 / 6 | 22 / 50 | 142 / 142 |
+| 96 lights: far end at 95% | never | never | never | tick 9 |
+| 96 lights: overlap, peak / at 1,000 ticks | 41.60% / 39.75% | 41.45% / 39.75% | 61.25% / 2.80% | 4.45% / 0.00% |
+
+Without lending the 96-light row is squeezed harder on the way (peak 61% instead of 42%) before it relaxes: the near part gets going sooner than the far part can follow. The figures are the same bit for bit on an M1 Max and on a Windows x86-64 machine.
+
+"Sleeper fix": a sleeper used to ignore a sleeper that the estimate struck in the same tick, while the struck one shared momentum with it. That momentum vanished. It was most of what the fast rows lost (20,656 of 3,000,000 before, 2,196 after) and is independent of the records.
+
+Fast hits (3,000) are unchanged by the records in the first ticks, because of the first limit. Once the row has slowed below the margin the records apply: 48 lights reach a common 1,465 at tick 391 with no overlap left (before: 1,722 and 1,190 with 83% overlap after 1,000 ticks).
+
+Agreement: `a_recorded_push_across_a_border_agrees_with_one_server` cuts the 48-light row at four places, with the row awake or asleep and lending on or off, and compares positions, velocities, remainders and records with one server, and two body orders on one and four threads.
+
 ## Two servers
 
 A server runs `RegionResolver::run_with_copies(world, copies)` (through `System::run_world_with_copies`): its own bodies plus copies of the neighbour's, as of the start of the tick. It solves all of them and keeps only its own. Results are never sent.
@@ -126,14 +174,15 @@ Let B be the largest diameter plus the nonnegative contact margin. Let S bound t
 2. A member needs its strike, up to R edges away. The strike needs the membership of every body it could reach, up to R more. The solve reads only the bodies claimed and constraints between them, including their walls.
 3. A membership decision at depth k reads the preceding layer and previous claims. By induction it needs at most k edges back to candidate strikes. This adds up to R again. Key order between roots is independent of which other roots were copied.
 4. Recognizing a candidate strike, including checking if it is already being pushed, takes one further swept edge.
+5. That check reads the neighbour's impact record as cut at the start of the tick, which reads the neighbour's own neighbours within the margin: one more edge, never swept. The pushers just outside a group and their records lie within the same bound.
 
 Each of the three R-edge paths has at most one swept edge. All later steps use starting positions within B, even when a projected path could jump a wider gap. Thus for R ≥ 1,
 
-> **hops = P + 3R + 1**
+> **hops = P + 3R + 2**
 >
-> **copy distance = (P + 3R + 1) × B + (P + 4) × 2S**
+> **copy distance = (P + 3R + 2) × B + (P + 4) × 2S**
 
-At P = 10 and R = 16 this is 59 hops. With B = 8,000 and S = 1,500 that means 514,000 units, down from 781,000 with the earlier 71 swept edges. The hop bound is tight for this partition. In `the_last_copy_can_decide_which_strike_claims_a_contact` two strikes can claim the same heavy body. One more neighbour pushes the competing strike, changing who wins. That changes the estimate at the opposite edge of the winning group. The last P passes carry the difference to the owned body. Copying exactly the stated number agrees and one fewer changes tick one. This tests graph depth. The distance in units is conservative.
+At P = 10 and R = 16 this is 60 hops. With B = 8,000 and S = 1,500 that means 522,000 units, down from 781,000 with the earlier 71 swept edges. Without the edge for the records (step 5) the bound is tight for this partition; that edge is argued, and no test shows it is needed. In `the_last_copy_can_decide_which_strike_claims_a_contact` two strikes can claim the same heavy body. One more neighbour pushes the competing strike, changing who wins. That changes the estimate at the opposite edge of the winning group. The last P passes carry the difference to the owned body. Copying exactly the stated number agrees and one fewer changes tick one. This tests graph depth. The distance in units is conservative.
 
 With R = 0 the estimate is disabled and the distance is P × (B + 2S). When **all** spheres on **all** servers have equal mass, `copy_distance_for_equal_masses` gives the same bound. In both cases use at least two hops when sleeping is on, because a squeezed pair may wake a third body. The measured distances below are scene specific.
 
@@ -231,13 +280,13 @@ Momentum is kept because a body's velocity is its displacement without the movin
 ## Not done yet
 
 - **Transmission through light bodies remains local.** Two scenes can agree inside the copy distance and have different masses at the unseen end. Their exact common speeds differ. Competing strikes can also divide a load. At 1,000:1 and 3,000, 24 lights on the floor reached 1,480 at both ends on tick two (3.85% peak overlap). With 20 passes and the same reach, the ends still took two ticks. At 48 and 96 lights there were still crossings and 100% peak compression. At 300, the far end of both longer rows was stationary after 600 ticks and the 96-light row ended 41.70% compressed. With the combined wake rule, the fast 48- and 96-light rows flagged 39 and 388 crossings, up from 21 and 107 with the impact changes alone.
-- **A slow push through a row longer than the reach still loses momentum against sleeping bodies** (#63, ignored `a_slow_push_through_a_long_row_keeps_its_momentum`). Beyond the reach, momentum crosses equal lights only by ordinary passes, so the light speeds fall off linearly along the row and the far heavy end gains about 0.03 units per tick. Stored as whole units that gain was zero every tick, and the impact estimate dropped what it rounded towards zero: for 48 lights at 300 the row lost 25,379 of 300,000 in 300 ticks (11,192 by rounding, 11,219 by the estimate, 2,976 against sleepers). `GrainMotion::frac` now carries what a whole unit cannot hold (1/256 units, three bytes) to the next tick, and takes what the estimate rounds off. The same run loses 2,220 (2,838 after 1,000 ticks, was 75,267); with the row awake from the start it loses nothing (−271, `a_slow_push_through_a_long_awake_row_keeps_its_momentum`). What is left is lost in the passes on the first 48 ticks, while part of the row is still asleep: a sleeper is fixed unless a hit closes faster than the wake speed, so a light pressed against it gives up velocity that nothing takes. The far end still lags (7 units per tick after 300 ticks, 26 after 1,000): the remainder stops the forgetting, it does not carry momentum farther per tick. That needs transmission beyond the reach or a record of the mass behind a contact. The figures elsewhere in this document were measured before the remainder.
+- **A slow push through a row longer than the reach arrives late unless lending is on** (#63, see Impact records). By default the far end of 48 lights has 84 of 146 after 300 ticks and 108 after 1,000, and never reaches 95%. With `impact_lends` it arrives in 4 ticks at the price of energy and momentum above the start for a few ticks. A record that held the push at the front and paid it forward (mass ahead instead of mass behind) would keep energy below the start and take about twice as many ticks; it is not built. Fast hits get no record until the row has slowed below the margin per tick. The figures elsewhere in this document were measured before the remainder and the records.
 - **Closing gaps and sideways motion are estimates.** The projected constraint can move a body before the gap closes. Only gaps inside the search margin are forecast after the first hit. In the 12-light row with gaps of 400 at 300, both ends reached 145 instead of the ideal rounded 149. In a bend, lights can leave the row, so a straight row's common speed is only a reference.
 - **Sleep in arbitrary piles is unproven.** A moving support's final pass can differ from the penultimate one used to test withdrawal. The check uses one free step of gravity and does not solve for a static balance of forces across a group.
 - **A falling pile still has deep presses for a moment**, about 30% of the small sphere's width, as it does with spheres that are all alike.
 - **A chain that whips loses energy**: links that turn faster than 64 steps per tick can follow are held together at the expense of energy.
 - **Copies are chosen by the caller.** Nothing in `latch_net` sends them yet; the tests and the demos exchange them inside one process. Copying whole groups limits how much one chain may hold together: a net across a whole world would be copied to every server.
-- **One architecture tested.** The arithmetic should give the same bits on any IEEE 754 machine, but no test compares two kinds of CPU.
+- **No test compares two kinds of CPU.** The arithmetic should give the same bits on any IEEE 754 machine. The slow-push table was the same on ARM and x86-64 when run by hand.
 - **Not combined with locked sleeping.** A locked block moves as one body however wide it is, so it needs one owner or a copy of the whole block.
 - **Sleep**: one awake grain brings back the full neighbour search. Very deep piles (200 layers) still have a third awake after 1,500 ticks. A struck sleeping body moves in the same tick. A heavy body that drifts slower than `rest_speed` without gravity falls asleep and loses its momentum.
 - **Falling piles are braked** by `linear_damping` as in the default solver.

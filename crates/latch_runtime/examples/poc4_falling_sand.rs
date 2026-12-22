@@ -92,6 +92,7 @@ impl GrainComponents for SandGrain {
             vel: [velocity.x, velocity.y, 0],
             rest: velocity.rest,
             frac: [0; 3],
+            record: Default::default(),
         }
     }
 

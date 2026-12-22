@@ -30,7 +30,12 @@ const MUCH_HEAVIER: f32 = 2.0;
 const CONTACT_ROUNDS: usize = 4;
 
 pub(crate) fn is_light_for(light: &Body, heavy: &Body) -> bool {
-    heavy.mass >= light.mass * MUCH_HEAVIER
+    is_light(light.mass, heavy.mass)
+}
+
+/// The same for two masses.
+pub(crate) fn is_light(light: f32, heavy: f32) -> bool {
+    heavy >= light * MUCH_HEAVIER
 }
 
 /// The push of a light body on a heavier one's momentum.
@@ -64,6 +69,8 @@ pub(crate) struct Heavier<'a> {
     pub entry: usize,
     pub body: &'a Body,
     pub state: &'a PassState,
+    /// Added to its momentum as the light body sees it (see `record::seen`).
+    pub seen: Fixed3,
     pub pair: PairState,
 }
 
@@ -135,7 +142,7 @@ impl Light<'_> {
     fn add_contact(&self, h: &Heavier, x: [f64; 3], model: &ContactModel, planes: &mut Vec<Plane>) -> Option<usize> {
         let (pair, old) = (&h.pair, &self.pressed[h.entry]);
         // The heavier one has not taken the last change yet, but will.
-        let its_off = add(h.state.off, old.change);
+        let its_off = add(add(h.state.off, h.seen), old.change);
         let theirs = units(its_off);
         let motion = [0, 1, 2].map(|k| (x[k] - theirs[k]) as f32);
         let normal = match first_touch(pair.start, motion, pair.reach) {

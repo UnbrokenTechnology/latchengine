@@ -21,6 +21,28 @@ pub struct GrainMotion {
     pub rest: u16,
     /// Encoded by the solver (see `order_free::fixed::split`): keep or zero it, nothing else.
     pub frac: [i8; 3],
+    /// What the last impact left behind (order-free solver only). Motion
+    /// state like `frac`: store it, copy it wherever `vel` goes, and zero it
+    /// when the game sets a velocity itself. A game that does not store it
+    /// (loads zero) gets the solver without it.
+    pub record: ImpactRecord,
+}
+
+/// What a body remembers of the push it is part of, from one tick to the
+/// next (issue #63, see `docs/order-free-solver.md`). All zero: no record.
+/// Written by the order-free solver only; a game keeps or zeroes it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(C)]
+pub struct ImpactRecord {
+    /// Mass of the bodies that push this one, itself included: the bodies
+    /// behind it in the last impact estimate it was part of. A touching
+    /// neighbour with a smaller value is one of those that push it.
+    pub behind: u32,
+    /// A change of velocity (1/256 units per tick) that the bodies pushing
+    /// this one have not taken yet: the estimate let this body pass on a
+    /// push as if their mass were its own, and they pay it back when an
+    /// estimate reaches them.
+    pub owed: [i32; 3],
 }
 
 impl GrainMotion {

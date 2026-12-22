@@ -1,0 +1,193 @@
+//! What a body remembers of the push it is part of (issue #63).
+//!
+//! The impact estimate reaches `impact_reach` bodies from a strike and
+//! starts anew every tick. A body at the edge of one estimate would meet
+//! the next bodies of a long row as if it were alone, though a truck stands
+//! behind it. So every body of an estimate keeps the mass behind it
+//! (`ImpactRecord::behind`), and the next tick's estimate
+//!
+//! * counts a touching neighbour with a smaller value as one that pushes the
+//!   body (`follows`), and takes it into the group while the reach lasts;
+//! * gives a body whose pushers lie outside the group their mass as well, so
+//!   it passes the push on as the whole row would, and notes the change of
+//!   velocity the pushers have not taken yet (`ImpactRecord::owed`);
+//! * pays that back in the estimate that reaches the pushers.
+//!
+//! Everything here is whole numbers read from the stored state of a body and
+//! of its neighbours, so every server that holds them finds the same.
+
+use super::body::Body;
+use super::fixed::Fixed3;
+use super::solver::Scene;
+
+/// A body's record while a tick is solved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Mark {
+    /// `ImpactRecord::behind` as the tick will store it.
+    pub behind: u32,
+    /// `ImpactRecord::owed` as the tick will store it.
+    pub owed: Fixed3,
+    /// Own mass plus that of all bodies that push this one (0: no record).
+    pub load: u32,
+    /// The estimate that solved this body in this tick, counted from 1.
+    pub group: u32,
+    /// `owed` was worked out in that estimate: by the pushers outside it.
+    pub fresh: bool,
+}
+
+/// `behind` is one of the bodies that push `ahead`, by their records: both
+/// carry one, `behind`'s mass is the smaller, and they are within the
+/// contact margin of each other. Sleeping bodies have no record.
+#[inline]
+pub(crate) fn follows(behind: &Body, ahead: &Body, margin: i32) -> bool {
+    let (b, a) = (behind.motion.record.behind, ahead.motion.record.behind);
+    b != 0 && b < a && !behind.asleep && !ahead.asleep && !behind.immovable && !ahead.immovable && within(behind, ahead, margin)
+}
+
+/// Surfaces within `margin`, in whole numbers.
+fn within(a: &Body, b: &Body, margin: i32) -> bool {
+    let apart: i128 = (0..3).map(|k| i128::from(i64::from(a.motion.pos[k]) - i64::from(b.motion.pos[k])).pow(2)).sum();
+    let reach = i128::from(a.diameter) + i128::from(b.diameter) + 2 * i128::from(margin.max(0));
+    4 * apart <= reach * reach
+}
+
+/// A body moves no faster than the contact margin in a tick. An estimate
+/// holds its members back to half the margin in the tick of a hit, and the
+/// bodies behind them, outside the estimate, can give way by as much. Faster
+/// ones would run through the members, so above this speed nothing is
+/// recorded, and nobody moves on the account of bodies outside the estimate.
+#[inline]
+pub(crate) fn is_calm(body: &Body, margin: i32) -> bool {
+    let most = i128::from(i64::from(margin.max(0)) << 8).pow(2);
+    body.off.iter().map(|c| i128::from(*c).pow(2)).sum::<i128>() <= most
+}
+
+/// A body's mass as a whole number (it is one: `SphereBody::mass`).
+#[inline]
+pub(crate) fn mass_of(body: &Body) -> u32 {
+    body.mass as u32
+}
+
+/// The record body `i` starts the tick with: the stored one, cut down to
+/// what still touches it.
+///
+/// * No record without a pusher or something pushed that still touches: a
+///   body that left the row forgets it at once.
+/// * The mass behind is at most the body's own plus that of its pushers as
+///   they are now, so a row that broke forgets the far part one body a tick.
+/// * What is owed is kept only while a pusher touches (nobody else can pay).
+/// * Asleep, immovable or faster than the margin in a tick (`is_calm`): none.
+///   (`finish` stores none for a sleeper.)
+pub(crate) fn carried(i: usize, scene: Scene) -> Mark {
+    let Scene { bodies, relations, params, .. } = scene;
+    let body = &bodies[i];
+    let stored = body.motion.record;
+    if stored.behind == 0 || body.asleep || body.immovable || !is_calm(body, params.contact_margin) {
+        return Mark::default();
+    }
+    let (mut pushing, mut pushed, mut pushes) = (0u64, false, false);
+    for &j in relations.of(i) {
+        let other = &bodies[j as usize];
+        if follows(other, body, params.contact_margin) {
+            pushing += u64::from(other.motion.record.behind);
+            pushed = true;
+        } else if follows(body, other, params.contact_margin) {
+            pushes = true;
+        }
+    }
+    if !pushed && !pushes {
+        return Mark::default();
+    }
+    let load = (u64::from(mass_of(body)) + pushing).min(u64::from(u32::MAX)) as u32;
+    Mark {
+        behind: stored.behind.min(load),
+        owed: if pushed { stored.owed.map(i64::from) } else { [0; 3] },
+        load,
+        group: 0,
+        fresh: false,
+    }
+}
+
+/// What to add to `other`'s momentum as body `me` sees it (and to `me`'s as
+/// `other` sees it, with the opposite sign: both sides get the same
+/// difference). A pusher that still owes a change of velocity is seen as if
+/// it had taken it: otherwise the passes would share out between the two
+/// what the next estimate takes from the pusher anyway. What this tick's
+/// estimate worked out is owed by the pushers outside that estimate only.
+#[inline]
+pub(crate) fn seen(me: usize, other: usize, marks: &[Mark], bodies: &[Body], margin: i32) -> Fixed3 {
+    let (mine, theirs) = (&marks[me], &marks[other]);
+    if mine.owed == [0; 3] && theirs.owed == [0; 3] {
+        return [0; 3];
+    }
+    let together = mine.group != 0 && mine.group == theirs.group;
+    if mine.owed != [0; 3] && !(mine.fresh && together) && follows(&bodies[other], &bodies[me], margin) {
+        mine.owed
+    } else if theirs.owed != [0; 3] && !(theirs.fresh && together) && follows(&bodies[me], &bodies[other], margin) {
+        theirs.owed.map(|v| -v)
+    } else {
+        [0; 3]
+    }
+}
+
+/// The mass a body is given when places are shared out with `other`: its own
+/// and that of the bodies pushing it, `other` left out. The side with a row
+/// behind it gives way less (still at most 2:1, see `pair_push`).
+#[inline]
+pub(crate) fn place_mass(body: &Body, other: &Body, margin: i32) -> f32 {
+    let behind = body.motion.record.behind;
+    if behind == 0 {
+        return body.mass;
+    }
+    let rest = if follows(other, body, margin) { behind.saturating_sub(other.motion.record.behind) } else { behind };
+    (rest as f32).max(body.mass)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collision::{BoxWalls, GrainMotion, ImpactRecord, SleepParams, SphereBody, SphereParams};
+
+    fn params() -> SphereParams {
+        SphereParams {
+            diameter: 2_000,
+            walls: BoxWalls::OPEN,
+            gravity: [0; 3],
+            contact_margin: 500,
+            linear_damping: 1.0,
+            tangent_friction: 0.0,
+            sleep: SleepParams::for_diameter(2_000),
+        }
+    }
+
+    fn body(key: u64, x: i32, behind: u32, rest: u16) -> Body {
+        let motion = GrainMotion { pos: [x, 0, 0], rest, record: ImpactRecord { behind, owed: [0; 3] }, ..GrainMotion::default() };
+        Body::new(key, motion, SphereBody { diameter: 2_000, mass: 1 }, false, &params())
+    }
+
+    #[test]
+    fn only_a_touching_body_with_a_smaller_record_pushes() {
+        let p = params();
+        let ahead = body(2, 2_000, 1_017, 0);
+        assert!(follows(&body(1, 0, 1_016, 0), &ahead, 500));
+        // Within the margin, and no farther.
+        assert!(follows(&body(1, -500, 1_016, 0), &ahead, 500));
+        assert!(!follows(&body(1, -501, 1_016, 0), &ahead, 500));
+        // Not the other way round, not with the same mass behind, not without a record.
+        assert!(!follows(&ahead, &body(1, 0, 1_016, 0), 500));
+        assert!(!follows(&body(1, 0, 1_017, 0), &ahead, 500));
+        assert!(!follows(&body(1, 0, 0, 0), &ahead, 500));
+        // A sleeper pushes nothing and is not pushed.
+        assert!(!follows(&body(1, 0, 1_016, p.sleep.ticks), &ahead, 500));
+        assert!(!follows(&body(1, 0, 1_016, 0), &body(2, 2_000, 1_017, p.sleep.ticks), 500));
+    }
+
+    #[test]
+    fn places_are_shared_by_the_mass_behind_without_the_other_body() {
+        let (rear, front, none) = (body(1, 0, 1_016, 0), body(2, 2_000, 1_017, 0), body(3, 4_000, 0, 0));
+        assert_eq!(place_mass(&rear, &front, 500), 1_016.0);
+        assert_eq!(place_mass(&front, &rear, 500), 1.0);
+        assert_eq!(place_mass(&front, &none, 500), 1_017.0);
+        assert_eq!(place_mass(&none, &front, 500), 1.0);
+    }
+}

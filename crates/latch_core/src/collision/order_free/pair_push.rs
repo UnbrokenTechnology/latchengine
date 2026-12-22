@@ -11,6 +11,9 @@ use crate::collision::vec3::{add, dot, scale, sub};
 pub(crate) struct Side {
     pub key: u64,
     pub mass: f32,
+    /// The mass places are shared out by: `mass`, or with a record of an
+    /// impact the mass of the bodies pushing this one as well (see `record`).
+    pub place: f32,
     /// Cannot be pushed in this pass: asleep or immovable.
     pub fixed: bool,
     /// Something kept the body from falling in the previous pass: it can
@@ -125,7 +128,7 @@ impl PairState {
     #[inline]
     pub fn places(&self, model: &ContactModel, last: bool) -> PlaceWishes {
         let mut out = PlaceWishes::default();
-        let weights = [capped(self.other.mass, self.me.mass), capped(self.me.mass, self.other.mass)];
+        let weights = [capped(self.other.place, self.me.place), capped(self.me.place, self.other.place)];
         let dist_sq = dot(self.start, self.start);
         if dist_sq < self.reach * self.reach {
             let normal = self.unit(self.start);
@@ -273,6 +276,7 @@ mod tests {
         let side = |key| Side {
             key,
             mass: 1.0,
+            place: 1.0,
             fixed: false,
             held: false,
             stopped: false,
@@ -320,6 +324,7 @@ mod tests {
             let side = |key, n: usize, held| Side {
                 key,
                 mass: masses[n % 5],
+                place: masses[n % 5],
                 fixed: false,
                 held,
                 stopped: false,

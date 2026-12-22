@@ -1,7 +1,7 @@
 //! Sand grains like poc4, in 3D: components, contact model, spawning,
 //! movement, hash.
 
-use latch_core::collision::{BoxWalls, GrainComponents, GrainMotion, SleepParams, SphereParams};
+use latch_core::collision::{BoxWalls, GrainComponents, GrainMotion, ImpactRecord, SleepParams, SphereParams};
 use latch_core::define_component;
 use latch_core::ecs::{Component, PageBudget, World};
 use std::num::NonZeroUsize;
@@ -28,6 +28,8 @@ pub struct Vel {
     /// Always 0. Components are hashed and copied as bytes, so none may be
     /// padding: this names the byte the alignment would add.
     pub spare: u8,
+    /// The resolver's impact record (see `GrainMotion::record`).
+    pub record: ImpactRecord,
 }
 define_component!(Vel, 8_002, "ResolverTestVel");
 
@@ -38,7 +40,7 @@ impl Pos {
 }
 
 impl Vel {
-    pub const ZERO: Self = Self { x: 0, y: 0, z: 0, rest: 0, frac: [0; 3], spare: 0 };
+    pub const ZERO: Self = Self { x: 0, y: 0, z: 0, rest: 0, frac: [0; 3], spare: 0, record: ImpactRecord { behind: 0, owed: [0; 3] } };
 }
 
 pub struct Sand;
@@ -48,11 +50,11 @@ impl GrainComponents for Sand {
     type Velocity = Vel;
 
     fn load(p: Pos, v: Vel) -> GrainMotion {
-        GrainMotion { pos: [p.x, p.y, p.z], vel: [v.x, v.y, v.z], rest: v.rest, frac: v.frac }
+        GrainMotion { pos: [p.x, p.y, p.z], vel: [v.x, v.y, v.z], rest: v.rest, frac: v.frac, record: v.record }
     }
 
     fn store(m: GrainMotion) -> (Pos, Vel) {
-        (Pos::at(m.pos), Vel { x: m.vel[0], y: m.vel[1], z: m.vel[2], rest: m.rest, frac: m.frac, spare: 0 })
+        (Pos::at(m.pos), Vel { x: m.vel[0], y: m.vel[1], z: m.vel[2], rest: m.rest, frac: m.frac, spare: 0, record: m.record })
     }
 }
 

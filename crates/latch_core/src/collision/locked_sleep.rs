@@ -249,6 +249,7 @@ pub(crate) fn locked_motion(record: &GrainRecord, walls: &super::BoxWalls) -> su
         return super::GrainMotion {
             vel: [0; 3],
             frac: [0; 3],
+            record: Default::default(),
             ..record.motion
         };
     }
@@ -262,6 +263,7 @@ pub(crate) fn locked_motion(record: &GrainRecord, walls: &super::BoxWalls) -> su
             vel: [0; 3],
             rest: 0,
             frac: [0; 3],
+            record: Default::default(),
         }
     } else {
         super::GrainMotion {
@@ -269,6 +271,7 @@ pub(crate) fn locked_motion(record: &GrainRecord, walls: &super::BoxWalls) -> su
             vel: record.disp.map(|d| d as i16),
             rest: record.motion.rest,
             frac: [0; 3],
+            record: Default::default(),
         }
     }
 }
