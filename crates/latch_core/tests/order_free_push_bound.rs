@@ -1000,3 +1000,38 @@ fn trace_row() {
         }
     }
 }
+
+// A server holds only some of the world. Whether light and heavy bodies
+// touch anywhere in what it holds must not decide what a record does: here
+// the pusher is gone, only equal bodies are left with its push on the way,
+// and the same row must go on the same with and without a light and a heavy
+// body touching far away.
+#[test]
+fn a_held_push_does_not_depend_on_bodies_far_away() {
+    let mut handed_on = 0;
+    for lights in [48, 96] {
+        for at in [2usize, 4, 7, 12] {
+            let left = |far: bool| {
+                let mut scene = row(lights, 1000, 300);
+                if far {
+                    scene.balls.push(Ball::new(FAR + 1, [0, 0, 900_000], 2_000, 1));
+                    scene.balls.push(Ball::new(FAR + 2, [2_000, 0, 900_000], 2_000, 1000));
+                }
+                let mut run = asleep(scene, floor(), config("held"));
+                run.ticks(at);
+                changed(run, |k, s| (k != Key(1) && k != Key(FAR)).then_some(s))
+            };
+            let (mut alone, mut with) = (left(false), left(true));
+            for tick in 1..=80 {
+                handed_on += usize::from(held(&alone).0 != 0.);
+                alone.tick();
+                with.tick();
+                let (a, b) = (alone.states(), with.states());
+                for (key, state) in &a {
+                    assert_eq!(*state, b[key], "{lights} lights, pusher gone at {at}, tick {tick}, body {}", key.0);
+                }
+            }
+        }
+    }
+    assert!(handed_on > 0, "no push was on its way");
+}

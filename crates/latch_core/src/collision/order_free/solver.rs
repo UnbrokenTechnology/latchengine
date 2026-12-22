@@ -111,7 +111,11 @@ fn solve_in(scene: Scene, config: &ResolverConfig, visits: Visits, memory: &mut 
     let recorded = bodies.par_iter().with_min_len(4 * TASK).any(|b| b.motion.record.behind != 0);
     let mut marks: Vec<Mark> =
         if recorded { (0..bodies.len()).into_par_iter().map(|i| record::carried(i, scene)).collect() } else { vec![Mark::default(); bodies.len()] };
-    let seeded = entries > 0 && impact_reach > 0;
+    // Without unequal bodies that touch and without records no estimate does
+    // anything. Both are asked: `entries` looks at all bodies here, also at
+    // ones another server does not hold, and must not decide what becomes
+    // of a push that is on its way.
+    let seeded = (entries > 0 || recorded) && impact_reach > 0;
     if seeded {
         super::impact::seed(scene, &mut before, &mut marks, impact_reach, config.impact_holds);
     }
