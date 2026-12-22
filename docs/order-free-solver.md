@@ -208,7 +208,7 @@ A fix would have to stop two loads that meet beyond each other's reach in one es
 | Longest hold, rows, head-on and wedged, 2,000 ticks | 4, 13, 63, 63, 63 ticks |
 | Held push crossing a border between two servers, 96 and 192 lights, 7 places | same bits as one server |
 | 2,000 mixed bodies rammed from both sides, 1,500 ticks | most 0.9987 of the start |
-| 20,000 mixed bodies rammed from both sides, 10,000 ticks (ignored test) | not run again (the test now compares with no records, and the build machine was paused when it was due). Before the hardening: peak energy 2.0130 of the start against 2.0106 with capped lending (the scene starts pressed together, and pushing it apart lifts it); fastest body 592 against 767; all asleep at the end |
+| 20,000 mixed bodies rammed from both sides, 10,000 ticks (ignored test) | peak energy 2.0196 of the start against 2.0101 without records (the scene starts pressed together, and pushing it apart lifts it); limit 1% above the run without. The peak moves more with the scene than with the records: with 19,900 to 20,100 bodies it is 2.0101 to 2.0212 without and 2.0091 to 2.0196 with, lower with records in four of five. Fastest body 621 against 618; all asleep at the end |
 
 #### The slow push
 
