@@ -43,17 +43,20 @@ A `View` follows entities by `Key`. An entity despawned and spawned again under 
 
 `cargo run --release -p latch_core --example handover_bench` on the build machine (Windows x86-64), 8 threads, the scene of `rollback_bench` (walkers of 44 bytes, 28 written every tick), 200 ticks:
 
-| Per tick, median (slowest 1% from) | 100,000 walkers | 1,000,000 walkers |
+| Per tick, medians of two runs | 100,000 walkers | 1,000,000 walkers |
 |---|---|---|
-| `Game::step`, no client | 0.55 ms (0.9) | 2.89 ms (4.3) |
-| `Game::step` + `publish` | 0.68 ms (1.1) | 2.26 ms (4.3) |
-| of it `publish` | 0.54 ms (0.7) | 0.56 ms (1.8) |
-| `View::show`, on the client's thread | 0.11 ms (0.3) | 3.22 ms (4.4) |
-| New bytes per state | 2.7 MB | 27 MB |
+| `Game::step`, no client | 0.50 / 0.62 ms | 2.95 / 3.00 ms |
+| `Game::step` + `publish` | 0.52 / 0.73 ms | 2.70 / 2.79 ms |
+| slowest 1% of that, from | 0.94 / 0.95 ms | 3.30 / 3.56 ms |
+| `View::show`, on the client's thread | 0.20 / 0.18 ms | 2.80 / 2.95 ms |
+| slowest 1% of that, from | 0.47 / 0.29 ms | 3.70 / 3.84 ms |
+| New bytes per state (the history keeps the same ones) | 2.7 MB | 27 MB |
 | State in the client's `View` | 4.2 MB | 42 MB |
 | 16 ticks of history (as before) | 44 MB | 442 MB |
 
-The state published after a tick is the state the rollback history has to keep before the next one, so its buffers are shared: publishing moves that copy to an earlier moment and adds no bytes. The difference of the two step rows is within the noise at a million bodies. The client pays for `show` on its own thread, and writes only columns that changed.
+So a client adds 0.02 to 0.11 ms to a server tick at 100,000 bodies. At a million the difference is smaller than the noise (from -0.2 to +0.4 ms over both thread counts).
+
+The state published after a tick is the state the rollback history has to keep before the next one, so its buffers are shared: publishing moves that copy to an earlier moment and adds no bytes. (`publish` alone takes 0.3 to 0.9 ms; the next step is shorter by about as much.) The client pays for `show` on its own thread, and writes only columns that changed.
 
 States waiting for a stalled client are those the history holds too, so they add no component data while both hold the same ticks. The client's `View` is the added memory: one more copy of the state.
 

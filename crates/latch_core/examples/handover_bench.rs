@@ -11,7 +11,8 @@
 //! - "show": `View::show` of every frame, on the client's thread.
 //!
 //! Medians and the slowest one in a hundred, after 20 warm-up ticks. The
-//! two games take turns, so that both see the same machine.
+//! two games take turns, each going first every other tick, so that both see
+//! the same machine.
 
 use latch_core::define_component;
 use latch_core::ecs::EntityBuilder;
@@ -195,20 +196,29 @@ fn case(walkers: usize, props: usize, threads: usize) {
     let (mut step, mut with, mut publish, mut show) = (vec![], vec![], vec![], vec![]);
     let mut new_bytes = 0;
     for i in 0..TICKS + 20 {
-        let a = Instant::now();
-        alone.step().unwrap();
-        let b = Instant::now();
+        // Whoever steps first finds the caches full of the view: take turns.
+        let mut plain = || {
+            let start = Instant::now();
+            alone.step().unwrap();
+            ms(start.elapsed())
+        };
+        let mut plain_ms = if i % 2 == 0 { plain() } else { 0. };
+        let start = Instant::now();
         served.step().unwrap();
-        let c = Instant::now();
+        let stepped = Instant::now();
         let frame = served.publish();
-        let d = Instant::now();
+        let published = Instant::now();
+        if i % 2 == 1 {
+            plain_ms = plain();
+        }
+        let before = Instant::now();
         view.show(&frame).unwrap();
-        let e = Instant::now();
+        let shown = before.elapsed();
         if i >= 20 {
-            step.push(ms(b - a));
-            with.push(ms(d - b));
-            publish.push(ms(d - c));
-            show.push(ms(e - d));
+            step.push(plain_ms);
+            with.push(ms(published - start));
+            publish.push(ms(published - stepped));
+            show.push(ms(shown));
         }
         if let Some(last) = waiting.back() {
             new_bytes = frame.bytes_beyond(last);
