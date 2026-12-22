@@ -224,8 +224,14 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize) 
         front = next;
     }
     let mut local = vec![usize::MAX; bodies.len()];
-    for (k, mut group) in groups.into_iter().enumerate() {
-        let (root, time) = roots[k];
+    for group in &mut groups {
+        group.sort_unstable_by_key(|&i| bodies[i].key);
+        for (l, &i) in group.iter().enumerate() {
+            local[i] = l;
+        }
+    }
+    // No body is in two groups, so they can be solved at the same time.
+    let solve = |(k, group): (usize, &Vec<usize>)| {
         // One awake light body already solves both neighbours in light_body.
         // A sleeping one cannot do so until it knows it has been struck.
         // Require a local heavy neighbour too. The global allocation
@@ -245,28 +251,36 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize) 
             }
             heavy && peer
         };
-        if !group.iter().any(needs_help) {
-            continue;
-        }
-        group.sort_unstable_by_key(|&i| bodies[i].key);
-        for (l, &i) in group.iter().enumerate() {
-            local[i] = l;
-        }
-        solve_group(scene, states, &group, &local, &across_gap, (root, time));
-        for i in group {
-            local[i] = usize::MAX;
+        let near = |j: usize| (owner[j] == k).then(|| local[j]);
+        if group.iter().any(needs_help) { solve_group(scene, group, near, &across_gap, roots[k]) } else { Vec::new() }
+    };
+    let solved: Vec<Vec<Estimate>> = groups.par_iter().enumerate().map(solve).collect();
+    for Estimate { body, off, end } in solved.into_iter().flatten() {
+        let state = &mut states[body];
+        if off != state.off {
+            state.off = off;
+            state.end = end;
+            state.struck = bodies[body].asleep;
+            state.touched = true;
         }
     }
 }
 
+/// How a struck body moves this tick, before the passes.
+struct Estimate {
+    body: usize,
+    off: Fixed3,
+    end: Fixed3,
+}
+
+/// `near`: where in `group` a body is, if it is in it.
 fn solve_group(
     scene: Scene,
-    states: &mut [PassState],
     group: &[usize],
-    local: &[usize],
+    near: impl Fn(usize) -> Option<usize>,
     across_gap: &[Option<usize>],
     (root, time): (usize, i64),
-) {
+) -> Vec<Estimate> {
     let Scene {
         bodies,
         relations,
@@ -284,10 +298,9 @@ fn solve_group(
         velocity.push(fine(body.off));
         for &j in relations.of(i) {
             let j = j as usize;
-            let b = local[j];
-            if b == usize::MAX || b <= a {
+            let Some(b) = near(j).filter(|&b| b > a) else {
                 continue;
-            }
+            };
             let contact = if across_gap[i] == Some(j) || across_gap[j] == Some(i) {
                 Some((0, offset(body.motion.pos, bodies[j].motion.pos)))
             } else {
@@ -338,19 +351,14 @@ fn solve_group(
     let fastest = solved.iter().map(|&v| fine_length(v)).max().unwrap_or(0).max(FINE);
     let half_margin = i64::from(params.contact_margin.max(0)) * (FINE / 2);
     let remaining = (UNIT - time).min(ratio(half_margin, fastest));
-    for (l, &i) in group.iter().enumerate() {
-        let off = to_fixed(solved[l]);
-        if off == states[i].off {
-            continue;
-        }
-        states[i].off = off;
-        states[i].end = [0, 1, 2].map(|k| {
+    let estimate = |(l, &body): (usize, &usize)| {
+        let end = [0, 1, 2].map(|k| {
             let path = i128::from(velocity[l][k]) * i128::from(time) + i128::from(solved[l][k]) * i128::from(remaining);
             round_shift_wide(path, UNIT_BITS + FINE_BITS - LENGTH_BITS)
         });
-        states[i].struck = bodies[i].asleep;
-        states[i].touched = true;
-    }
+        Estimate { body, off: to_fixed(solved[l]), end }
+    };
+    group.iter().enumerate().map(estimate).collect()
 }
 
 /// The wall is an extra body with zero inverse mass.
