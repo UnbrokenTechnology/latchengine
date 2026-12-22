@@ -1,5 +1,5 @@
 use super::radix_sort::{sort_runs, SortScratch};
-use super::{Located, Near, QueryView, ViewSource};
+use super::{CopyMargin, Located, Near, QueryView, ViewSource};
 use crate::collision::DisjointWriter;
 use crate::ecs::ColumnError;
 use crate::{Key, Position};
@@ -28,6 +28,7 @@ pub struct SpatialGrid {
     bits: [u32; 3],
     /// Do two cells share a place?
     shared: bool,
+    margin: CopyMargin,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -50,6 +51,7 @@ impl SpatialGrid {
             hi: [0; 3],
             bits: [0; 3],
             shared: false,
+            margin: CopyMargin::default(),
         }
     }
 
@@ -69,6 +71,7 @@ impl SpatialGrid {
     /// A radius of many cells is slow; if it covers more cells than there
     /// are entities, all are looked at and memory is allocated.
     pub fn for_each_near(&self, point: Position, radius: i32, mut f: impl FnMut(Near)) {
+        self.margin.check(i64::from(radius));
         if radius < 0 || self.items.is_empty() {
             return;
         }
@@ -230,6 +233,7 @@ fn place_of(cell: [u32; 3], bits: [u32; 3]) -> u32 {
 
 impl<T: Located> QueryView<T> for SpatialGrid {
     fn build(&mut self, source: &ViewSource<'_>) -> Result<(), ColumnError> {
+        self.margin = source.margin();
         source.gather::<T, _>(&mut self.items, |rows, out| {
             let places = rows.read::<T>()?.unwrap_or(&[]);
             for ((item, place), &key) in out.iter_mut().zip(places).zip(rows.keys()?) {

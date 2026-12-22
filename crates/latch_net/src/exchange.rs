@@ -227,6 +227,7 @@ impl Neighbours for BorderExchange {
         }
         let start = Instant::now();
         sim.set_ghost_batches(&held)?;
+        sim.set_copy_margin(Some(self.territory.margin()));
         sent.receiving += start.elapsed();
         sent.copies_held = count(&held);
         self.traffic.count(|t| {

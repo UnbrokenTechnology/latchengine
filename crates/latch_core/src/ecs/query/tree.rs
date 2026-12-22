@@ -50,6 +50,10 @@ impl<L: Leaf> Tree<L> {
         self.leaves.len()
     }
 
+    pub fn leaves(&self) -> &[L] {
+        &self.leaves
+    }
+
     /// Fill the shapes with `gather`, in any order, and build the tree.
     pub fn build<E>(&mut self, gather: impl FnOnce(&mut Vec<L>) -> Result<(), E>) -> Result<(), E> {
         gather(&mut self.gathered)?;

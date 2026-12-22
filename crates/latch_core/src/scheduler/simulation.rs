@@ -10,7 +10,7 @@ use super::stage_runner::{apply_swaps, plan_tiles, prepare_world_system, run_til
 use super::state_hash::world_hash;
 use super::system::SystemCode;
 use super::{EntityBatch, EntityRecord, Key, Schedule, SimError, TickInfo, TickInputs};
-use crate::ecs::query::ViewSource;
+use crate::ecs::query::{CopyMargin, ViewSource};
 use crate::ecs::storage::ComponentColumn;
 use crate::ecs::{
     ArchetypeId, ArchetypeLayout, ColumnError, Component, ComponentId, Entity, EntityBuilder,
@@ -72,6 +72,7 @@ pub struct Simulation {
     keys: KeyIndex,
     ghosts: World,
     ghost_keys: KeyIndex,
+    copy_margin: CopyMargin,
     schedule: Schedule,
     tick: u64,
     instance: u64,
@@ -101,6 +102,7 @@ impl Simulation {
             keys: KeyIndex::default(),
             ghosts: World::with_page_budget(budget),
             ghost_keys: KeyIndex::default(),
+            copy_margin: CopyMargin::default(),
             schedule,
             tick: 0,
             restores: 0,
@@ -239,7 +241,7 @@ impl Simulation {
         };
         self.schedule
             .views
-            .build(&ViewSource::with_copies(&self.world, &self.ghosts))?;
+            .build(&ViewSource::with_copies(&self.world, &self.ghosts, self.copy_margin))?;
         for stage in 0..self.schedule.stages.len() {
             self.run_stage(stage, &info)?;
             if let Some(axis) = self.plane {
@@ -468,6 +470,13 @@ impl Simulation {
         self.ghosts = ghosts;
         self.ghost_keys = ghost_keys;
         Ok(())
+    }
+
+    /// Say how far from the owned entities the border copies reach, along x
+    /// and z. In debug builds a query view that is asked to look farther then
+    /// panics. `None`, as at first: this simulation has the whole world.
+    pub fn set_copy_margin(&mut self, margin: Option<u32>) {
+        self.copy_margin = CopyMargin(margin);
     }
 
     /// Copies of the owned entities in these rows: per archetype its rows,

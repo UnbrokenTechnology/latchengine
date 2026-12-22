@@ -38,7 +38,7 @@ Per tick each server sends every other one: one proposal (new ticks only), one b
 
 ## The margin
 
-The game must say how far its systems look from an entity, at the start of a tick. **Too small a margin is not noticed: the result then differs from one server.** For colliding bodies it is `RegionResolver::copy_distance(widest, fastest step)`, which needs the [order-free solver](order-free-solver.md#two-servers). For `Game::new()` characters touch only level boxes, so a few metres are enough. A system with [query views](query_accelerator_design.md#0-what-is-built) looks as far as its largest search radius or longest ray, plus the size of the largest body it may find. Level boxes count with their whole extent: a floor over many cells is copied to every server near any part of it.
+The game must say how far its systems look from an entity, at the start of a tick. **With too small a margin the result differs from one server, and only query views notice: in debug builds they panic when asked to look farther.** For colliding bodies it is `RegionResolver::copy_distance(widest, fastest step)`, which needs the [order-free solver](order-free-solver.md#two-servers). For `Game::new()` characters touch only level boxes, so a few metres are enough. A system with [query views](query_accelerator_design.md#0-what-is-built) looks as far as its largest search radius or longest ray, plus the size of the largest body it may find. Level boxes count with their whole extent: a floor over many cells is copied to every server near any part of it.
 
 ## What is refused
 
