@@ -190,6 +190,7 @@ impl Game {
                 self.inputs.entry(tick).or_default().merge(&inputs);
             }
             self.simulation.set_ghosts(&[])?;
+            self.simulation.set_copy_margin(None);
         }
         Ok(())
     }

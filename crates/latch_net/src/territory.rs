@@ -55,8 +55,8 @@ impl Territory {
     /// `margin` (engine units) is how far from an entity its systems look
     /// or feel anything at the start of a tick. For bodies that collide it
     /// is `RegionResolver::copy_distance` for the widest and the fastest
-    /// body in the world. Too small a margin is not noticed: the servers
-    /// then differ from one server.
+    /// body in the world. Too small a margin makes the servers differ from
+    /// one server. Only query views notice, in debug builds.
     pub fn new(owners: AuthorityMap, margin: u32) -> Self {
         Self {
             grid: CellGrid::default(),
@@ -87,6 +87,10 @@ impl Territory {
     /// What two servers must have in common (the owners cannot be compared).
     pub(crate) fn terms(&self) -> (i32, i32) {
         (self.grid.side(), self.margin)
+    }
+
+    pub(crate) fn margin(&self) -> u32 {
+        self.margin.unsigned_abs()
     }
 
     /// The server an entity at this place belongs to.

@@ -1,4 +1,4 @@
-use super::Rows;
+use super::{CopyMargin, Rows};
 use crate::ecs::{ArchetypeStorage, ColumnError, Component, World};
 use crate::Key;
 use rayon::prelude::*;
@@ -7,6 +7,7 @@ use rayon::prelude::*;
 /// copies, as they are at the start of the tick.
 pub struct ViewSource<'a> {
     worlds: [Option<&'a World>; 2],
+    margin: CopyMargin,
 }
 
 impl<'a> ViewSource<'a> {
@@ -14,13 +15,19 @@ impl<'a> ViewSource<'a> {
     pub fn of(world: &'a World) -> Self {
         Self {
             worlds: [Some(world), None],
+            margin: CopyMargin::default(),
         }
     }
 
-    pub(crate) fn with_copies(world: &'a World, copies: &'a World) -> Self {
+    pub(crate) fn with_copies(world: &'a World, copies: &'a World, margin: CopyMargin) -> Self {
         Self {
             worlds: [Some(world), Some(copies)],
+            margin,
         }
+    }
+
+    pub(super) fn margin(&self) -> CopyMargin {
+        self.margin
     }
 
     /// Fill `out` with one item per entity that has `T`: `fill` gets a page
