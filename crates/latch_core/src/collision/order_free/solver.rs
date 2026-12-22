@@ -16,6 +16,7 @@ use crate::collision::{GrainMotion, SphereParams};
 use crate::fixed::part;
 use crate::fixed::{add, along, dot, from_units, length, offset, ratio, round_to_units, scale, sub, within_push, Fixed3, ONE, UNIT};
 use rayon::prelude::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Bodies per parallel task (only scheduling, never the result).
 const TASK: usize = 512;
@@ -112,6 +113,10 @@ fn solve_in(scene: Scene, passes: usize, impact_reach: usize, visits: Visits, me
     }
     let (pairs, found): (&PairTable, &mut Found) = (pairs, found);
     let (mut presses_before, mut presses) = empty_presses(presses, entries);
+    // Whether some body is struck: looked for once, then kept up by the
+    // passes (any thread may be the one that says so; it is one answer).
+    let is_struck = |state: &PassState| state.struck;
+    let mut any_struck = if bodies.len() <= 4 * TASK { before.iter().any(is_struck) } else { before.par_iter().with_min_len(4 * TASK).any(is_struck) };
     for pass in 0..passes {
         let which = Pass { first: pass == 0, last: pass + 1 == passes };
         let cx = PassContext {
@@ -121,8 +126,9 @@ fn solve_in(scene: Scene, passes: usize, impact_reach: usize, visits: Visits, me
             margin: i64::from(params.contact_margin.max(0)) * ONE,
             first: which.first,
             last: which.last,
-            any_struck: before.par_iter().with_min_len(4 * TASK).any(|state| state.struck),
+            any_struck,
         };
+        let struck_now = AtomicBool::new(false);
         pairs.visit_all(&before, &cx, found);
         let read = Before { states: &before, presses: &presses_before[..], pairs, found: &*found, any_struck: cx.any_struck };
         let relax_all = |(task, (states, presses)): (usize, (&mut [PassState], &mut [Press]))| {
@@ -138,6 +144,9 @@ fn solve_in(scene: Scene, passes: usize, impact_reach: usize, visits: Visits, me
                     #[cfg(test)]
                     Visits::FromEachSide => relax_from_one_side(i, scene, read, &model, which, own, &mut wishes),
                 };
+                if state.struck {
+                    struck_now.store(true, Ordering::Relaxed);
+                }
             }
         };
         let tasks = tasks(&mut after, &mut presses[..], scene.relations);
@@ -149,6 +158,7 @@ fn solve_in(scene: Scene, passes: usize, impact_reach: usize, visits: Visits, me
             tasks.into_par_iter().enumerate().for_each(relax_all);
         }
         std::mem::swap(&mut presses_before, &mut presses);
+        any_struck = struck_now.into_inner();
         // Links come last, so contacts never leave a chain stretched. A
         // group is solved as if it were one body: its members' neighbours
         // were read before this pass, so nothing travels farther.
@@ -161,6 +171,7 @@ fn solve_in(scene: Scene, passes: usize, impact_reach: usize, visits: Visits, me
                 ..*state
             };
             *state = confine(&bodies[i as usize], moved, params, &model);
+            any_struck |= state.struck;
         }
         std::mem::swap(&mut before, &mut after);
     }

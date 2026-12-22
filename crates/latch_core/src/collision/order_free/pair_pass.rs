@@ -190,6 +190,7 @@ impl PassMemory {
                 shapes: vec![shape; pairs],
                 refs: (0..entries).map(|_| AtomicU32::new(u32::MAX)).collect(),
                 among_sleepers: vec![true; pairs],
+                all_asleep: true,
             },
             found: Found { flags: vec![u16::MAX; pairs], outs: vec![out; pairs], rubs: vec![[[1 << 40; 3]; 2]; pairs] },
             presses: [vec![Press::GARBAGE; entries], vec![Press::GARBAGE; entries]],
@@ -327,6 +328,8 @@ pub(crate) struct PairTable {
     refs: Vec<AtomicU32>,
     /// By body: it sleeps, and so does every body it has a relation with.
     among_sleepers: Vec<bool>,
+    /// Every pair is one of two sleepers.
+    all_asleep: bool,
 }
 
 impl PairTable {
@@ -334,7 +337,7 @@ impl PairTable {
     pub fn build(&mut self, scene: Scene) {
         let Scene { bodies, relations, .. } = scene;
         let entries = relations.first(bodies.len());
-        let Self { owners, heads, shapes, refs, among_sleepers } = self;
+        let Self { owners, heads, shapes, refs, among_sleepers, all_asleep } = self;
         // An entry owns its pair if the other body's entry comes later.
         let owns = |e: &u32| (*e as usize) < relations.mirror(*e as usize);
         let ends = |e: u32| [relations.other(relations.mirror(e as usize)), relations.other(e as usize)];
@@ -349,12 +352,23 @@ impl PairTable {
         owners.clear();
         heads.clear();
         shapes.clear();
-        owners.par_extend((0..entries as u32).into_par_iter().filter(owns));
-        owners.par_iter().with_min_len(TASK).map(head).collect_into_vec(heads);
-        heads.par_iter().with_min_len(TASK).map(shape).collect_into_vec(shapes);
-        owners.par_iter().with_min_len(TASK).enumerate().for_each(refer);
         let sleeps = |i: usize| bodies[i].asleep && relations.of(i).iter().all(|&j| bodies[j as usize].asleep);
-        (0..bodies.len()).into_par_iter().with_min_len(TASK).map(sleeps).collect_into_vec(among_sleepers);
+        // Little to do stays on this thread: waking others costs more.
+        if entries + bodies.len() <= 4 * TASK {
+            owners.extend((0..entries as u32).filter(owns));
+            heads.extend(owners.iter().map(head));
+            shapes.extend(heads.iter().map(shape));
+            owners.iter().enumerate().for_each(refer);
+            among_sleepers.clear();
+            among_sleepers.extend((0..bodies.len()).map(sleeps));
+        } else {
+            owners.par_extend((0..entries as u32).into_par_iter().filter(owns));
+            owners.par_iter().with_min_len(TASK).map(head).collect_into_vec(heads);
+            heads.par_iter().with_min_len(TASK).map(shape).collect_into_vec(shapes);
+            owners.par_iter().with_min_len(TASK).enumerate().for_each(refer);
+            (0..bodies.len()).into_par_iter().with_min_len(TASK).map(sleeps).collect_into_vec(among_sleepers);
+        }
+        *all_asleep = heads.iter().all(|head| head.flags & BOTH_ASLEEP == BOTH_ASLEEP);
     }
 
     /// Whether body `i` sleeps among sleepers: until some body is struck,
@@ -371,6 +385,7 @@ impl PairTable {
         self.shapes.clear();
         self.refs.clear();
         self.among_sleepers.clear();
+        self.all_asleep = true;
     }
 
     pub fn len(&self) -> usize {
@@ -381,6 +396,11 @@ impl PairTable {
     pub fn visit_all(&self, states: &[PassState], cx: &PassContext, found: &mut Found) {
         found.resize(self.len());
         let Found { flags, outs, rubs } = found;
+        // Sleepers only, none struck: no pair does anything (see `visit`).
+        if self.all_asleep && !cx.any_struck {
+            flags.fill(0);
+            return;
+        }
         let task = |(task, ((flags, outs), rubs)): (usize, ((&mut [u16], &mut [PairOut]), &mut [Rubs]))| {
             let pairs = self.heads[task * TASK..].iter().zip(&self.shapes[task * TASK..]);
             for (((head, shape), flags), (out, rub)) in pairs.zip(flags).zip(outs.iter_mut().zip(rubs)) {
