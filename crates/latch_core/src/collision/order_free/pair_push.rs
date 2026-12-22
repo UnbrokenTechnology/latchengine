@@ -31,7 +31,7 @@ pub(crate) fn first_pushes(body: &Body, other: &Body) -> i64 {
     // How many neighbours of the other's size fit around this body.
     let (own, theirs) = (i64::from(body.diameter), i64::from(other.diameter));
     let around = ((own + theirs) * (PUSH / 2) / theirs).min(MOST_AROUND * PUSH);
-    FIRST_GUESS * (around * around >> PUSH_BITS).max(PUSH)
+    FIRST_GUESS * ((around * around) >> PUSH_BITS).max(PUSH)
 }
 
 /// One of two related bodies as the previous pass left it.

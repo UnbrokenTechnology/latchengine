@@ -190,7 +190,8 @@ impl PassMemory {
                 shapes: vec![shape; pairs],
                 refs: (0..entries).map(|_| AtomicU32::new(u32::MAX)).collect(),
                 among_sleepers: vec![true; pairs],
-                all_asleep: true,
+                acting: vec![u32::MAX; pairs],
+                few_act: true,
             },
             found: Found { flags: vec![u16::MAX; pairs], outs: vec![out; pairs], rubs: vec![[[1 << 40; 3]; 2]; pairs] },
             presses: [vec![Press::GARBAGE; entries], vec![Press::GARBAGE; entries]],
@@ -328,8 +329,10 @@ pub(crate) struct PairTable {
     refs: Vec<AtomicU32>,
     /// By body: it sleeps, and so does every body it has a relation with.
     among_sleepers: Vec<bool>,
-    /// Every pair is one of two sleepers.
-    all_asleep: bool,
+    /// The pairs that are not of two sleepers, if they are few
+    /// (`few_act`): while no body is struck, only these do anything.
+    acting: Vec<u32>,
+    few_act: bool,
 }
 
 impl PairTable {
@@ -337,7 +340,7 @@ impl PairTable {
     pub fn build(&mut self, scene: Scene) {
         let Scene { bodies, relations, .. } = scene;
         let entries = relations.first(bodies.len());
-        let Self { owners, heads, shapes, refs, among_sleepers, all_asleep } = self;
+        let Self { owners, heads, shapes, refs, among_sleepers, acting, few_act } = self;
         // An entry owns its pair if the other body's entry comes later.
         let owns = |e: &u32| (*e as usize) < relations.mirror(*e as usize);
         let ends = |e: u32| [relations.other(relations.mirror(e as usize)), relations.other(e as usize)];
@@ -353,22 +356,39 @@ impl PairTable {
         heads.clear();
         shapes.clear();
         let sleeps = |i: usize| bodies[i].asleep && relations.of(i).iter().all(|&j| bodies[j as usize].asleep);
-        // Little to do stays on this thread: waking others costs more.
-        if entries + bodies.len() <= 4 * TASK {
+        // Little to do stays on this thread: waking the others costs about
+        // as much as a few thousand pairs.
+        if entries <= 16 * TASK {
             owners.extend((0..entries as u32).filter(owns));
             heads.extend(owners.iter().map(head));
             shapes.extend(heads.iter().map(shape));
             owners.iter().enumerate().for_each(refer);
-            among_sleepers.clear();
-            among_sleepers.extend((0..bodies.len()).map(sleeps));
         } else {
             owners.par_extend((0..entries as u32).into_par_iter().filter(owns));
             owners.par_iter().with_min_len(TASK).map(head).collect_into_vec(heads);
-            heads.par_iter().with_min_len(TASK).map(shape).collect_into_vec(shapes);
-            owners.par_iter().with_min_len(TASK).enumerate().for_each(refer);
+            let both = |(pair, (owner, head)): (usize, (&u32, &Head))| {
+                refer((pair, owner));
+                shape(head)
+            };
+            owners.par_iter().zip(heads.par_iter()).with_min_len(TASK).enumerate().map(both).collect_into_vec(shapes);
+        }
+        if entries + bodies.len() <= 16 * TASK {
+            among_sleepers.clear();
+            among_sleepers.extend((0..bodies.len()).map(sleeps));
+        } else {
             (0..bodies.len()).into_par_iter().with_min_len(TASK).map(sleeps).collect_into_vec(among_sleepers);
         }
-        *all_asleep = heads.iter().all(|head| head.flags & BOTH_ASLEEP == BOTH_ASLEEP);
+        acting.clear();
+        *few_act = true;
+        for (pair, head) in heads.iter().enumerate() {
+            if head.flags & BOTH_ASLEEP != BOTH_ASLEEP {
+                if acting.len() == TASK {
+                    *few_act = false;
+                    break;
+                }
+                acting.push(pair as u32);
+            }
+        }
     }
 
     /// Whether body `i` sleeps among sleepers: until some body is struck,
@@ -385,7 +405,8 @@ impl PairTable {
         self.shapes.clear();
         self.refs.clear();
         self.among_sleepers.clear();
-        self.all_asleep = true;
+        self.acting.clear();
+        self.few_act = true;
     }
 
     pub fn len(&self) -> usize {
@@ -396,12 +417,25 @@ impl PairTable {
     pub fn visit_all(&self, states: &[PassState], cx: &PassContext, found: &mut Found) {
         found.resize(self.len());
         let Found { flags, outs, rubs } = found;
-        // Sleepers only, none struck: no pair does anything (see `visit`).
-        if self.all_asleep && !cx.any_struck {
+        // None struck: a pair of two sleepers does nothing (see `visit`).
+        // If few others are left, they are visited on this thread.
+        if self.few_act && !cx.any_struck {
             flags.fill(0);
+            for &pair in &self.acting {
+                let (pair, head) = (pair as usize, &self.heads[pair as usize]);
+                let [a, b] = head.bodies.map(|i| &states[i as usize]);
+                let (found, left, rubbed) = head.visit(&self.shapes[pair], a, b, cx);
+                flags[pair] = found;
+                if found != 0 {
+                    outs[pair] = left;
+                    if cx.last {
+                        rubs[pair] = rubbed;
+                    }
+                }
+            }
             return;
         }
-        let task = |(task, ((flags, outs), rubs)): (usize, ((&mut [u16], &mut [PairOut]), &mut [Rubs]))| {
+        let task = |(task, ((flags, outs), rubs)): (usize, Part)| {
             let pairs = self.heads[task * TASK..].iter().zip(&self.shapes[task * TASK..]);
             for (((head, shape), flags), (out, rub)) in pairs.zip(flags).zip(outs.iter_mut().zip(rubs)) {
                 let [a, b] = head.bodies.map(|i| &states[i as usize]);
@@ -445,6 +479,19 @@ impl Shape {
     }
 }
 
+/// `flag` if `on`.
+#[inline]
+fn when(on: bool, flag: u16) -> u16 {
+    if on {
+        flag
+    } else {
+        0
+    }
+}
+
+/// One task's part of what a pass finds: flags, pushes and rubs.
+type Part<'a> = ((&'a mut [u16], &'a mut [PairOut]), &'a mut [Rubs]);
+
 /// Each body's share by its weight: the quotients `PairState::shares` took
 /// in every pass.
 ///
@@ -465,11 +512,11 @@ impl Head {
         let [first, second] = ends.map(|i| &bodies[i as usize]);
         let flags = |body: &Body, other: &Body| {
             let still = body.is_still();
-            u16::from(body.immovable) * IMMOVABLE
-                | u16::from(body.asleep) * ASLEEP
-                | u16::from(still) * STILL
-                | u16::from(body.supported || still) * HELD
-                | u16::from(is_light_for(body, other)) * LIGHT
+            when(body.immovable, IMMOVABLE)
+                | when(body.asleep, ASLEEP)
+                | when(still, STILL)
+                | when(body.supported || still, HELD)
+                | when(is_light_for(body, other), LIGHT)
         };
         Self { bodies: ends, flags: flags(first, second) | flags(second, first) << 8 }
     }
@@ -527,10 +574,7 @@ impl Head {
         let works_out = [0, 1].map(|s| self.has(s, LIGHT));
         let takes_press = [0, 1].map(|s| !works_out[s] && self.has(1 - s, LIGHT) && !fixed[1 - s]);
         for s in 0..2 {
-            let side = u16::from(takes_part[s]) * TAKES_PART
-                | u16::from(fixed[s]) * FIXED
-                | u16::from(works_out[s]) * WORKS_OUT
-                | u16::from(takes_press[s]) * TAKES_PRESS;
+            let side = when(takes_part[s], TAKES_PART) | when(fixed[s], FIXED) | when(works_out[s], WORKS_OUT) | when(takes_press[s], TAKES_PRESS);
             flags |= side << (SIDE + 4 * s as u32);
         }
         let model = cx.model;
@@ -603,7 +647,7 @@ impl Head {
             let (error, resting) = if same { end_contact } else { (target - along(add(start, off), normal), sides.resting_height(off, up, model)) };
             let mine = sides.shares(momentum, resting);
             let split = split(mine, pushes([a.off_pushes, b.off_pushes]));
-            flags |= OFF_TOUCH | u16::from(error > 0) * OFF_PUSH;
+            flags |= OFF_TOUCH | when(error > 0, OFF_PUSH);
             // A body pushed by `n` relations at once would overshoot if each
             // acted alone, so each relation corrects `1 / (w·n + w'·n')` of
             // its error, `w` and `w'` being the two bodies' shares (mass

@@ -658,7 +658,8 @@ mod tests {
     /// several sizes that start inside each other or at the same point.
     #[test]
     fn one_visit_per_pair_gives_the_bits_of_two() {
-        let scenes: [(&str, [u32; 4], [i32; 4], [i16; 3], bool); 4] = [
+        type Kind = (&'static str, [u32; 4], [i32; 4], [i16; 3], bool);
+        let scenes: [Kind; 4] = [
             ("equal, sleeping", [1; 4], [2_000; 4], [0, -50, 0], true),
             ("mixed masses", [1, 1_000, 3, 40], [2_000, 3_000, 1_000, 2_000], [0, -50, 0], true),
             ("with immovable ones", [5, SphereBody::IMMOVABLE, 1, 20], [2_000, 2_500, 1_500, 2_000], [0, -50, 0], false),
