@@ -102,14 +102,16 @@ fn solve_in(scene: Scene, passes: usize, impact_reach: usize, visits: Visits, me
     // One entry per body and relation, if any pair is unequal enough.
     let unequal = |i: usize| scene.relations.of(i).iter().any(|&j| is_light_for(&bodies[i], &bodies[j as usize]));
     let entries = if (0..bodies.len()).into_par_iter().any(unequal) { scene.relations.first(bodies.len()) } else { 0 };
-    if entries > 0 && impact_reach > 0 {
+    let seeded = entries > 0 && impact_reach > 0;
+    if seeded {
         super::impact::seed(scene, &mut before, impact_reach);
     }
     let PassMemory { pairs, found, presses } = memory;
-    // Whether some body is struck: looked for once, then kept up by the
-    // passes (any thread may be the one that says so; it is one answer).
+    // Whether some body is struck: before the passes only the impact
+    // estimate says so; then the passes keep it up (any thread may be the
+    // one that says so; it is one answer).
     let is_struck = |state: &PassState| state.struck;
-    let mut any_struck = if bodies.len() <= 4 * TASK { before.iter().any(is_struck) } else { before.par_iter().with_min_len(4 * TASK).any(is_struck) };
+    let mut any_struck = seeded && if bodies.len() <= 4 * TASK { before.iter().any(is_struck) } else { before.par_iter().with_min_len(4 * TASK).any(is_struck) };
     let once = passes > 0 && visits == Visits::Once;
     if once {
         pairs.build(scene, any_struck);
