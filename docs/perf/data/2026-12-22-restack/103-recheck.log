@@ -1,0 +1,36 @@
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 50 x repeats 9
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# slide 1000: built in 1 ms, warmed 100 ticks in 708 ms
+CURVE,slide,1000,order_free,24,Shuffled,10,16,0,3604,0,242,8.1220,9.0108,28.6239,10.2856,6.2674,46.9,1254.7,4059,7e752173a4a8a774
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 30 x repeats 3
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# pile 50000: built in 1 ms, warmed 335 ticks in 13308 ms
+CURVE,pile_asleep,50000,order_free,24,Shuffled,10,16,0,1311,49983,0,10.3451,12.3351,13.3770,10.6313,9.1523,25.7,14955.7,2682,2f56c7bc029dd6a7
+CURVE,pile_awake,50000,order_free,24,Shuffled,10,16,0,243021,0,21,46.7348,52.6052,54.5233,47.3554,45.0975,8.5,51208.3,39382,9c0aaa3b1556117e
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 50 x repeats 9
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# slide 1000: built in 1 ms, warmed 100 ticks in 690 ms
+CURVE,slide,1000,order_free,24,Shuffled,10,16,0,3604,0,242,7.8736,8.9551,17.7514,9.3472,6.0638,43.0,1254.1,4029,7e752173a4a8a774
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 30 x repeats 3
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# pile 50000: built in 1 ms, warmed 335 ticks in 13326 ms
+CURVE,pile_asleep,50000,order_free,24,Shuffled,10,16,0,1311,49983,0,10.6490,15.6221,16.6956,11.3960,10.2243,14.4,14955.0,2649,2f56c7bc029dd6a7
+CURVE,pile_awake,50000,order_free,24,Shuffled,10,16,0,243021,0,21,45.4366,50.9142,58.4371,47.0181,44.4834,7.7,51204.5,39229,9c0aaa3b1556117e
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 50 x repeats 9
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# slide 1000: built in 1 ms, warmed 100 ticks in 668 ms
+CURVE,slide,1000,order_free,24,Shuffled,10,16,0,3604,0,242,7.6615,8.4610,15.5804,9.7868,5.8414,42.5,1254.9,4071,7e752173a4a8a774
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 30 x repeats 3
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# pile 50000: built in 1 ms, warmed 335 ticks in 13634 ms
+CURVE,pile_asleep,50000,order_free,24,Shuffled,10,16,0,1311,49983,0,11.4046,16.1832,16.5148,12.2301,10.2977,11.2,14955.5,2669,2f56c7bc029dd6a7
+CURVE,pile_awake,50000,order_free,24,Shuffled,10,16,0,243021,0,21,45.8556,57.4928,65.2610,46.9972,44.4937,7.9,51209.8,39513,9c0aaa3b1556117e
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 50 x repeats 9
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# slide 1000: built in 1 ms, warmed 100 ticks in 743 ms
+CURVE,slide,1000,order_free,24,Shuffled,10,16,0,3604,0,242,8.1167,8.7227,15.8864,11.7319,6.5858,32.3,1255.3,4086,7e752173a4a8a774
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 30 x repeats 3
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# pile 50000: built in 1 ms, warmed 335 ticks in 12164 ms
+CURVE,pile_asleep,50000,order_free,24,Shuffled,10,16,0,1311,49983,0,10.9352,31.0604,182.9279,11.4148,9.0135,42.3,14955.4,2675,2f56c7bc029dd6a7
+CURVE,pile_awake,50000,order_free,24,Shuffled,10,16,0,243021,0,21,40.2806,42.3587,44.3473,41.8791,39.2244,4.4,51206.9,39092,9c0aaa3b1556117e
