@@ -21,11 +21,7 @@ Status: `open` (nobody), `claimed`, `in review`, `merged`, `dropped`. The letter
 | A pair search, S spatial row order | `collision/order_free/relations.rs`, the copy-out order in `gather.rs` | open | | | |
 | B pass kernel | `collision/order_free/solver.rs`, `pair_push.rs`, `light_body.rs`, new `pair_pass.rs` | in review | `karen/perf-pass-kernel` (on `karen/fixed-point-solvers`) | Karen job 9942 | 2026-12-21 |
 | C sleeping costs nothing | `collision/order_free/tick.rs`, `wake.rs`, new `active.rs` | in review | `karen/perf-sleeping-bodies` (on `karen/63-impact-record`) | Karen job 9925 | 2026-12-21 |
-| D tick memory | `collision/order_free/gather.rs`, `body.rs`, `collision/grain_writeback.rs`, `region_resolver.rs` (the `run_order_free` part) | open | | | |
-
-| B pass kernel | `collision/order_free/solver.rs`, `pair_push.rs`, `light_body.rs` | open, after fixed point lands | | | |
-| C sleeping costs nothing | `collision/order_free/tick.rs`, `wake.rs` (+ a new file) | open | | | |
-| D tick memory | `collision/order_free/gather.rs`, `body.rs`, `collision/grain_writeback.rs`, `region_resolver.rs` (the `run_order_free` part) | in review | `karen/perf-tick-memory` | Karen job 9927 | 2026-12-21 |
+| D tick memory | new `collision/order_free/memory.rs`, `gather.rs`, `body.rs`, `collision/grain_writeback.rs`, `region_resolver.rs` (the `run_order_free` part) | in review | `karen/perf-tick-memory` (on `karen/perf-sleeping-bodies`) | Karen job 9927 | 2026-12-21 |
 | E links | `collision/order_free/link_groups.rs`, `link_solve.rs` | open | | | |
 | F rollback in place | `scheduler/history.rs`, `scheduler/simulation.rs` (`restore_columns`) | open | | | |
 | G small worlds on one thread | `collision/order_free/solver.rs` (`TASK`, the pool decision) | passes only: in review with B; the rest of the tick open | `karen/perf-pass-kernel` | Karen job 9942 | 2026-12-21 |
@@ -150,8 +146,6 @@ Measured again on 22 Dec after the rebase onto #93 (whole-number solver); the fi
 - **A measuring trap, for everyone who benchmarks two source trees in one `kevin_build` run:** cargo names the build files of two checkouts of the same workspace alike, and `kevin_build` sets `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR` to one cache folder. Building the base from a copy inside the worktree with only `--manifest-path` (or `--target-dir`) made cargo call the second tree "fresh" and run the first tree's program: "after" was the base, to the last allocation count. Set both variables to a folder of its own for the second tree (`ab.sh` does). The sign to look for: `alloc_kb_per_tick` and `allocs_per_tick` on one thread equal to the decimal.
 - Also: a `kevin_build` client that is killed while it waits for a slot keeps the worktree's lock on Kevin until its wait would have ended (up to `--wait` seconds); every new run from that worktree gets exit 75 at once until then.
 
-- Workspace tests on Kevin at `d7dd51e`: `cargo test --workspace --lib --bins --tests --no-fail-fast`, 80 test programs, 382 passed, 0 failed, 33 ignored. `cargo clippy --workspace --lib --bins --tests`: no warning in a file this item touches (89 warning lines in all, none new).
-
 ### 2026-12-21, item 4 (D, tick memory), Karen job 9927: what I am about to touch
 
 - New file `order_free/memory.rs`: `TickMemory`, the buffers a tick needs, owned by `RegionResolver` and passed to `OrderFreeTick::run` as one more argument.
@@ -161,7 +155,7 @@ Measured again on 22 Dec after the rebase onto #93 (whole-number solver); the fi
 
 ### 2026-12-21, item 4 (D, tick memory), Karen job 9927: what the set-up share is made of
 
-Before any change: `fc34c77` plus `tools/setup-breakdown.patch` (extra timers and a `setup` mode; apply it to that commit to measure again), Kevin, 24 threads, 20,000 bodies, quiet ms:
+Measured with the float solver, before the rebase, and not again. Before any change: `fc34c77` plus `tools/setup-breakdown.patch` (extra timers and a `setup` mode; apply it to that commit to measure again), Kevin, 24 threads, 20,000 bodies, quiet ms:
 `cargo run --release -p latch_core --example physics_bench --features tick_profile -- setup --sizes 20000 --ticks 30 --repeats 3`. Raw lines, also for one thread: `data/2026-12-21-tick-memory/setup-before.log`.
 
 | Part | pile_awake | pile_asleep | sparse | strewn | slide | logs | mixed |
@@ -184,14 +178,13 @@ Before any change: `fc34c77` plus `tools/setup-breakdown.patch` (extra timers an
 
 ### 2026-12-22, item 4 (D, tick memory), Karen job 9927: done, in review
 
-- `RegionResolver` owns a `TickMemory` (`order_free/memory.rs`): bodies, both `PassState` arrays, both `Press` arrays, results, the arrays of the impact estimate. `gather_bodies` runs on every thread.
-- **Hash: unchanged** in all 68 cases (seven scenes up to 20,000 bodies, six at 100,000; 1 and 24 threads), and the same on the Mac at 100 to 5,000.
-- 20,000 bodies, 24 threads, quiet ms, best of two rounds taken in turn, Kevin, `fc34c77` to `46956d0`, `curve --solvers order_free --sizes 100,1000,5000,20000 --ticks 30 --repeats 3`: pile_awake 16.6 to 13.6, pile_asleep 8.19 to 4.53, sparse 5.30 to 2.77, strewn 5.76 to 3.20, slide 27.0 to 19.4, logs 69.6 to 70.1 (no change), mixed 33.4 to 23.6. One thread: little, mostly inside the noise. All sizes, and the cases that were run again: end of RESULTS.md.
-- The gain in `mixed` (about 10 ms) is more than the 5.7 ms of set-up. The passes got faster too (`solve_middle_ms` 12.9 to 11.7, `solve_first_last_ms` 2.9 to 2.0, one run per side). Probably because the pages are already there; not proven.
-- **Small win only:** the impact estimate no longer makes its roughly 27,000 small allocations per tick, and went from 6.3 to 5.1 ms in mixed (one run per side). The rest is its work on one thread (item H).
-- **Kept between ticks** (computed): about 9 MB at 20,000 equal bodies and 36 MB in `mixed`; 43 and 181 MB at 100,000. Three quarters of `mixed` is `Press`, 64 bytes per body and neighbour, twice. Given back after 600 ticks in a row that need less than a quarter of the room for bodies.
+Measured again on 22 Dec after the rebase onto #103 (whole-number solver); the figures from before it are gone from this entry.
+
+- `RegionResolver` owns a `TickMemory` (`order_free/memory.rs`): bodies, both `PassState` arrays, the marks of the impact records, results, the arrays of the impact estimate, and #106's `PassMemory` (its table of pairs, what a pass finds, both `Press` arrays). #106's own static pool is gone. `gather_bodies` runs on every thread.
+- **Hash: unchanged** in all 44 cases (seven scenes at 1,000 and 20,000 bodies, the sleeping scenes also at 5,000 and 50,000; 1 and 24 threads). The recorded games replay unchanged on x86-64 and arm64.
+- 20,000 bodies, 24 threads, quiet ms, the faster of two rounds taken in turn, Kevin, `cf4b98f` to `d037bd4`: pile_awake 16.9 to 12.3, pile_asleep 3.33 to 1.49, sparse 7.16 to 3.11, strewn 4.25 to 2.44, slide 65.4 to 57.7, logs 70.9 to 67.2, mixed 47.5 to 41.7. One thread: pile_asleep 3.06 to 1.28, sparse 13.8 to 10.1, strewn 4.03 to 2.24; the dense scenes 1 to 7% less, mostly inside the spread. All rows and commands: RESULTS.md, "plan item D"; raw lines in `data/2026-12-22-restack/`.
+- Where it comes from (20,000 bodies, 24 threads): copying the bodies out 1.3 to 1.6 ms before, 0.1 to 0.2 after; the solver's set-up 1.4 to 2.0 before in the awake scenes, 0.3 to 0.5 after; freeing 0.1 to 1.0 before, 0.0 to 0.3 after.
+- **Kept between ticks** (computed): about 32 MB at 20,000 equal bodies and 60 MB in `mixed`. Given back after 600 ticks in a row that need less than a quarter of the room for bodies.
+- The groups of the impact estimate no longer share one kept buffer: #93 solves them on all threads.
 - **Rule for whoever adds a buffer:** write every entry before reading it, and add it to `scribble` in the tests. `unset` hands out whatever was there.
-- **For item 3 (A, S), when the branches meet:** your `place` replaces `slot_of_row` (drop that buffer). Your sorted copy of the bodies wants a second `Vec<Body>` in `TickMemory`, swapped with `bodies`. `archetypes` now also holds the copies' entries; only the first `own_archetypes` are written back. The vectors of `Relations` are still new every tick.
-- **For item 2 (C):** if the solver skips bodies, the skipped entries of `after` and `presses` hold an earlier tick's values, not zeros. Write them once or do not read them.
-- **For item B:** `presses_before` is still cleared every tick, on all threads. A first pass that does not read it would save that.
-- **PR #93 (impact records)** rewrites `impact.rs`: expect conflicts in `seed`, `solve_group` and `project`, where only the vectors' origin changed.
+- **For item 3 (A, S):** your `place` replaces `slot_of_row` (drop that buffer). `archetypes` also holds the copies' entries; only the first `own_archetypes` are written back. The vectors of `Relations` are still new every tick.

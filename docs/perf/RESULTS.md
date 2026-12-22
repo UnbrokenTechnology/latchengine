@@ -738,143 +738,122 @@ Where a tick of 20,000 bodies goes (profile run, ms). "passes": the ten solver p
 
 ## 2026-12-21, plan item D: buffers kept from tick to tick
 
-Before: `fc34c77`. After: `46956d0`. Kevin, 24 logical cores, Windows x86-64, runs taken in turn (before, after, before, after) in one session; "spread" is between the two rounds of a side, and a change inside it proves nothing. Logs: `data/2026-12-21-tick-memory/`.
+**New figures, measured on 22 Dec 2026 on the whole-number solver** (after #100, #106 and #93). They replace those taken before the rebase, which were against `karen/perf-profile` with its float solver. Before: `cf4b98f` (#103). After: `d037bd4` (#105).
 
-- `physics_bench -- curve --solvers order_free --sizes 100,1000,5000,20000 --ticks 30 --repeats 3`
-- `physics_bench -- curve --solvers order_free --scenes pile,mixed,slide,sparse,strewn --sizes 100000 --ticks 15 --repeats 2`
+Kevin (24 logical cores, Windows x86-64). Four builds (#93, #103, #105, #107) ran in turn in one session, in the opposite order in the second round. Each cell is the fastest `quiet_ms` of the two rounds; "spread" is how far the slower round was above it. Other jobs used Kevin too, so a change below the spread proves nothing. 2,000, 10,000 and 100,000 bodies were not measured again.
 
-The end-state hash is the same in all 68 cases, on 1 and 24 threads. The Mac (arm64) gives the same hashes at 100, 1,000 and 5,000 bodies (`after-mac.log`).
+```
+physics_bench curve --sizes 1000,20000 --threads 1,0 --solvers order_free --ticks 50 --repeats 5
+physics_bench curve --scenes pile,strewn,sparse --sizes 5000,50000 --threads 1,0 --solvers order_free --ticks 30 --repeats 3
+physics_bench profile --sizes 20000 --threads 1,0 --ticks 20 --repeats 3
+```
+
+Logs: `docs/perf/data/2026-12-22-restack/` (`103-*.log`, `105-*.log`; `run.py` made them). The older logs in the folder of this section are from before the rebase.
+
+The end-state hash is the same in all 44 cases, on 1 and 24 threads.
 
 | Scene | Solver | Threads | Bodies | Before ms | After ms | Change | Spread before / after | Memory asked for per tick, kB | Allocations per tick | Same bits |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| pile_asleep | order_free | 1 | 100 | 0.015 | 0.013 | -13% | 3% / 2% | 43 to 1 | 31 to 20 | yes |
-| pile_asleep | order_free | 1 | 1,000 | 0.200 | 0.129 | -35% | 24% / 20% | 524 to 131 | 68 to 54 | yes |
-| pile_asleep | order_free | 1 | 5,000 | 5.55 | 5.43 | -2% | 15% / 0% | 4,086 to 1,808 | 173 to 156 | yes |
-| pile_asleep | order_free | 1 | 20,000 | 29.5 | 25.7 | -13% | 23% / 10% | 16,453 to 7,344 | 560 to 541 | yes |
-| pile_asleep | order_free | 1 | 100,000 | 188 | 231 | +23% | 20% / 30% | 76,375 to 34,156 | 4,005 to 3,984 | yes |
-| pile_asleep | order_free | 24 | 100 | 0.055 | 0.037 | -33% | 8% / 6% | 43 to 1 | 31 to 20 | yes |
-| pile_asleep | order_free | 24 | 1,000 | 0.409 | 0.328 | -20% | 5% / 5% | 539 to 147 | 1,021 to 1,024 | yes |
-| pile_asleep | order_free | 24 | 5,000 | 2.12 | 2.22 | +5% | 6% / 2% | 4,023 to 1,748 | 8,236 to 8,440 | yes |
-| pile_asleep | order_free | 24 | 20,000 | 8.19 | 4.53 | -45% | 0% / 9% | 16,265 to 7,162 | 19,748 to 20,111 | yes |
-| pile_asleep | order_free | 24 | 100,000 | 36.9 | 27.2 | -26% | 15% / 29% | 77,565 to 35,359 | 50,895 to 51,504 | yes |
-| pile_awake | order_free | 1 | 100 | 0.323 | 0.404 | +25% | 29% / 1% | 75 to 33 | 106 to 95 | yes |
-| pile_awake | order_free | 1 | 1,000 | 6.56 | 6.34 | -3% | 2% / 2% | 725 to 332 | 167 to 153 | yes |
-| pile_awake | order_free | 1 | 5,000 | 36.9 | 35.3 | -4% | 18% / 0% | 4,147 to 1,870 | 502 to 485 | yes |
-| pile_awake | order_free | 1 | 20,000 | 169 | 157 | -7% | 2% / 6% | 16,694 to 7,585 | 1,724 to 1,705 | yes |
-| pile_awake | order_free | 1 | 100,000 | 1359 | 1349 | -1% | 15% / 2% | 77,261 to 35,043 | 8,073 to 8,052 | yes |
-| pile_awake | order_free | 24 | 100 | 0.346 | 0.530 | +53% | 61% / 2% | 79 to 37 | 365 to 354 | yes |
-| pile_awake | order_free | 24 | 1,000 | 4.58 | 3.82 | -16% | 2% / 17% | 770 to 379 | 2,548 to 2,606 | yes |
-| pile_awake | order_free | 24 | 5,000 | 6.47 | 6.52 | +1% | 2% / 0% | 4,107 to 1,831 | 8,313 to 8,613 | yes |
-| pile_awake | order_free | 24 | 20,000 | 16.6 | 13.6 | -18% | 63% / 4% | 16,553 to 7,446 | 21,604 to 21,959 | yes |
-| pile_awake | order_free | 24 | 100,000 | 76.6 | 67.0 | -13% | 5% / 9% | 78,878 to 36,651 | 52,887 to 53,578 | yes |
-| mixed | order_free | 1 | 100 | 0.157 | 0.155 | -2% | 1% / 0% | 115 to 35 | 166 to 121 | yes |
-| mixed | order_free | 1 | 1,000 | 10.5 | 10.4 | -1% | 1% / 3% | 2,026 to 410 | 1,898 to 469 | yes |
-| mixed | order_free | 1 | 5,000 | 56.9 | 54.2 | -5% | 21% / 10% | 10,766 to 2,182 | 8,661 to 1,878 | yes |
-| mixed | order_free | 1 | 20,000 | 281 | 259 | -8% | 4% / 15% | 44,245 to 8,668 | 34,378 to 6,634 | yes |
-| mixed | order_free | 1 | 100,000 | 1779 | 1786 | +0% | 17% / 19% | 217,624 to 43,033 | 160,364 to 28,684 | yes |
-| mixed | order_free | 24 | 100 | 0.228 | 0.344 | +50% | 76% / 8% | 120 to 40 | 437 to 392 | yes |
-| mixed | order_free | 24 | 1,000 | 7.06 | 6.73 | -5% | 4% / 10% | 2,073 to 458 | 4,279 to 2,943 | yes |
-| mixed | order_free | 24 | 5,000 | 12.1 | 10.2 | -15% | 5% / 4% | 10,811 to 2,224 | 17,782 to 10,525 | yes |
-| mixed | order_free | 24 | 20,000 | 33.4 | 23.6 | -29% | 2% / 3% | 44,326 to 8,746 | 55,073 to 28,301 | yes |
-| mixed | order_free | 24 | 100,000 | 180 | 143 | -20% | 8% / 8% | 216,929 to 42,340 | 205,450 to 77,721 | yes |
-| slide | order_free | 1 | 100 | 0.306 | 0.297 | -3% | 2% / 0% | 133 to 38 | 172 to 130 | yes |
-| slide | order_free | 1 | 1,000 | 7.62 | 7.46 | -2% | 7% / 2% | 1,790 to 387 | 882 to 432 | yes |
-| slide | order_free | 1 | 5,000 | 44.3 | 42.9 | -3% | 5% / 5% | 9,827 to 2,177 | 3,714 to 1,816 | yes |
-| slide | order_free | 1 | 20,000 | 248 | 211 | -15% | 0% / 17% | 41,232 to 8,739 | 15,211 to 6,490 | yes |
-| slide | order_free | 1 | 100,000 | 1780 | 1955 | +10% | 16% / 0% | 210,598 to 42,877 | 79,506 to 28,218 | yes |
-| slide | order_free | 24 | 100 | 0.557 | 0.508 | -9% | 1% / 0% | 137 to 43 | 444 to 401 | yes |
-| slide | order_free | 24 | 1,000 | 5.13 | 4.99 | -3% | 4% / 5% | 1,832 to 429 | 3,364 to 2,909 | yes |
-| slide | order_free | 24 | 5,000 | 9.65 | 8.21 | -15% | 5% / 3% | 9,814 to 2,161 | 12,719 to 10,248 | yes |
-| slide | order_free | 24 | 20,000 | 27.0 | 19.4 | -28% | 8% / 3% | 41,093 to 8,604 | 36,911 to 28,061 | yes |
-| slide | order_free | 24 | 100,000 | 158 | 128 | -19% | 13% / 6% | 209,897 to 42,161 | 128,202 to 74,514 | yes |
-| logs | order_free | 1 | 100 | 0.344 | 0.373 | +9% | 30% / 18% | 419 to 377 | 4,476 to 4,464 | yes |
-| logs | order_free | 1 | 1,000 | 3.73 | 3.65 | -2% | 27% / 2% | 4,556 to 4,163 | 44,501 to 44,486 | yes |
-| logs | order_free | 1 | 5,000 | 18.9 | 18.7 | -1% | 2% / 3% | 22,393 to 20,116 | 222,080 to 222,062 | yes |
-| logs | order_free | 1 | 20,000 | 87.1 | 82.3 | -5% | 8% / 11% | 89,793 to 80,684 | 887,536 to 887,516 | yes |
-| logs | order_free | 24 | 100 | 0.922 | 1.04 | +13% | 18% / 4% | 428 to 386 | 4,935 to 4,923 | yes |
-| logs | order_free | 24 | 1,000 | 5.67 | 5.73 | +1% | 1% / 1% | 4,388 to 3,992 | 49,863 to 49,748 | yes |
-| logs | order_free | 24 | 5,000 | 18.4 | 18.8 | +2% | 2% / 1% | 22,184 to 19,908 | 244,652 to 244,767 | yes |
-| logs | order_free | 24 | 20,000 | 69.6 | 70.1 | +1% | 1% / 0% | 89,303 to 80,127 | 952,590 to 953,504 | yes |
-| sparse | order_free | 1 | 100 | 0.040 | 0.034 | -14% | 0% / 15% | 62 to 20 | 49 to 38 | yes |
-| sparse | order_free | 1 | 1,000 | 0.359 | 0.348 | -3% | 6% / 8% | 569 to 175 | 60 to 46 | yes |
-| sparse | order_free | 1 | 5,000 | 1.86 | 1.93 | +4% | 19% / 0% | 3,346 to 1,068 | 75 to 58 | yes |
-| sparse | order_free | 1 | 20,000 | 10.5 | 9.52 | -10% | 4% / 2% | 13,384 to 4,275 | 114 to 95 | yes |
-| sparse | order_free | 1 | 100,000 | 59.4 | 54.5 | -8% | 16% / 11% | 61,471 to 19,253 | 99 to 78 | yes |
-| sparse | order_free | 24 | 100 | 0.154 | 0.043 | -72% | 3% / 151% | 65 to 21 | 250 to 147 | yes |
-| sparse | order_free | 24 | 1,000 | 0.783 | 0.674 | -14% | 3% / 0% | 607 to 204 | 1,865 to 1,296 | yes |
-| sparse | order_free | 24 | 5,000 | 1.54 | 1.25 | -19% | 31% / 13% | 3,302 to 1,019 | 5,845 to 4,493 | yes |
-| sparse | order_free | 24 | 20,000 | 5.30 | 2.77 | -48% | 1% / 6% | 13,140 to 4,056 | 12,169 to 11,867 | yes |
-| sparse | order_free | 24 | 100,000 | 21.9 | 10.9 | -50% | 0% / 13% | 61,602 to 19,375 | 26,805 to 26,286 | yes |
-| strewn | order_free | 1 | 100 | 0.038 | 0.036 | -5% | 1% / 6% | 63 to 21 | 53 to 42 | yes |
-| strewn | order_free | 1 | 1,000 | 0.409 | 0.408 | -0% | 5% / 10% | 650 to 257 | 86 to 72 | yes |
-| strewn | order_free | 1 | 5,000 | 2.18 | 2.06 | -6% | 3% / 6% | 3,436 to 1,159 | 167 to 150 | yes |
-| strewn | order_free | 1 | 20,000 | 12.9 | 9.50 | -26% | 2% / 30% | 13,740 to 4,630 | 462 to 443 | yes |
-| strewn | order_free | 1 | 100,000 | 77.3 | 70.8 | -8% | 7% / 7% | 63,277 to 21,058 | 1,436 to 1,415 | yes |
-| strewn | order_free | 24 | 100 | 0.163 | 0.054 | -67% | 5% / 209% | 67 to 24 | 259 to 167 | yes |
-| strewn | order_free | 24 | 1,000 | 0.790 | 0.767 | -3% | 1% / 2% | 637 to 243 | 2,038 to 1,912 | yes |
-| strewn | order_free | 24 | 5,000 | 1.71 | 1.48 | -13% | 1% / 5% | 3,470 to 1,184 | 6,697 to 4,943 | yes |
-| strewn | order_free | 24 | 20,000 | 5.76 | 3.20 | -44% | 2% / 8% | 13,805 to 4,692 | 14,353 to 13,300 | yes |
-| strewn | order_free | 24 | 100,000 | 25.4 | 13.6 | -46% | 1% / 10% | 63,761 to 21,496 | 30,645 to 28,300 | yes |
+| pile_asleep | order_free | 1 | 1,000 | 0.023 | 0.021 | -9% | 1% / 7% | 230 to 3 | 28 to 16 | yes |
+| pile_asleep | order_free | 1 | 5,000 | 0.691 | 0.411 | -41% | 5% / 0% | 1,844 to 148 | 223 to 205 | yes |
+| pile_asleep | order_free | 1 | 20,000 | 3.06 | 1.28 | -58% | 9% / 3% | 7,032 to 378 | 333 to 313 | yes |
+| pile_asleep | order_free | 1 | 50,000 | 9.56 | 4.35 | -55% | 1% / 1% | 14,929 to 993 | 738 to 717 | yes |
+| pile_asleep | order_free | 24 | 1,000 | 0.023 | 0.021 | -7% | 5% / 7% | 230 to 3 | 35 to 23 | yes |
+| pile_asleep | order_free | 24 | 5,000 | 1.07 | 0.759 | -29% | 2% / 1% | 1,848 to 152 | 655 to 633 | yes |
+| pile_asleep | order_free | 24 | 20,000 | 3.33 | 1.49 | -55% | 18% / 10% | 7,042 to 388 | 1,093 to 1,076 | yes |
+| pile_asleep | order_free | 24 | 50,000 | 10.3 | 4.31 | -58% | 3% / 7% | 14,955 to 1,019 | 2,681 to 2,661 | yes |
+| pile_awake | order_free | 1 | 1,000 | 4.83 | 4.80 | -1% | 1% / 2% | 917 to 339 | 169 to 154 | yes |
+| pile_awake | order_free | 1 | 5,000 | 26.3 | 25.7 | -2% | 1% / 5% | 5,445 to 2,050 | 534 to 516 | yes |
+| pile_awake | order_free | 1 | 20,000 | 124 | 117 | -5% | 3% / 3% | 21,957 to 8,378 | 1,783 to 1,763 | yes |
+| pile_awake | order_free | 1 | 50,000 | 360 | 350 | -3% | 1% / 5% | 50,299 to 19,039 | 4,144 to 4,123 | yes |
+| pile_awake | order_free | 24 | 1,000 | 2.91 | 2.83 | -3% | 8% / 9% | 966 to 388 | 2,649 to 2,623 | yes |
+| pile_awake | order_free | 24 | 5,000 | 5.84 | 5.33 | -9% | 4% / 7% | 5,396 to 1,999 | 9,327 to 8,999 | yes |
+| pile_awake | order_free | 24 | 20,000 | 16.9 | 12.3 | -27% | 4% / 2% | 21,741 to 8,169 | 23,060 to 22,492 | yes |
+| pile_awake | order_free | 24 | 50,000 | 45.0 | 33.1 | -26% | 1% / 1% | 51,206 to 19,949 | 39,235 to 39,516 | yes |
+| mixed | order_free | 1 | 1,000 | 13.8 | 13.8 | -0% | 1% / 1% | 1,750 to 1,089 | 3,884 to 3,551 | yes |
+| mixed | order_free | 1 | 20,000 | 368 | 364 | -1% | 2% / 6% | 38,284 to 23,044 | 80,891 to 75,049 | yes |
+| mixed | order_free | 24 | 1,000 | 9.35 | 9.21 | -2% | 4% / 1% | 1,799 to 1,139 | 6,392 to 6,082 | yes |
+| mixed | order_free | 24 | 20,000 | 47.5 | 41.7 | -12% | 0% / 2% | 38,267 to 23,032 | 103,131 to 97,269 | yes |
+| slide | order_free | 1 | 1,000 | 8.52 | 8.51 | -0% | 0% / 1% | 1,211 to 567 | 1,523 to 1,338 | yes |
+| slide | order_free | 1 | 20,000 | 301 | 290 | -3% | 1% / 3% | 30,380 to 15,441 | 26,624 to 24,093 | yes |
+| slide | order_free | 24 | 1,000 | 6.17 | 7.17 | +16% | 2% / 1% | 1,254 to 610 | 4,059 to 3,894 | yes |
+| slide | order_free | 24 | 20,000 | 65.4 | 57.7 | -12% | 4% / 1% | 30,382 to 15,439 | 49,195 to 46,360 | yes |
+| logs | order_free | 1 | 1,000 | 4.78 | 4.78 | -0% | 3% / 2% | 5,100 to 4,528 | 44,663 to 44,647 | yes |
+| logs | order_free | 1 | 20,000 | 118 | 109 | -7% | 8% / 0% | 101,354 to 87,775 | 890,791 to 890,770 | yes |
+| logs | order_free | 24 | 1,000 | 4.82 | 5.17 | +7% | 11% / 1% | 4,920 to 4,349 | 50,085 to 50,096 | yes |
+| logs | order_free | 24 | 20,000 | 70.9 | 67.2 | -5% | 2% / 2% | 100,755 to 87,155 | 959,867 to 960,822 | yes |
+| sparse | order_free | 1 | 1,000 | 0.442 | 0.431 | -2% | 1% / 1% | 753 to 175 | 65 to 50 | yes |
+| sparse | order_free | 1 | 5,000 | 2.56 | 2.25 | -12% | 11% / 1% | 4,463 to 1,069 | 76 to 58 | yes |
+| sparse | order_free | 1 | 20,000 | 13.8 | 10.1 | -27% | 4% / 2% | 17,866 to 4,288 | 149 to 130 | yes |
+| sparse | order_free | 1 | 50,000 | 36.3 | 27.0 | -26% | 1% / 1% | 40,914 to 9,655 | 134 to 115 | yes |
+| sparse | order_free | 24 | 1,000 | 0.798 | 0.722 | -10% | 2% / 0% | 793 to 215 | 1,927 to 1,932 | yes |
+| sparse | order_free | 24 | 5,000 | 2.11 | 1.76 | -16% | 2% / 1% | 4,424 to 1,029 | 6,277 to 6,187 | yes |
+| sparse | order_free | 24 | 20,000 | 7.16 | 3.11 | -57% | 17% / 0% | 17,631 to 4,056 | 13,019 to 13,078 | yes |
+| sparse | order_free | 24 | 50,000 | 17.9 | 6.63 | -63% | 10% / 15% | 41,007 to 9,763 | 17,281 to 20,613 | yes |
+| strewn | order_free | 1 | 1,000 | 0.111 | 0.106 | -4% | 1% / 9% | 336 to 87 | 96 to 82 | yes |
+| strewn | order_free | 1 | 5,000 | 0.751 | 0.446 | -41% | 0% / 0% | 1,979 to 246 | 143 to 126 | yes |
+| strewn | order_free | 1 | 20,000 | 4.03 | 2.24 | -44% | 10% / 0% | 8,010 to 1,012 | 293 to 274 | yes |
+| strewn | order_free | 1 | 50,000 | 10.5 | 5.48 | -48% | 1% / 1% | 17,096 to 2,450 | 506 to 487 | yes |
+| strewn | order_free | 24 | 1,000 | 0.316 | 0.289 | -9% | 1% / 6% | 337 to 88 | 264 to 250 | yes |
+| strewn | order_free | 24 | 5,000 | 1.20 | 0.827 | -31% | 1% / 2% | 1,987 to 254 | 908 to 889 | yes |
+| strewn | order_free | 24 | 20,000 | 4.25 | 2.44 | -43% | 13% / 0% | 8,055 to 1,058 | 3,490 to 3,490 | yes |
+| strewn | order_free | 24 | 50,000 | 10.6 | 4.84 | -54% | 8% / 6% | 17,175 to 2,525 | 6,392 to 6,001 | yes |
 
-Some cases above came out slower inside a wide spread, so they were run again, in turn, with more repeats (`before-again-*`, `after-again-*`; quiet ms of every run):
-
-| Case | Before | After |
-|---|---|---|
-| pile_awake, 100 bodies, 1 thread | 0.303 to 0.310 (8 runs) | 0.305 to 0.310 (6 runs) |
-| pile_awake, 100, 24 threads | 0.348 to 0.469 (8) | 0.428 to 0.456 (6) |
-| mixed, 100, 24 threads | 0.301 to 0.319 (3) | 0.301 (1) |
-| logs, 100, 1 thread | 0.334 to 0.351 (8) | 0.337 to 0.348 (6) |
-| logs, 100, 24 threads | 0.402 to 0.908 (8) | 0.404 to 0.888 (6) |
-| pile_asleep, 100,000, 1 thread | 168 to 177 (4) | 160 to 164 (3) |
-| slide, 100,000, 1 thread | 1459 to 1681 (4) | 1594 to 1695 (3) |
-
-None is slower beyond the spread of its own runs. For `slide` at 100,000 on one thread the ranges overlap, but both ends are higher after: a few percent more is not ruled out.
-
-### Bodies that fit a budget, before to after
-
-Between measured sizes the number is interpolated.
+Bodies that fit a budget (quiet ms, before to after; interpolated between 1,000, 5,000, 20,000 and 50,000):
 
 | Scene | Threads | 16 ms | 4 ms | 1 ms |
 |---|---:|---:|---:|---:|
-| pile_asleep | 1 | 12,000 to 13,000 | 4,300 to 4,400 | 2,200 to 2,400 |
-| pile_asleep | 24 | 41,000 to 62,000 | 9,600 to 16,000 | 2,400 to 2,600 |
-| pile_awake | 1 | 2,300 to 2,400 | 680 to 680 | 240 to 210 |
-| pile_awake | 24 | 19,000 to 24,000 | 890 to 1,100 | 260 to 210 |
-| mixed | 1 | 1,500 to 1,500 | 590 to 590 | 280 to 280 |
-| mixed | 24 | 7,300 to 10,000 | 680 to 670 | 270 to 230 |
-| slide | 1 | 2,000 to 2,000 | 630 to 640 | 230 to 240 |
-| slide | 24 | 9,900 to 15,000 | 770 to 800 | 180 to 200 |
-| logs | 1 | 4,200 to 4,300 | 1,100 to 1,100 | 280 to 270 |
-| logs | 24 | 4,100 to 4,000 | 640 to 620 | 110 to under 100 |
-| sparse | 1 | 30,000 to 32,000 | 9,200 to 9,400 | 2,700 to 2,700 |
-| sparse | 24 | 70,000 to over 100,000 | 15,000 to 31,000 | 1,800 to 2,800 |
-| strewn | 1 | 24,000 to 30,000 | 8,000 to 9,100 | 2,400 to 2,400 |
-| strewn | 24 | 61,000 to over 100,000 | 13,000 to 26,000 | 1,600 to 1,900 |
+| pile_asleep | 1 | over 50,000 to over 50,000 | 25,000 to 47,000 | 7,100 to 15,000 |
+| pile_asleep | 24 | over 50,000 to over 50,000 | 23,000 to 47,000 | 4,900 to 8,800 |
+| pile_awake | 1 | 3,100 to 3,200 | under 1,000 to under 1,000 | under 1,000 to under 1,000 |
+| pile_awake | 24 | 19,000 to 25,000 | 2,100 to 2,400 | under 1,000 to under 1,000 |
+| mixed | 1 | 1,100 to 1,100 | under 1,000 to under 1,000 | under 1,000 to under 1,000 |
+| mixed | 24 | 2,700 to 3,000 | under 1,000 to under 1,000 | under 1,000 to under 1,000 |
+| slide | 1 | 1,700 to 1,700 | under 1,000 to under 1,000 | under 1,000 to under 1,000 |
+| slide | 24 | 3,400 to 3,200 | under 1,000 to under 1,000 | under 1,000 to under 1,000 |
+| logs | 1 | 3,100 to 3,200 | under 1,000 to under 1,000 | under 1,000 to under 1,000 |
+| logs | 24 | 3,800 to 3,700 | under 1,000 to under 1,000 | under 1,000 to under 1,000 |
+| sparse | 1 | 23,000 to 31,000 | 7,200 to 8,500 | 2,100 to 2,300 |
+| sparse | 24 | 45,000 to over 50,000 | 10,000 to 27,000 | 1,500 to 1,800 |
+| strewn | 1 | over 50,000 to over 50,000 | 20,000 to 36,000 | 6,300 to 10,000 |
+| strewn | 24 | over 50,000 to over 50,000 | 19,000 to 39,000 | 4,000 to 6,400 |
 
-### Where the time went (20,000 bodies, 24 threads, ms, before to after)
+Where the tick goes, 20,000 bodies, ms, before to after (`profile`, the quietest of three runs a side):
 
-`physics_bench --features tick_profile -- profile --sizes 20000 --ticks 30 --repeats 3`. A single run per side.
+| Scene | Threads | Whole tick | Copy bodies out | Cell order | Choose the active set | Pair search | Solve | Solve: set-up | Free |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| pile_asleep | 1 | 3.72 to 1.87 | 1.76 to 0.28 | 0.00 to 0.00 | 0.83 to 0.73 | 0.37 to 0.35 | 0.34 to 0.34 | 0.01 to 0.01 | 0.10 to 0.00 |
+| pile_asleep | 24 | 3.90 to 2.28 | 1.34 to 0.07 | 0.00 to 0.00 | 1.02 to 0.96 | 0.36 to 0.41 | 0.48 to 0.49 | 0.09 to 0.05 | 0.12 to 0.00 |
+| pile_awake | 1 | 120 to 117 | 1.88 to 0.39 | 0.00 to 0.00 | 0.09 to 0.02 | 21.98 to 21.94 | 93.39 to 93.56 | 1.99 to 0.54 | 0.44 to 0.00 |
+| pile_awake | 24 | 15.95 to 12.23 | 1.33 to 0.11 | 0.00 to 0.00 | 0.10 to 0.07 | 3.52 to 3.54 | 9.68 to 8.11 | 1.56 to 0.32 | 0.53 to 0.01 |
+| mixed | 1 | 369 to 362 | 1.41 to 0.43 | 0.00 to 0.00 | 0.10 to 0.02 | 18.88 to 19.34 | 347 to 340 | 2.80 to 1.53 | 0.32 to 0.01 |
+| mixed | 24 | 48.05 to 42.88 | 1.37 to 0.14 | 0.00 to 0.00 | 0.09 to 0.07 | 3.65 to 3.61 | 41.37 to 38.26 | 1.95 to 0.51 | 0.51 to 0.01 |
+| slide | 1 | 301 to 306 | 1.83 to 0.44 | 0.00 to 0.00 | 0.09 to 0.03 | 18.18 to 18.38 | 278 to 284 | 2.32 to 1.00 | 0.33 to 0.01 |
+| slide | 24 | 68.44 to 60.09 | 1.44 to 0.14 | 0.00 to 0.00 | 0.10 to 0.07 | 3.76 to 3.23 | 57.34 to 53.90 | 1.91 to 0.40 | 0.62 to 0.01 |
+| logs | 1 | 118 to 108 | 1.83 to 0.41 | 0.00 to 0.00 | 0.04 to 0.03 | 11.87 to 11.72 | 92.49 to 86.66 | 1.94 to 0.39 | 0.59 to 0.16 |
+| logs | 24 | 75.51 to 65.43 | 1.63 to 0.20 | 0.00 to 0.00 | 0.06 to 0.03 | 3.44 to 3.23 | 57.69 to 52.21 | 1.67 to 0.35 | 0.99 to 0.27 |
+| sparse | 1 | 14.03 to 9.77 | 1.36 to 0.38 | 0.00 to 0.00 | 0.12 to 0.02 | 4.90 to 4.55 | 5.79 to 4.43 | 1.15 to 0.28 | 0.31 to 0.00 |
+| sparse | 24 | 7.01 to 3.01 | 1.46 to 0.12 | 0.00 to 0.00 | 0.13 to 0.07 | 1.79 to 1.79 | 2.36 to 0.70 | 1.40 to 0.30 | 0.45 to 0.00 |
+| strewn | 1 | 3.56 to 1.78 | 1.24 to 0.29 | 0.00 to 0.00 | 0.81 to 0.67 | 0.31 to 0.28 | 0.38 to 0.37 | 0.02 to 0.01 | 0.11 to 0.00 |
+| strewn | 24 | 4.50 to 2.18 | 1.34 to 0.10 | 0.00 to 0.00 | 1.10 to 0.83 | 0.45 to 0.47 | 0.63 to 0.45 | 0.08 to 0.08 | 0.16 to 0.00 |
 
-| Scene | Tick | Gather | Solve: set-up | Solve: impact estimate | Free at the end |
-|---|---:|---:|---:|---:|---:|
-| pile_asleep | 7.26 to 4.74 | 0.85 to 0.10 | 1.34 to 0.32 | 0.00 to 0.00 | 0.24 to 0.00 |
-| pile_awake | 14.62 to 12.54 | 0.77 to 0.10 | 1.25 to 0.31 | 0.00 to 0.00 | 0.25 to 0.00 |
-| mixed | 34.40 to 24.45 | 0.87 to 0.13 | 4.74 to 0.41 | 6.26 to 5.09 | 0.45 to 0.01 |
-| slide | 27.82 to 19.39 | 0.88 to 0.13 | 4.56 to 0.31 | 2.42 to 2.48 | 0.35 to 0.00 |
-| logs | 70.91 to 71.39 | 0.93 to 0.21 | 1.41 to 0.51 | 0.00 to 0.00 | 0.93 to 0.56 |
-| sparse | 5.68 to 3.12 | 0.87 to 0.11 | 0.95 to 0.47 | 0.00 to 0.00 | 0.26 to 0.00 |
-| strewn | 6.26 to 3.63 | 0.79 to 0.10 | 1.06 to 0.47 | 0.00 to 0.00 | 0.26 to 0.00 |
+`slide` at 1,000 bodies on 24 threads reads slower in this table, so it ran again in four more rounds: the ranges overlap. `pile_awake` at 50,000 ran again too.
+
+| Case, 24 threads | Before: quiet ms of each run | After |
+|---|---|---|
+| slide, 1,000 bodies | 6.27, 6.06, 5.84, 6.59 | 5.48, 6.08, 6.46, 6.09 |
+| pile_awake, 50,000 bodies | 45.1, 44.5, 44.5, 39.2 | 31.6, 33.0, 32.8, 31.4 |
 
 ### Memory kept between ticks
 
-Computed from the sizes of the entries and the pairs in the scene, with the eighth of room to grow; one set per `RegionResolver`.
+Computed from the sizes of the entries and the pairs in the scene, without room to grow; one set per `RegionResolver`. More than before the rebase, because #106's table of pairs and what its passes find (about 220 bytes per pair) are kept here too. #106 kept those in one pool shared by all resolvers.
 
-| Scene | 20,000 bodies | 100,000 bodies |
-|---|---:|---:|
-| equal masses (`pile`) | about 9 MB | about 43 MB |
-| unequal masses in contact (`mixed`) | about 36 MB | about 181 MB |
+| Scene | 20,000 bodies |
+|---|---:|
+| equal masses (`pile`, 94,000 pairs) | about 32 MB |
+| unequal masses in contact (`mixed`, 91,000 pairs) | about 60 MB |
 
-The tick needed this memory before too, but gave it back each time. It is given back now after 600 ticks in a row that needed less than a quarter of the room for bodies. A world that keeps its bodies and only loses contacts keeps the contact buffers.
+It is given back after 600 ticks in a row that needed less than a quarter of the room for bodies. A world that keeps its bodies and only loses contacts keeps the contact buffers.
 
 ## 22 Dec 2026, item B: the pass kernel, each pair once
 
