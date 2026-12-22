@@ -136,6 +136,7 @@ fn hashes(sim: &mut Simulation, ticks: usize) -> Vec<u64> {
 
 #[test]
 fn threads_and_storage_order_change_nothing() {
+    let mut all_ticks = 0u64;
     for seed in [1, 2, 3] {
         let run = |threads: usize, reversed: bool, page: PageBudget| {
             let pool = rayon::ThreadPoolBuilder::new()
@@ -148,7 +149,13 @@ fn threads_and_storage_order_change_nothing() {
         assert!(one.windows(2).all(|w| w[0] != w[1]));
         assert_eq!(one, run(8, false, PageBudget::detect()));
         assert_eq!(one, run(5, true, common::logic_game::small_pages(128)));
+        for hash in one {
+            all_ticks = (all_ticks ^ hash).wrapping_mul(0x0000_0100_0000_01b3);
+        }
     }
+    // The same on every CPU: found on macOS arm64, checked wherever this runs.
+    // A deliberate change to the scene or to the order of answers changes it.
+    assert_eq!(all_ticks, 0x9047_17b6_6d67_deb4, "{all_ticks:#018x}");
 }
 
 /// Copies reach as far as anything looks: the longest ray, or `REACH` and
