@@ -259,7 +259,7 @@ impl RegionResolver {
     /// Speed (units per tick, per axis) up to which a grain counts as resting.
     fn resting_speed(&self) -> u32 {
         let g = self.params.gravity.iter().map(|v| v.unsigned_abs() as u32).max().unwrap_or(0);
-        (RESTING_GRAVITY_STEPS * g as f32) as u32
+        RESTING_GRAVITY_STEPS * g
     }
 
     /// Path distance at which a pair is listed: diameter plus margin.

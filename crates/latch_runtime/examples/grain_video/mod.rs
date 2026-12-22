@@ -65,8 +65,8 @@ pub fn sand_params(half_width: i32) -> SphereParams {
         walls: BoxWalls { min: [-half_width + r, r, -half_width + r], max: [half_width - r, i32::MAX, half_width - r] },
         gravity: [0, GRAVITY, 0],
         contact_margin: D / 4,
-        linear_damping: 0.9,
-        tangent_friction: 0.2,
+        linear_damping: latch_core::Fraction::new(0.9),
+        tangent_friction: latch_core::Fraction::new(0.2),
         sleep: SleepParams::for_diameter(D),
     }
 }

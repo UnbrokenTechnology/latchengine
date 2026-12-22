@@ -4,8 +4,8 @@ use super::body::Body;
 use super::relations::{reach, Relations};
 use super::solver::{most_at_rest, Solved};
 use crate::collision::sweep_toi::first_touch;
-use crate::collision::vec3::{dot, offset, sub};
 use crate::collision::{SphereParams, REST_WOKEN};
+use crate::fixed::{dot, from_units, length, offset, sub, Fixed3};
 
 /// Only an explicit support wave continues through the pile.
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
@@ -37,7 +37,7 @@ pub(crate) fn find_woken(bodies: &[Body], relations: &Relations, solved: &Solved
     if params.sleep.ticks == 0 || !bodies.iter().any(|b| b.asleep) {
         return woken;
     }
-    let gravity = params.gravity.map(f32::from);
+    let gravity = from_units(params.gravity.map(i32::from));
     let mut frontier: Vec<u32> = (0..bodies.len() as u32).filter(|&i| bodies[i as usize].wakes_above).collect();
     let mut reached = vec![false; bodies.len()];
     for _ in 0..hops {
@@ -57,7 +57,7 @@ pub(crate) fn find_woken(bodies: &[Body], relations: &Relations, solved: &Solved
     }
     for (i, body) in bodies.iter().enumerate() {
         let step = solved.step_before_last(i);
-        if body.asleep && step == [0.0; 3] {
+        if body.asleep && step == [0; 3] {
             continue;
         }
         let squeezed = !body.asleep && is_squeezed(i, bodies, relations, params);
@@ -68,11 +68,11 @@ pub(crate) fn find_woken(bodies: &[Body], relations: &Relations, solved: &Solved
             }
             let apart = offset(other.motion.pos, body.motion.pos);
             let distance = reach(body, other);
-            let limit = if squeezed { 0.0 } else { most_at_rest(body, other, params) };
+            let limit = if squeezed { 0 } else { most_at_rest(body, other, params) };
             // Losing this support need not bring down the stack.
             // Recheck what rests on the sleeper when it actually moves.
             let withdrawn = can_land(apart, gravity, distance) && !can_land(sub(apart, step), gravity, distance);
-            if withdrawn || distance - dot(apart, apart).sqrt() > limit {
+            if withdrawn || distance - length(apart) > limit {
                 woken[j as usize] = woken[j as usize].max(Wake::Contact);
             }
         }
@@ -80,19 +80,19 @@ pub(crate) fn find_woken(bodies: &[Body], relations: &Relations, solved: &Solved
     woken
 }
 
-fn supports(below: &Body, above: &Body, gravity: [f32; 3]) -> bool {
+fn supports(below: &Body, above: &Body, gravity: Fixed3) -> bool {
     can_land(offset(above.motion.pos, below.motion.pos), gravity, reach(above, below))
 }
 
 /// Would one free step under gravity encounter this support?
-fn can_land(apart: [f32; 3], gravity: [f32; 3], distance: f32) -> bool {
-    dot(apart, gravity) < 0.0 && first_touch(apart, gravity, distance).is_some()
+fn can_land(apart: Fixed3, gravity: Fixed3, distance: i64) -> bool {
+    dot(apart, gravity) < 0 && first_touch(apart, gravity, distance).is_some()
 }
 
 /// How far two bodies overlap at the start of the tick.
-fn overlap(a: &Body, b: &Body) -> f32 {
+fn overlap(a: &Body, b: &Body) -> i64 {
     let apart = offset(a.motion.pos, b.motion.pos);
-    reach(a, b) - dot(apart, apart).sqrt()
+    reach(a, b) - length(apart)
 }
 
 /// An awake body that began the tick pressed into another awake one by more
@@ -118,15 +118,15 @@ mod tests {
             walls: BoxWalls::OPEN,
             gravity: [0, -50, 0],
             contact_margin: 500,
-            linear_damping: 1.0,
-            tangent_friction: 0.0,
+            linear_damping: crate::Fraction::ALL,
+            tangent_friction: crate::Fraction::NONE,
             sleep: SleepParams::OFF,
         };
         let body = |key, y| {
             let motion = GrainMotion { pos: [0, y, 0], vel: [0; 3], rest: 0 };
             Body::new(key, motion, SphereBody { diameter: 2_000, mass: 1 }, false, &params)
         };
-        let gravity = params.gravity.map(f32::from);
+        let gravity = from_units(params.gravity.map(i32::from));
         let below = body(1, 0);
         assert!(supports(&below, &body(2, 2_000), gravity));
         assert!(supports(&below, &body(2, 2_001), gravity));

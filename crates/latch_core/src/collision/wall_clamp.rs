@@ -2,34 +2,32 @@
 
 use super::grain_envelope::keep_in_envelope;
 use super::BoxWalls;
+use crate::fixed::{ratio, scale, Fixed3, LENGTH_BITS, ONE, UNIT};
+
+/// How far the walls bring back a grain that is outside them, per axis and
+/// tick: 2^20 units (10 m). Whatever can meet it stays within the range of
+/// [`crate::fixed::dot`].
+const FARTHEST_BACK: i64 = ONE << 20;
 
 /// Clamp the end point `origin + off` into the walls axis by axis (the
 /// grain slides along a wall it hits). If sliding would leave the grain's
 /// envelope (`keep_in_envelope` around `disp`), stop it on its path at the
 /// first wall instead. `origin` is the stored start, `off` the end offset
 /// from it. Returns the new offset.
-pub(crate) fn clamp_to_walls(origin: [i32; 3], off: [f32; 3], disp: [f32; 3], walls: &BoxWalls, envelope: f32) -> [f32; 3] {
-    let mut clamped = off;
-    let mut first_hit = 1.0f32;
-    let mut hit = false;
-    for a in 0..3 {
-        let end = origin[a] as f64 + f64::from(off[a]);
-        let wall = (end.clamp(f64::from(walls.min[a]), f64::from(walls.max[a]))) - origin[a] as f64;
-        if wall as f32 == off[a] {
-            continue;
-        }
-        hit = true;
-        clamped[a] = wall as f32;
-        if off[a] != 0.0 {
-            first_hit = first_hit.min((clamped[a] / off[a]).clamp(0.0, 1.0));
-        }
-    }
-    if !hit || keep_in_envelope(clamped, disp, envelope) == clamped {
+pub(crate) fn clamp_to_walls(origin: [i32; 3], off: Fixed3, disp: Fixed3, walls: &BoxWalls, envelope: i64) -> Fixed3 {
+    let inside = |off: Fixed3| {
+        [0, 1, 2].map(|a| {
+            let limit = |wall: i32| (i64::from(wall) - i64::from(origin[a])) << LENGTH_BITS;
+            off[a].clamp(limit(walls.min[a]).min(FARTHEST_BACK), limit(walls.max[a]).max(-FARTHEST_BACK))
+        })
+    };
+    let clamped = inside(off);
+    if clamped == off || keep_in_envelope(clamped, disp, envelope) == clamped {
         return clamped;
     }
-    let stopped = off.map(|v| v * first_hit);
-    [0, 1, 2].map(|a| {
-        let end = origin[a] as f64 + f64::from(stopped[a]);
-        (end.clamp(f64::from(walls.min[a]), f64::from(walls.max[a])) - origin[a] as f64) as f32
-    })
+    let first_hit = (0..3)
+        .filter(|&a| clamped[a] != off[a] && off[a] != 0)
+        .map(|a| ratio(clamped[a] * off[a].signum(), off[a].abs()))
+        .min();
+    inside(scale(off, first_hit.unwrap_or(UNIT)))
 }

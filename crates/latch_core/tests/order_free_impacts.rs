@@ -50,7 +50,7 @@ fn impact(kind: &str, n: i32, mass: u32, speed: i16, passes: usize) -> MixedRun 
     params.gravity = [0, -50, 0];
     params.sleep = SleepParams::for_diameter(2000);
     params.walls.min[1] = 0;
-    params.tangent_friction = 0.;
+    params.tangent_friction = latch_core::Fraction::NONE;
     // Equal radii keep the line of centres horizontal on the floor.
     for b in &mut scene.balls {
         b.pos.swap(1, 2);
@@ -296,10 +296,10 @@ fn spaced(n: i32, speed: i16, gap: i32) -> MixedRun {
     start(scene, params, order_free(10))
 }
 
-fn bent(speed: i16, x: i32, z: i32, friction: f32) -> MixedRun {
+fn bent(speed: i16, x: i32, z: i32, friction: f64) -> MixedRun {
     let run = impact("bend", 3, 1000, speed, 10);
     let mut params = *run.resolver.params();
-    params.tangent_friction = friction;
+    params.tangent_friction = latch_core::Fraction::new(friction);
     let mut scene = run.scene;
     scene.balls[2].pos = [x, 0, z];
     scene.balls[3].pos[0] = 2 * x;
@@ -319,8 +319,8 @@ fn more_impacts() {
         for n in [1, 2, 3, 4, 5, 6, 12] {
             let run = impact("floor", n, 1000, speed, 10);
             let mut params = *run.resolver.params();
-            params.tangent_friction = 0.2;
-            params.linear_damping = 0.9;
+            params.tangent_friction = latch_core::Fraction::new(0.2);
+            params.linear_damping = latch_core::Fraction::new(0.9);
             watch("normal", n, 1000, speed, start(run.scene, params, order_free(10)));
         }
         for (x, z) in [(1920, 560), (1600, 1200), (1200, 1600)] {

@@ -2,7 +2,7 @@
 
 use super::capsule_distance::segment_distance_sq;
 use super::region_buffer::RegionBuffer;
-use super::vec3::offset;
+use crate::fixed::{offset, LENGTH_BITS, ONE};
 
 impl RegionBuffer {
     /// List, for every owned grain, the grains whose path comes within
@@ -17,7 +17,8 @@ impl RegionBuffer {
     pub fn build_contacts(&mut self, contact: u32, cell_size: i32, fast_speed: u32) -> u64 {
         self.bins.bin(&self.window_cell[..self.binned], self.window.cell_count());
         let reach = self.reach.expect("load runs first");
-        let contact_sq = (contact as f32) * (contact as f32);
+        let near = i64::from(contact) * ONE;
+        let near = (near, near * near);
         let mut pairs = 0u64;
         self.nbr_start.push(0);
         for i in 0..self.own {
@@ -36,7 +37,7 @@ impl RegionBuffer {
                     for k in 0..self.bins.cells(first, last).len() {
                         let j = self.bins.cells(first, last)[k] as usize;
                         if j != i && self.speed[j] <= fast_speed {
-                            pairs += self.consider(i, j, contact_sq);
+                            pairs += self.consider(i, j, near);
                         }
                     }
                 }
@@ -44,7 +45,7 @@ impl RegionBuffer {
             for k in 0..self.fast_items.len() {
                 let j = self.fast_items[k] as usize;
                 if j != i {
-                    pairs += self.consider(i, j, contact_sq);
+                    pairs += self.consider(i, j, near);
                 }
             }
             let list_start = *self.nbr_start.last().unwrap() as usize;
@@ -58,18 +59,14 @@ impl RegionBuffer {
     /// Add `j` to `i`'s list if their paths come within reach; returns 1 if
     /// this region counts the pair.
     #[inline]
-    fn consider(&mut self, i: usize, j: usize, contact_sq: f32) -> u64 {
+    fn consider(&mut self, i: usize, j: usize, (near, near_sq): (i64, i64)) -> u64 {
         // Cheap reject: the two path boxes, grown by the contact distance, miss.
-        let contact = contact_sq.sqrt();
-        let apart = (0..3).any(|a| {
-            let gap = (self.start[i][a] as f32 - self.start[j][a] as f32).abs();
-            gap - self.disp[i][a].abs() - self.disp[j][a].abs() > contact
-        });
+        let r = offset(self.start[i], self.start[j]);
+        let apart = (0..3).any(|a| r[a].abs() - self.disp[i][a].abs() - self.disp[j][a].abs() > near);
         if apart {
             return 0;
         }
-        let r = offset(self.start[i], self.start[j]);
-        if segment_distance_sq(r, self.disp[i], self.disp[j]) > contact_sq {
+        if segment_distance_sq(r, self.disp[i], self.disp[j]) > near_sq {
             return 0;
         }
         self.nbrs.push(j as u32);
@@ -89,7 +86,7 @@ impl RegionBuffer {
     fn cell_box(&self, i: usize, grow: [i64; 3], cell_size: i32) -> ([u64; 3], [u64; 3]) {
         let (mut lo, mut hi) = ([0u64; 3], [0u64; 3]);
         for a in 0..3 {
-            let (p, d) = (i64::from(self.start[i][a]), self.disp[i][a] as i64);
+            let (p, d) = (i64::from(self.start[i][a]), self.disp[i][a] >> LENGTH_BITS);
             let first = self.grid.relative_axis((p.min(p + d) - grow[a]).div_euclid(i64::from(cell_size)), a);
             let last = self.grid.relative_axis((p.max(p + d) + grow[a]).div_euclid(i64::from(cell_size)), a);
             let top = self.window.dims[a] as i64 - 1;

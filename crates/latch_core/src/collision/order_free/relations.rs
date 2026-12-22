@@ -3,7 +3,7 @@
 use super::body::Body;
 use super::link_groups::LinkGroups;
 use crate::collision::capsule_distance::segment_distance_sq;
-use crate::collision::vec3::offset;
+use crate::fixed::{from_units, offset, ONE};
 use rayon::prelude::*;
 
 /// The "may touch" relation of one tick: for every body, the bodies whose
@@ -92,14 +92,14 @@ impl Relations {
 }
 
 /// Centre distance up to which two bodies are related.
-fn contact(a: &Body, b: &Body, margin: u32) -> f32 {
-    reach(a, b) + margin as f32
+fn contact(a: &Body, b: &Body, margin: u32) -> i64 {
+    reach(a, b) + i64::from(margin) * ONE
 }
 
 /// Centre distance at which two spheres touch.
 #[inline]
-pub(crate) fn reach(a: &Body, b: &Body) -> f32 {
-    (a.diameter as f32 + b.diameter as f32) * 0.5
+pub(crate) fn reach(a: &Body, b: &Body) -> i64 {
+    (i64::from(a.diameter) + i64::from(b.diameter)) * (ONE / 2)
 }
 
 /// A body's path box grown by its radius and half the margin (rounded up),
@@ -184,8 +184,8 @@ fn close_pairs(bodies: &[Body], links: &LinkGroups, margin: u32) -> Vec<(u32, u3
 
 /// The two paths come within `contact` of each other. Always computed from
 /// the smaller key's side, so rounding cannot make the two sides disagree.
-fn paths_come_close(a: &Body, b: &Body, contact: f32) -> bool {
+fn paths_come_close(a: &Body, b: &Body, contact: i64) -> bool {
     let (a, b) = if a.key <= b.key { (a, b) } else { (b, a) };
     let start = offset(a.motion.pos, b.motion.pos);
-    segment_distance_sq(start, a.disp.map(|v| v as f32), b.disp.map(|v| v as f32)) <= contact * contact
+    segment_distance_sq(start, from_units(a.disp), from_units(b.disp)) <= contact * contact
 }

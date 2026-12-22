@@ -59,7 +59,6 @@ mod sphere_kernel;
 mod sphere_params;
 mod sweep_toi;
 mod touch_links;
-mod vec3;
 mod wake_boxes;
 mod wake_marks;
 mod wake_propagation;

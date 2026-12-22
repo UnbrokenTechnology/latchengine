@@ -1,6 +1,6 @@
 //! One sphere as the order-free solver sees it.
 
-use super::fixed::{from_units, Fixed3};
+use crate::fixed::{from_units, Fixed3};
 use crate::collision::rest_state::{is_asleep, REST_WOKEN};
 use crate::collision::{BoxWalls, GrainMotion, SphereBody, SphereParams};
 
@@ -13,7 +13,7 @@ pub(crate) struct Body {
     pub key: u64,
     pub motion: GrainMotion,
     pub diameter: i32,
-    pub mass: f32,
+    pub mass: i64,
     /// Infinite mass: moves by its velocity, whatever it meets.
     pub immovable: bool,
     /// Limits on this sphere's centre.
@@ -45,7 +45,7 @@ impl Body {
             key,
             motion,
             diameter: shape.diameter,
-            mass: shape.mass as f32,
+            mass: i64::from(shape.mass),
             immovable,
             walls: if immovable { BoxWalls::OPEN } else { walls_for(shape.diameter, params) },
             disp: [0; 3],

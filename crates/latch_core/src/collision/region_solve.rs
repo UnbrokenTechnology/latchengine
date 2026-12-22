@@ -3,9 +3,9 @@
 use super::grain_envelope::keep_in_envelope;
 use super::region_buffer::RegionBuffer;
 use super::sphere_kernel::{respond, separate_starts, ContactModel, Mover, Neighbour};
-use super::vec3::{add, offset, sub};
 use super::wall_clamp::clamp_to_walls;
 use super::SphereParams;
+use crate::fixed::{add, from_units, length, offset, scale, sub, unit, Fixed3, ONE, UNIT};
 
 /// Sweeps that move start points out of overlaps before the swept solve.
 const START_SWEEPS: usize = 2;
@@ -16,23 +16,26 @@ const START_SWEEPS: usize = 2;
 /// a grain out of an overlap never gives it velocity (no popping), and a
 /// grain lifted out of an overlap and falling back onto it the same tick
 /// does not keep the fall as velocity while it stays put.
-fn velocity_from_motion(moved: [f32; 3], swept: [f32; 3]) -> [f32; 3] {
+fn velocity_from_motion(moved: Fixed3, swept: Fixed3) -> Fixed3 {
     [0, 1, 2].map(|a| {
         let (m, s) = (moved[a], swept[a]);
-        if m * s <= 0.0 { 0.0 } else if m.abs() < s.abs() { m } else { s }
+        if m.signum() * s.signum() <= 0 { 0 } else if m.abs() < s.abs() { m } else { s }
     })
 }
 
 /// Relative displacement per tick (as a multiple of gravity's) below which
 /// a contact, or a halo grain, is resting.
-pub(crate) const RESTING_GRAVITY_STEPS: f32 = 4.0;
+pub(crate) const RESTING_GRAVITY_STEPS: u32 = 4;
 
 pub(crate) fn contact_model(params: &SphereParams) -> ContactModel {
-    let g = params.gravity.map(f32::from);
-    let g_len = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt();
-    let up = if g_len > 0.0 { g.map(|v| -v / g_len) } else { [0.0; 3] };
-    let resting = RESTING_GRAVITY_STEPS * g_len;
-    ContactModel { reach: params.diameter as f32, friction: params.tangent_friction, up, resting_sq: resting * resting }
+    let against = from_units(params.gravity.map(|g| -i32::from(g)));
+    let resting = i64::from(RESTING_GRAVITY_STEPS) * length(against);
+    ContactModel {
+        reach: i64::from(params.diameter) * ONE,
+        friction: params.tangent_friction.share(),
+        up: unit(against).unwrap_or([0; 3]),
+        resting_sq: resting * resting,
+    }
 }
 
 impl RegionBuffer {
@@ -51,7 +54,7 @@ impl RegionBuffer {
     /// sideways direction is favoured.
     pub fn solve(&mut self, params: &SphereParams, iterations: usize) {
         let model = contact_model(params);
-        let envelope = params.contact_margin as f32 * 0.5;
+        let envelope = i64::from(params.contact_margin) * (ONE / 2);
         for sweep in 0..START_SWEEPS {
             for k in 0..self.own {
                 let i = if sweep % 2 == 1 { self.own - 1 - k } else { k };
@@ -80,9 +83,9 @@ impl RegionBuffer {
             }
         }
         for i in 0..self.own {
-            let damping = if self.touched[i] && !self.airborne[i] { params.linear_damping } else { 1.0 };
+            let damping = if self.touched[i] && !self.airborne[i] { params.linear_damping.share() } else { UNIT };
             let moved = velocity_from_motion(add(self.shift[i], self.off[i]), self.off[i]);
-            self.vel[i] = add(moved, self.held_back[i]).map(|v| v * damping);
+            self.vel[i] = scale(add(moved, self.held_back[i]), damping);
         }
     }
 
@@ -103,18 +106,18 @@ impl RegionBuffer {
         self.nbr_start[i] as usize..self.nbr_start[i + 1] as usize
     }
 
-    fn separate(&mut self, i: usize, model: &ContactModel, params: &SphereParams, envelope: f32) {
+    fn separate(&mut self, i: usize, model: &ContactModel, params: &SphereParams, envelope: i64) {
         let mut mover = self.mover(i);
         for n in self.list(i) {
             let nb = self.neighbour(i, self.nbrs[n] as usize);
             separate_starts(&mut mover, &nb, model);
         }
         // The shift stays in the envelope and the walls, like an end point.
-        let shift = keep_in_envelope(mover.shift, [0.0; 3], envelope);
-        self.shift[i] = clamp_to_walls(self.start[i], shift, [0.0; 3], &params.walls, envelope);
+        let shift = keep_in_envelope(mover.shift, [0; 3], envelope);
+        self.shift[i] = clamp_to_walls(self.start[i], shift, [0; 3], &params.walls, envelope);
     }
 
-    fn relax(&mut self, i: usize, model: &ContactModel, params: &SphereParams, envelope: f32, backward: bool, last: bool) {
+    fn relax(&mut self, i: usize, model: &ContactModel, params: &SphereParams, envelope: i64, backward: bool, last: bool) {
         self.grain_solves += 1;
         let mut mover = self.mover(i);
         let range = self.list(i);
@@ -140,6 +143,6 @@ impl RegionBuffer {
     }
 
     fn mover(&self, i: usize) -> Mover {
-        Mover { shift: self.shift[i], off: self.off[i], touched: false, worst_push: 0.0 }
+        Mover { shift: self.shift[i], off: self.off[i], touched: false, worst_push: 0 }
     }
 }

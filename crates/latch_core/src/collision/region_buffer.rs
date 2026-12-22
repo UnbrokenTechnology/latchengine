@@ -12,6 +12,7 @@ use super::region_reach::{region_reach, RegionReach};
 use super::region_window::RegionWindow;
 use super::window_gather::gather_halo;
 use super::GrainMotion;
+use crate::fixed::{from_units, round_to_units, Fixed3};
 
 /// Owned grains (local indices `0..own`), then halo grains whose start cell
 /// is in the window (`own..binned`), then fast grains from farther away
@@ -25,21 +26,21 @@ pub(crate) struct RegionBuffer {
     pub(super) reach: Option<RegionReach>,
     pub(super) start: Vec<[i32; 3]>,
     /// Predicted displacement (velocity plus gravity) over the tick.
-    pub(super) disp: Vec<[f32; 3]>,
+    pub(super) disp: Vec<Fixed3>,
     pub(super) speed: Vec<u32>,
     /// Start shift (out of start overlaps) and displacement from the
     /// shifted start: solved for owned grains. Halo grains keep no shift;
     /// a resting one (moving less than `resting_speed`) is assumed to move by
     /// its velocity alone, since its own supports will stop gravity's step,
     /// a moving one by its predicted displacement.
-    pub(super) shift: Vec<[f32; 3]>,
-    pub(super) off: Vec<[f32; 3]>,
+    pub(super) shift: Vec<Fixed3>,
+    pub(super) off: Vec<Fixed3>,
     /// Owned grains: velocity out, and displacement the envelope held back
     /// in the last sweep (kept as momentum).
-    pub(super) vel: Vec<[f32; 3]>,
-    pub(super) held_back: Vec<[f32; 3]>,
+    pub(super) vel: Vec<Fixed3>,
+    pub(super) held_back: Vec<Fixed3>,
     /// Velocity read from the snapshot.
-    pub(super) stored_vel: Vec<[f32; 3]>,
+    pub(super) stored_vel: Vec<Fixed3>,
     pub(super) rows: Vec<u32>,
     /// Sleeping this tick: a fixed obstacle (no path, not solved), or, if
     /// also `falling`, one that moves by exactly its `disp`.
@@ -110,8 +111,8 @@ impl RegionBuffer {
         self.fast_items.extend((0..self.start.len() as u32).filter(|&i| self.speed[i as usize] > fast_speed));
         self.touched.resize(self.own, false);
         self.still.resize(self.own, false);
-        self.held_back.resize(self.own, [0.0; 3]);
-        self.vel.resize(self.own, [0.0; 3]);
+        self.held_back.resize(self.own, [0; 3]);
+        self.vel.resize(self.own, [0; 3]);
         self.start.len() - self.own
     }
 
@@ -132,14 +133,14 @@ impl RegionBuffer {
             }
             let rest = next_rest(self.rest[i], self.still[i], sleep);
             let pos = [0, 1, 2].map(|a| {
-                let end = i64::from(self.start[i][a]) + (self.shift[i][a] + self.off[i][a]).round() as i64;
+                let end = i64::from(self.start[i][a]) + round_to_units(self.shift[i][a] + self.off[i][a]);
                 end.clamp(i64::from(walls.min[a]), i64::from(walls.max[a])) as i32
             });
             let falls_asleep = sleep.ticks > 0 && rest >= sleep.ticks;
             let vel = if falls_asleep {
                 [0; 3]
             } else {
-                self.vel[i].map(|v| v.round().clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16)
+                self.vel[i].map(|v| round_to_units(v).clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16)
             };
             asleep += usize::from(falls_asleep);
             *slot = GrainMotion { pos, vel, rest };
@@ -179,14 +180,14 @@ impl RegionBuffer {
     }
 
     fn push(&mut self, record: &GrainRecord, window_cell: u64) {
-        let disp = record.disp.map(|v| v as f32);
+        let disp = from_units(record.disp);
         self.window_cell.push(window_cell);
         self.start.push(record.motion.pos);
         self.disp.push(disp);
         self.speed.push(record.speed);
-        self.shift.push([0.0; 3]);
+        self.shift.push([0; 3]);
         self.off.push(disp);
-        self.stored_vel.push(record.motion.vel.map(f32::from));
+        self.stored_vel.push(from_units(record.motion.vel.map(i32::from)));
         self.rows.push(record.row);
         self.asleep.push(record.flags & ASLEEP != 0);
         self.falling.push(record.flags & FALLING != 0);

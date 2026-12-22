@@ -8,6 +8,7 @@ use super::locked_cluster::LockedCluster;
 use super::region_partition::RegionPartition;
 use super::touch_links::link_touching;
 use super::SphereParams;
+use crate::fixed::UNIT;
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 
@@ -133,7 +134,10 @@ impl LockedSleep {
                 }
                 if let Some(t) = hits.stopped_at(touching.root(k as u32)) {
                     r.flags = ASLEEP | FALLING | LANDING;
-                    set_disp(r, r.disp.map(|d| (d as f32 * t) as i32));
+                    // The time is rounded down, by less than one step: one
+                    // step more reaches the whole unit where it touches.
+                    let t = i64::from(t) + 1;
+                    set_disp(r, r.disp.map(|d| (i64::from(d) * t / UNIT) as i32));
                 } else if was_locked
                     && (hits.jolted(groups.locked.root(k as u32)) || hits.loosened(k))
                 {

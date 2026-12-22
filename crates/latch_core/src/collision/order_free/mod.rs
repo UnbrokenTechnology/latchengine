@@ -16,7 +16,7 @@
 //! [`Key`]: crate::scheduler::Key
 
 mod body;
-mod fixed;
+mod fine;
 mod gather;
 mod impact;
 mod light_body;
