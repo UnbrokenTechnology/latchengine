@@ -59,10 +59,12 @@ pub struct WasmRuntime {
 }
 
 impl WasmRuntime {
-    pub fn call_system(&mut self, world: &mut World) {
-        // Get component columns
-        let pos_slice = world.column_mut::<Position>(archetype);
-        let vel_slice = world.column::<Velocity>(archetype);
+    pub fn call_system(&mut self, world: &mut World, archetype: ArchetypeId, page: Range<usize>) {
+        // Get one page of the component columns (a column is never one slice)
+        let storage = world.storage_mut(archetype).unwrap();
+        let (pos, vel) = storage.columns_mut_pair(Position::ID, Velocity::ID)?;
+        let pos_slice = pos.slice_write_typed::<Position>(page.clone())?;
+        let vel_slice = vel.slice_read_typed::<Velocity>(page.clone())?;
         
         // Map into WASM memory (zero-copy!)
         self.memory.map_slice(0, pos_slice);
