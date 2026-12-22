@@ -155,8 +155,7 @@ mod tests {
             tangent_friction: crate::Fraction::new(0.0),
             sleep: SleepParams::OFF,
         })[0];
-        let mut memory = TickMemory::default();
-        memory.bodies = vec![body; 1_000];
+        let mut memory = TickMemory { bodies: vec![body; 1_000], ..TickMemory::default() };
         unset(&mut memory.solve.states[0], 1_000);
         let small_ticks = |memory: &mut TickMemory, ticks: u32| {
             for _ in 0..ticks {

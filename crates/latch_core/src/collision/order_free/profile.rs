@@ -177,8 +177,7 @@ pub fn profiled_tick<G: GrainComponents>(
                 let start = Instant::now();
                 let state = solve(scene, &ResolverConfig { iterations: passes, impact_reach: reach, ..*config }, buffers);
                 std::hint::black_box(&state);
-                let spent = start.elapsed().as_nanos() as u64;
-                spent
+                start.elapsed().as_nanos() as u64
             };
             let setup = timed(0, 0);
             let estimate = timed(0, config.impact_reach);
