@@ -22,6 +22,15 @@ Status: `open` (nobody), `claimed`, `in review`, `merged`, `dropped`. The letter
 | B pass kernel | `collision/order_free/solver.rs`, `pair_push.rs`, `light_body.rs`, new `pair_pass.rs` | in review | `karen/perf-pass-kernel` (on `karen/fixed-point-solvers`) | Karen job 9942 | 2026-12-21 |
 | C sleeping costs nothing | `collision/order_free/tick.rs`, `wake.rs`, new `active.rs` | in review | `karen/perf-sleeping-bodies` (on `karen/63-impact-record`) | Karen job 9925 | 2026-12-21 |
 | D tick memory | new `collision/order_free/memory.rs`, `gather.rs`, `body.rs`, `collision/grain_writeback.rs`, `region_resolver.rs` (the `run_order_free` part) | in review | `karen/perf-tick-memory` (on `karen/perf-sleeping-bodies`) | Karen job 9927 | 2026-12-21 |
+
+| C sleeping costs nothing | `collision/order_free/tick.rs`, `wake.rs`, new `active.rs` | claimed | `karen/perf-sleeping-bodies` | Karen job 9925 | 2026-12-21 |
+| D tick memory | `collision/order_free/gather.rs`, `body.rs`, `collision/grain_writeback.rs`, `region_resolver.rs` (the `run_order_free` part) | open | | | |
+
+
+| A pair search, S spatial row order | `collision/order_free/relations.rs`, new `cell_order.rs` and `pair_grid.rs`, the copy-out order | claimed | `karen/perf-pair-search-order` | Karen job 9926 | 2026-12-21 |
+| B pass kernel | `collision/order_free/solver.rs`, `pair_push.rs`, `light_body.rs` | open, after fixed point lands | | | |
+| C sleeping costs nothing | `collision/order_free/tick.rs`, `wake.rs` (+ a new file) | open | | | |
+| D tick memory | `collision/order_free/gather.rs`, `body.rs`, `collision/grain_writeback.rs`, `region_resolver.rs` (the `run_order_free` part) | in review | `karen/perf-tick-memory` | Karen job 9927 | 2026-12-21 |
 | E links | `collision/order_free/link_groups.rs`, `link_solve.rs` | open | | | |
 | F rollback in place | `scheduler/history.rs`, `scheduler/simulation.rs` (`restore_columns`) | open | | | |
 | G small worlds on one thread | `collision/order_free/solver.rs` (`TASK`, the pool decision) | passes only: in review with B; the rest of the tick open | `karen/perf-pass-kernel` | Karen job 9942 | 2026-12-21 |
@@ -188,3 +197,16 @@ Measured again on 22 Dec after the rebase onto #103 (whole-number solver); the f
 - The groups of the impact estimate no longer share one kept buffer: #93 solves them on all threads.
 - **Rule for whoever adds a buffer:** write every entry before reading it, and add it to `scribble` in the tests. `unset` hands out whatever was there.
 - **For item 3 (A, S):** your `place` replaces `slot_of_row` (drop that buffer). `archetypes` also holds the copies' entries; only the first `own_archetypes` are written back. The vectors of `Relations` are still new every tick.
+
+- **For item 3 (A, S), when the branches meet:** your `place` replaces `slot_of_row` (drop that buffer). Your sorted copy of the bodies wants a second `Vec<Body>` in `TickMemory`, swapped with `bodies`. `archetypes` now also holds the copies' entries; only the first `own_archetypes` are written back. The vectors of `Relations` are still new every tick.
+- **For item 2 (C):** if the solver skips bodies, the skipped entries of `after` and `presses` hold an earlier tick's values, not zeros. Write them once or do not read them.
+- **For item B:** `presses_before` is still cleared every tick, on all threads. A first pass that does not read it would save that.
+- **PR #93 (impact records)** rewrites `impact.rs`: expect conflicts in `seed`, `solve_group` and `project`, where only the vectors' origin changed.
+
+### 2026-12-21, item 3 (A and S, pair search and cell order), Karen job 9926: what I touch
+
+- New `order_free/cell_order.rs`: `sort_by_cell(&mut bodies, owned) -> place` puts `bodies[..owned]` and `bodies[owned..]` each in the order of a Morton curve and returns the new index of every body (`place[old] = new`). `gather.rs` is **not** changed.
+- New `order_free/pair_grid.rs`: the grid that proposes pairs. `Relations::find` keeps its signature and its set of pairs.
+- `tick.rs`, small: one call after `bodies.len() > u32::MAX` is checked and before `LinkGroups::build` (links hold body indices, so the order must be fixed before them), and `write_back` gets `&place[first..first + rows]` instead of a fresh `slot_of_row`. `profile.rs` the same, with its own step `order_ms`.
+- For item 4 (D): `sort_by_cell` allocates the sorted copy of the bodies (104 bytes each), two arrays of 16 bytes per body and `place`. At 20,000 bodies the sort takes 0.33 ms and the copy 0.59 ms, on 1 and on 24 threads alike, so the copy is probably mostly fresh pages: keep a second `Vec<Body>` and swap.
+- For item 2 (C): body indices after the call are in cell order, not storage order. An active set can be a plain ascending list of indices and stays near in memory. `Relations::find` takes any slice of bodies.
