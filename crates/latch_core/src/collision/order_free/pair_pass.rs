@@ -190,8 +190,8 @@ impl PassMemory {
                 shapes: vec![shape; pairs],
                 refs: (0..entries).map(|_| AtomicU32::new(u32::MAX)).collect(),
                 among_sleepers: vec![true; pairs],
-                acting: vec![u32::MAX; pairs],
-                few_act: true,
+                asleep: vec![true; pairs],
+                with_sleepers: true,
             },
             found: Found { flags: vec![u16::MAX; pairs], outs: vec![out; pairs], rubs: vec![[[1 << 40; 3]; 2]; pairs] },
             presses: [vec![Press::GARBAGE; entries], vec![Press::GARBAGE; entries]],
@@ -329,42 +329,64 @@ pub(crate) struct PairTable {
     refs: Vec<AtomicU32>,
     /// By body: it sleeps, and so does every body it has a relation with.
     among_sleepers: Vec<bool>,
-    /// The pairs that are not of two sleepers, if they are few
-    /// (`few_act`): while no body is struck, only these do anything.
-    acting: Vec<u32>,
-    few_act: bool,
+    /// By body: it sleeps.
+    asleep: Vec<bool>,
+    /// The pairs of two sleepers are in the table. While no body is
+    /// struck they do nothing and are left out.
+    with_sleepers: bool,
 }
 
 impl PairTable {
     /// The table of `scene`'s relations, in the memory of an earlier one.
-    pub fn build(&mut self, scene: Scene) {
+    /// `with_sleepers`: also the pairs of two sleepers (needed as soon as
+    /// some body is struck).
+    pub fn build(&mut self, scene: Scene, with_sleepers: bool) {
         let Scene { bodies, relations, .. } = scene;
         let entries = relations.first(bodies.len());
-        let Self { owners, heads, shapes, refs, among_sleepers, acting, few_act } = self;
+        let Self { owners, heads, shapes, refs, among_sleepers, asleep, with_sleepers: has_sleepers } = self;
+        *has_sleepers = with_sleepers;
+        // Little to do stays on this thread: waking the others costs about
+        // as much as a few thousand pairs.
+        let few = entries + bodies.len() <= 16 * TASK;
+        // Who sleeps, side by side: the steps below ask it of bodies all
+        // over the tick.
+        if few {
+            asleep.clear();
+            asleep.extend(bodies.iter().map(|body| body.asleep));
+        } else {
+            bodies.par_iter().with_min_len(4 * TASK).map(|body| body.asleep).collect_into_vec(asleep);
+        }
+        let asleep = &**asleep;
+        let sleeps = |i: usize| asleep[i] && relations.of(i).iter().all(|&j| asleep[j as usize]);
         // An entry owns its pair if the other body's entry comes later.
-        let owns = |e: &u32| (*e as usize) < relations.mirror(*e as usize);
         let ends = |e: u32| [relations.other(relations.mirror(e as usize)), relations.other(e as usize)];
+        let owns = |e: &u32| (*e as usize) < relations.mirror(*e as usize) && (with_sleepers || !ends(*e).iter().all(|&i| asleep[i as usize]));
+        owners.clear();
+        if few {
+            among_sleepers.clear();
+            among_sleepers.extend((0..bodies.len()).map(sleeps));
+            owners.extend((0..entries as u32).filter(owns));
+        } else {
+            (0..bodies.len()).into_par_iter().with_min_len(TASK).map(sleeps).collect_into_vec(among_sleepers);
+            owners.par_extend((0..entries as u32).into_par_iter().with_min_len(TASK).filter(owns));
+        }
         let head = |&e: &u32| Head::new(ends(e), bodies);
         let shape = |head: &Head| if head.flags & BOTH_ASLEEP == BOTH_ASLEEP { Shape::default() } else { Shape::new(head.bodies, bodies) };
+        // The entries of pairs left out keep what they held: `left_out`
+        // says which they are, and they are not read.
         refs.resize_with(entries, AtomicU32::default);
-        let refs = &*refs;
+        let refs = &**refs;
         let refer = |(pair, &e): (usize, &u32)| {
             refs[e as usize].store(pair as u32, Ordering::Relaxed);
             refs[relations.mirror(e as usize)].store(pair as u32 | SECOND, Ordering::Relaxed);
         };
-        owners.clear();
         heads.clear();
         shapes.clear();
-        let sleeps = |i: usize| bodies[i].asleep && relations.of(i).iter().all(|&j| bodies[j as usize].asleep);
-        // Little to do stays on this thread: waking the others costs about
-        // as much as a few thousand pairs.
-        if entries <= 16 * TASK {
-            owners.extend((0..entries as u32).filter(owns));
+        if owners.len() <= 8 * TASK {
             heads.extend(owners.iter().map(head));
             shapes.extend(heads.iter().map(shape));
             owners.iter().enumerate().for_each(refer);
         } else {
-            owners.par_extend((0..entries as u32).into_par_iter().filter(owns));
             owners.par_iter().with_min_len(TASK).map(head).collect_into_vec(heads);
             let both = |(pair, (owner, head)): (usize, (&u32, &Head))| {
                 refer((pair, owner));
@@ -372,23 +394,18 @@ impl PairTable {
             };
             owners.par_iter().zip(heads.par_iter()).with_min_len(TASK).enumerate().map(both).collect_into_vec(shapes);
         }
-        if entries + bodies.len() <= 16 * TASK {
-            among_sleepers.clear();
-            among_sleepers.extend((0..bodies.len()).map(sleeps));
-        } else {
-            (0..bodies.len()).into_par_iter().with_min_len(TASK).map(sleeps).collect_into_vec(among_sleepers);
-        }
-        acting.clear();
-        *few_act = true;
-        for (pair, head) in heads.iter().enumerate() {
-            if head.flags & BOTH_ASLEEP != BOTH_ASLEEP {
-                if acting.len() == TASK {
-                    *few_act = false;
-                    break;
-                }
-                acting.push(pair as u32);
-            }
-        }
+    }
+
+    /// Whether the pairs of two sleepers are in the table.
+    pub fn has_sleepers(&self) -> bool {
+        self.with_sleepers
+    }
+
+    /// Whether the pair of bodies `i` and `j` was left out of the table:
+    /// two sleepers, while no body is struck. It does nothing.
+    #[inline]
+    pub fn left_out(&self, i: usize, j: usize) -> bool {
+        !self.with_sleepers && self.asleep[i] && self.asleep[j]
     }
 
     /// Whether body `i` sleeps among sleepers: until some body is struck,
@@ -405,8 +422,8 @@ impl PairTable {
         self.shapes.clear();
         self.refs.clear();
         self.among_sleepers.clear();
-        self.acting.clear();
-        self.few_act = true;
+        self.asleep.clear();
+        self.with_sleepers = true;
     }
 
     pub fn len(&self) -> usize {
@@ -417,24 +434,6 @@ impl PairTable {
     pub fn visit_all(&self, states: &[PassState], cx: &PassContext, found: &mut Found) {
         found.resize(self.len());
         let Found { flags, outs, rubs } = found;
-        // None struck: a pair of two sleepers does nothing (see `visit`).
-        // If few others are left, they are visited on this thread.
-        if self.few_act && !cx.any_struck {
-            flags.fill(0);
-            for &pair in &self.acting {
-                let (pair, head) = (pair as usize, &self.heads[pair as usize]);
-                let [a, b] = head.bodies.map(|i| &states[i as usize]);
-                let (found, left, rubbed) = head.visit(&self.shapes[pair], a, b, cx);
-                flags[pair] = found;
-                if found != 0 {
-                    outs[pair] = left;
-                    if cx.last {
-                        rubs[pair] = rubbed;
-                    }
-                }
-            }
-            return;
-        }
         let task = |(task, ((flags, outs), rubs)): (usize, Part)| {
             let pairs = self.heads[task * TASK..].iter().zip(&self.shapes[task * TASK..]);
             for (((head, shape), flags), (out, rub)) in pairs.zip(flags).zip(outs.iter_mut().zip(rubs)) {

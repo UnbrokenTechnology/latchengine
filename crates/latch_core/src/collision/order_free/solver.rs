@@ -106,18 +106,23 @@ fn solve_in(scene: Scene, passes: usize, impact_reach: usize, visits: Visits, me
         super::impact::seed(scene, &mut before, impact_reach);
     }
     let PassMemory { pairs, found, presses } = memory;
-    if passes > 0 && visits == Visits::Once {
-        pairs.build(scene);
-    } else {
-        pairs.clear();
-    }
-    let (pairs, found): (&PairTable, &mut Found) = (pairs, found);
-    let (mut presses_before, mut presses) = empty_presses(presses, entries);
     // Whether some body is struck: looked for once, then kept up by the
     // passes (any thread may be the one that says so; it is one answer).
     let is_struck = |state: &PassState| state.struck;
     let mut any_struck = if bodies.len() <= 4 * TASK { before.iter().any(is_struck) } else { before.par_iter().with_min_len(4 * TASK).any(is_struck) };
+    let once = passes > 0 && visits == Visits::Once;
+    if once {
+        pairs.build(scene, any_struck);
+    } else {
+        pairs.clear();
+    }
+    let (mut presses_before, mut presses) = empty_presses(presses, entries);
     for pass in 0..passes {
+        // The first strike brings in the pairs of two sleepers.
+        if once && any_struck && !pairs.has_sleepers() {
+            pairs.build(scene, true);
+        }
+        let (pairs, found): (&PairTable, &mut Found) = (&*pairs, &mut *found);
         let which = Pass { first: pass == 0, last: pass + 1 == passes };
         let cx = PassContext {
             bodies,
@@ -249,6 +254,9 @@ fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactMode
     ends.clear();
     heavier.clear();
     for (k, &j) in related.iter().enumerate() {
+        if before.pairs.left_out(i, j as usize) {
+            continue;
+        }
         let share = before.pairs.share(entry + k, before.found);
         if !share.takes_part() {
             continue;
@@ -708,6 +716,12 @@ mod tests {
                 let twice = solve_by(scene, passes, reach, Visits::FromEachSide);
                 assert!(once.last == twice.last, "{name}, tick {tick}: the last pass differs");
                 assert!(once.before_last == twice.before_last, "{name}, tick {tick}: the pass before the last differs");
+                if tick % 3 == 0 {
+                    // The same in memory that holds no tick's leftovers.
+                    let (pairs, entries) = (relations.pair_count() as usize, relations.first(bodies.len()));
+                    let dirty = solve_in(scene, passes, reach, Visits::Once, &mut PassMemory::garbage(pairs * (tick % 2), entries * (tick % 2)));
+                    assert!(dirty.last == once.last && dirty.before_last == once.before_last, "{name}, tick {tick}: garbage was read");
+                }
                 slept += bodies.iter().filter(|b| b.asleep).count();
                 struck += once.last.iter().filter(|s| s.struck).count();
                 pushed += once.last.iter().filter(|s| s.off_pushes > 0).count();
