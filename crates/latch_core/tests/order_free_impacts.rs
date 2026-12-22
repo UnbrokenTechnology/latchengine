@@ -104,18 +104,11 @@ fn measure(kind: &str, n: i32, mass: u32, speed: i16, passes: usize) {
     watch(kind, n, mass, speed, impact(kind, n, mass, speed, passes));
 }
 
-/// The same run with `ResolverConfig::impact_lends` on.
-fn lending(mut run: MixedRun) -> MixedRun {
-    let config = latch_core::collision::ResolverConfig { impact_lends: true, ..*run.resolver.config() };
-    run.resolver = latch_core::collision::RegionResolver::new(*run.resolver.params(), config);
-    run
-}
-
-/// For the measurements: `ACCOUNT=lent` switches `impact_lends` on,
-/// `ACCOUNT=capped` switches `impact_holds` off as well.
+/// For the measurements: `ACCOUNT=off` switches `impact_holds` off (no
+/// impact records).
 fn as_asked(mut run: MixedRun) -> MixedRun {
     let asked = std::env::var("ACCOUNT").unwrap_or_default();
-    let config = latch_core::collision::ResolverConfig { impact_lends: asked == "lent", impact_holds: asked != "capped", ..*run.resolver.config() };
+    let config = latch_core::collision::ResolverConfig { impact_holds: asked != "off", ..*run.resolver.config() };
     run.resolver = latch_core::collision::RegionResolver::new(*run.resolver.params(), config);
     run
 }
@@ -680,51 +673,14 @@ fn pushed(mut run: MixedRun, ticks: usize) -> (i16, f64, f64) {
 }
 
 // Issue #63, the owner's idea: every body keeps a record of the mass that
-// pushed it, so an impact estimate counts what is behind its far edge. With
-// `impact_lends` the push crosses 48 lights in 4 ticks and 96 in 9 (it took
-// more than 1,000 before), and the row moves as one from then on.
-#[test]
-fn a_lent_slow_push_reaches_the_far_end_in_a_few_ticks() {
-    for (name, run, ticks) in [
-        ("asleep 48", impact("floor", 48, 1000, 300, 10), 6),
-        ("awake 48", awake(impact("floor", 48, 1000, 300, 10)), 6),
-        ("asleep 96", impact("floor", 96, 1000, 300, 10), 12),
-    ] {
-        let (far, common, _) = pushed(lending(run), ticks);
-        assert!(f64::from(far) >= 0.95 * common, "{name}: far end {far} of {common:.1} after {ticks} ticks");
-    }
-    let mut run = lending(impact("floor", 48, 1000, 300, 10));
-    let initial = run.momentum()[0];
-    run.ticks(1_000);
-    let (near, far) = (run.state(1).1.x, run.state(99).1.x);
-    assert!((near - far).abs() <= 1, "near {near}, far {far}");
-    assert!(run.overlap().0 < 0.5, "overlap {:?}", run.overlap());
-    let lost = initial - run.momentum()[0];
-    assert!((0. ..=0.5 * (2. * 1000. + 48.)).contains(&lost), "lost {lost} of {initial}");
-}
-
-// What lending costs: until the bodies behind have paid, the row has more
-// energy and momentum than it started with (measured: 18.1% and 143,297 of
-// 300,000, above the start on 2 ticks). This pins that it ends, and that
-// without `impact_lends` (the default) neither happens:
-// `keeping_remainders_adds_no_energy_over_a_long_push`.
-#[test]
-fn what_a_lent_push_adds_is_paid_back_within_a_few_ticks() {
-    let mut run = lending(impact("floor", 48, 1000, 300, 10));
-    let (start, initial) = (energies(&run).0, run.momentum()[0]);
-    let (mut above, mut most) = (0, 0f64);
-    for tick in 1..=300 {
-        run.tick();
-        let energy = energies(&run).0;
-        above += usize::from(energy > start);
-        most = most.max(energy / start - 1.);
-        assert!(tick < 10 || energy < start, "tick {tick}: energy {energy} of {start}");
-        assert!(tick < 10 || run.momentum()[0] <= initial, "tick {tick}: momentum {} of {initial}", run.momentum()[0]);
-    }
-    assert!(above <= 3 && most < 0.25, "above the start on {above} ticks, by {most}");
-}
-
-// The default account holds the push at the front and hands it on: the far
+// pushed it, so an impact estimate knows what lies beyond its far edge. The
+// first account of it let the row move at once on the account of the bodies
+// behind (lending): 48 lights in 4 ticks and 96 in 9, but with 18.1% more
+// energy and 143,297 of 300,000 more momentum than the start for two ticks,
+// and for good if the pusher was gone by then. It was removed; the figures
+// are in `docs/order-free-solver.md`.
+//
+// The record holds the push at the front and hands it on: the far
 // end of 48 lights has the common speed of 146 by tick 7 and keeps it, and
 // the row has lost nothing beyond rounding at tick 300.
 #[test]
@@ -746,12 +702,12 @@ fn a_slow_push_arrives_with_the_held_push() {
 fn a_recorded_push_across_a_border_agrees_with_one_server() {
     use common::mixed_pair::{first_mixed_difference, one_mixed_server, MixedPair, Reach};
     use latch_core::scheduler::TickInputs;
-    for lends in [false, true] {
+    for holds in [true, false] {
         // `back`: far enough for the row to fall asleep before the hit.
         for (back, ticks) in [(0, 60), (18_000, 130)] {
             let run = impact("floor", 48, 1000, 300, 10);
             let params = *run.resolver.params();
-            let config = latch_core::collision::ResolverConfig { impact_lends: lends, ..order_free(10) };
+            let config = latch_core::collision::ResolverConfig { impact_holds: holds, ..order_free(10) };
             let resolver = latch_core::collision::RegionResolver::new(params, config);
             let distance = resolver.copy_distance(2000, 600);
             let mut scene = run.scene;
@@ -760,7 +716,7 @@ fn a_recorded_push_across_a_border_agrees_with_one_server() {
                 let mut single = one_mixed_server(&scene, params, config);
                 let mut pair = MixedPair::new(&scene, params, config, border, Reach::Groups(distance as f64));
                 let differs = first_mixed_difference(&mut pair, &mut single, ticks, |_| TickInputs::new(), |_, _| {});
-                assert_eq!(differs, None, "lends {lends}, back {back}, border {border}");
+                assert_eq!(differs, None, "holds {holds}, back {back}, border {border}");
             }
             // And in any order of the bodies, on any number of threads.
             let one = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
@@ -775,7 +731,7 @@ fn a_recorded_push_across_a_border_agrees_with_one_server() {
                 assert_eq!(a.states(), b.states());
                 recorded |= a.states().values().any(|s| s.1.record.behind != 0);
             }
-            assert!(recorded, "lends {lends}, back {back}: no record was ever kept");
+            assert_eq!(recorded, holds, "back {back}: records kept {recorded} with `impact_holds` {holds}");
         }
     }
 }

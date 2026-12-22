@@ -8,10 +8,15 @@
 //!
 //! * counts a touching neighbour with a smaller value as one that pushes the
 //!   body (`follows`), and takes it into the group while the reach lasts;
-//! * gives a body whose pushers lie outside the group their mass as well, so
-//!   it passes the push on as the whole row would, and notes the change of
-//!   velocity the pushers have not taken yet (`ImpactRecord::owed`);
-//! * pays that back in the estimate that reaches the pushers.
+//! * counts the bodies ahead of its edge by the mass their records give
+//!   (`ImpactRecord::ahead`): what its members give up for them is held in
+//!   the record of the member at the edge (`ImpactRecord::held`);
+//! * hands that on in the estimate that reaches those bodies.
+//!
+//! Held momentum is in no body's velocity. Nothing moves on the account of
+//! bodies outside an estimate: an earlier account that let it (lending)
+//! made momentum from nothing and was removed (`docs/order-free-solver.md`,
+//! "What the record can and cannot make").
 //!
 //! Everything here is whole numbers read from the stored state of a body and
 //! of its neighbours, so every server that holds them finds the same.
@@ -25,13 +30,11 @@ use super::solver::Scene;
 pub(crate) struct Mark {
     /// `ImpactRecord::behind` as the tick will store it.
     pub behind: u32,
-    /// `ImpactRecord::owed` as the tick will store it.
-    pub owed: Fixed3,
     /// Own mass plus that of all bodies that push this one (0: no record).
     pub load: u32,
     /// The estimate that solved this body in this tick, counted from 1.
     pub group: u32,
-    /// `owed` was worked out in that estimate: by the pushers outside it.
+    /// `held` was written by that estimate: for the bodies outside it.
     pub fresh: bool,
     /// `ImpactRecord::ahead`, `held` and `budget` as the tick will store them.
     pub ahead: u32,
@@ -85,7 +88,6 @@ pub(crate) fn mass_of(body: &Body) -> u32 {
 ///   body that left the row forgets it at once.
 /// * The mass behind is at most the body's own plus that of its pushers as
 ///   they are now, so a row that broke forgets the far part one body a tick.
-/// * What is owed is kept only while a pusher touches (nobody else can pay).
 /// * The mass ahead is that of the bodies it pushes now with what they
 ///   push. What is held is for them; without any it is for the bodies
 ///   around (`Mark::front` is 0), and ends when its energy is used up.
@@ -121,7 +123,6 @@ pub(crate) fn carried(i: usize, scene: Scene) -> Mark {
     let budget = if held == [0; 3] { 0 } else { budget };
     Mark {
         behind: stored.behind.min(load),
-        owed: if pushed { stored.owed.map(i64::from) } else { [0; 3] },
         load,
         group: 0,
         fresh: false,
@@ -151,17 +152,15 @@ pub(crate) fn pushed_by(j: usize, scene: Scene) -> u64 {
 
 /// What to add to `other`'s momentum as body `me` sees it (and to `me`'s as
 /// `other` sees it, with the opposite sign: both sides get the same
-/// difference). A pusher that still owes a change of velocity is seen as if
-/// it had taken it: otherwise the passes would share out between the two
-/// what the next estimate takes from the pusher anyway. What this tick's
-/// estimate worked out is owed by the pushers outside that estimate only.
+/// difference). A body that another holds a push for is seen as if it had
+/// received its part: otherwise the passes would share out between the two
+/// what the next estimate hands on anyway. What this tick's estimate wrote
+/// is held for the bodies outside that estimate only.
 #[inline]
 pub(crate) fn seen(me: usize, other: usize, marks: &[Mark], bodies: &[Body], margin: i32) -> Fixed3 {
     let (mine, theirs) = (&marks[me], &marks[other]);
     let together = mine.group != 0 && mine.group == theirs.group;
-    // The mirror with a push that is held: a body this one holds momentum
-    // for is seen as if it had received its part. An estimate has handed
-    // their part to the bodies it took in.
+    // An estimate has handed their part to the bodies it took in.
     // Never more than the speed of the body that holds (and 2.5 units, as
     // in the estimate): a push makes nothing faster than what pushes, and
     // the masses in the records can be wrong when pushes meet. Without
@@ -179,16 +178,7 @@ pub(crate) fn seen(me: usize, other: usize, marks: &[Mark], bodies: &[Body], mar
     if theirs.held != [0; 3] && !(theirs.fresh && together) && follows(&bodies[other], &bodies[me], margin) {
         return part(theirs, &bodies[other]).map(|v| -v);
     }
-    if mine.owed == [0; 3] && theirs.owed == [0; 3] {
-        return [0; 3];
-    }
-    if mine.owed != [0; 3] && !(mine.fresh && together) && follows(&bodies[other], &bodies[me], margin) {
-        mine.owed
-    } else if theirs.owed != [0; 3] && !(theirs.fresh && together) && follows(&bodies[me], &bodies[other], margin) {
-        theirs.owed.map(|v| -v)
-    } else {
-        [0; 3]
-    }
+    [0; 3]
 }
 
 /// The mass a body is given when places are shared out with `other`: its own

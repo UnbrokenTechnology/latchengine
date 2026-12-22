@@ -6,10 +6,9 @@
 
 use super::body::Body;
 use super::fixed::{to_f32, to_fixed};
-use super::fixed::{add, sub, Fixed3};
+use super::fixed::add;
 use super::light_body::is_light;
 use super::record::{follows, is_calm, mass_of, pushed_by, seen, Mark};
-use crate::collision::ResolverConfig;
 use super::relations::reach;
 use super::solver::{PassState, Scene};
 use crate::collision::sweep_toi::first_touch;
@@ -33,32 +32,6 @@ pub(crate) fn copy_hops(passes: usize, impact_reach: usize) -> u64 {
         .saturating_add(passes as u64)
 }
 
-/// Who answers for a push that crosses the edge of an estimate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Account {
-    /// `ResolverConfig::impact_holds`: the bodies of the estimate give up
-    /// momentum for the mass ahead of its edge; the record holds it until
-    /// an estimate reaches that mass. Nothing moves on account.
-    Held,
-    /// `ResolverConfig::impact_lends`: the bodies of the estimate move on
-    /// the account of the mass behind its edge, which pays later. Not
-    /// bounded: see "Lending" in `docs/order-free-solver.md`.
-    Lent,
-    /// Neither switch: lent only as far as the estimate's own bodies gain no
-    /// kinetic energy. Momentum still rises, and is not bounded either.
-    Capped,
-}
-
-impl Account {
-    pub(crate) fn of(config: &ResolverConfig) -> Self {
-        match (config.impact_lends, config.impact_holds) {
-            (true, _) => Self::Lent,
-            (false, true) => Self::Held,
-            (false, false) => Self::Capped,
-        }
-    }
-}
-
 fn hit(a: &Body, b: &Body) -> Option<(f32, [f32; 3])> {
     hit_moving(a, b, offset(a.disp, b.disp))
 }
@@ -67,15 +40,15 @@ fn hit_moving(a: &Body, b: &Body, relative: [f32; 3]) -> Option<(f32, [f32; 3])>
     first_touch(offset(a.motion.pos, b.motion.pos), relative, reach(a, b))
 }
 
-/// How body `i` moves against body `j`. One that pushes the other and still
-/// owes a change of velocity counts as if it had taken it.
+/// How body `i` moves against body `j`. One that the other holds a push for
+/// counts as if it had received its part (`record::seen`).
 fn motion_between(scene: Scene, marks: &[Mark], i: usize, j: usize) -> [f32; 3] {
     let plain = offset(scene.bodies[i].disp, scene.bodies[j].disp);
-    let owed = seen(i, j, marks, scene.bodies, scene.params.contact_margin);
-    if owed == [0; 3] {
+    let held = seen(i, j, marks, scene.bodies, scene.params.contact_margin);
+    if held == [0; 3] {
         return plain;
     }
-    [0, 1, 2].map(|k| plain[k] - owed[k] as f32 / 256.)
+    [0, 1, 2].map(|k| plain[k] - held[k] as f32 / 256.)
 }
 
 /// Bodies of a row that moves as one differ by a unit or two of velocity
@@ -88,8 +61,8 @@ struct Root {
     body: usize,
     /// When it first hits something, as a part of the tick.
     time: f32,
-    /// It strikes something. If not, it only owes a change of velocity to
-    /// the bodies that push it, and the estimate is theirs alone.
+    /// It strikes something. If not, it only holds a push, and the estimate
+    /// is for the bodies ahead of it alone.
     strikes: bool,
     /// It closes on a body by more than whole-unit rounding leaves between
     /// the bodies of a row that moves as one (`IDLE` units a tick): the
@@ -115,13 +88,6 @@ fn strikes(scene: Scene, marks: &[Mark]) -> Vec<Root> {
             }
             let moving = a.disp.map(|v| v as f32);
             if dot(moving, moving) <= threshold * threshold {
-                return None;
-            }
-            // A body that pushes one which owes leaves the search to that
-            // one: its estimate must reach its pushers to be paid.
-            let margin = params.contact_margin;
-            let owing = |&j: &u32| marks[j as usize].owed != [0; 3] && follows(a, &bodies[j as usize], margin);
-            if a.motion.record.behind != 0 && relations.of(i).iter().any(owing) {
                 return None;
             }
             let mut time = f32::INFINITY;
@@ -170,9 +136,8 @@ fn strikes(scene: Scene, marks: &[Mark]) -> Vec<Root> {
             (time.is_finite() && !pushed).then_some(Root { body: i, time, strikes: true, meets })
         })
         .collect();
-    // A body that owes starts an estimate for those that push it, and one
-    // that holds momentum starts one for those it pushes.
-    let waits = |m: &Mark| m.owed != [0; 3] || m.held != [0; 3];
+    // A body that holds momentum starts an estimate for those it pushes.
+    let waits = |m: &Mark| m.held != [0; 3];
     roots.extend(marks.iter().enumerate().filter(|(_, m)| waits(m)).map(|(i, _)| Root { body: i, time: 0., strikes: false, meets: false }));
     roots.sort_unstable_by_key(|r| (bodies[r.body].key, !r.strikes));
     roots.dedup_by_key(|r| r.body);
@@ -239,7 +204,9 @@ fn advance(
     (time + delay <= 1.).then_some((time + delay, transmitted, true))
 }
 
-pub(super) fn seed(scene: Scene, states: &mut [PassState], marks: &mut [Mark], impact_reach: usize, account: Account) {
+/// `records`: `ResolverConfig::impact_holds`. Without it no estimate keeps
+/// an impact record, so none is ever read either.
+pub(super) fn seed(scene: Scene, states: &mut [PassState], marks: &mut [Mark], impact_reach: usize, records: bool) {
     let roots = strikes(scene, marks);
     if roots.is_empty() {
         return;
@@ -256,20 +223,20 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], marks: &mut [Mark], i
     let mut arrival = vec![0.; bodies.len()];
     let mut across_gap = vec![None; bodies.len()];
     groups.resize(roots.len(), Vec::new());
-    // With a push that is held there are three searches, each over the
+    // With impact records there are three searches, each over the
     // bodies the one before left. First the strikes that are more than
     // rounding (`Root::meets`): they take in what is held near them, so one
     // estimate holds real bodies of both speeds and puts what it gives up
     // at its far edge. Then what is still held, for the bodies ahead of
     // it. Last the strikes of a unit or two, of which a row that moves as
-    // one has many: they would cut that row into pieces. Otherwise all
-    // search together.
-    let class = |r: &Root| match (account == Account::Held, r.strikes, r.meets) {
+    // one has many: they would cut that row into pieces. Without records
+    // all search together.
+    let class = |r: &Root| match (records, r.strikes, r.meets) {
         (false, ..) | (true, true, true) => 0,
         (true, false, _) => 1,
         (true, true, false) => 2,
     };
-    let rounds = if account == Account::Held { 3 } else { 1 };
+    let rounds = if records { 3 } else { 1 };
     for round in 0..rounds {
     front.clear();
     for (k, root) in roots.iter().enumerate() {
@@ -301,22 +268,19 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], marks: &mut [Mark], i
                     continue;
                 }
                 let root = roots[k];
-                // A body that pushes this one by its record belongs to the
-                // load, whatever the strike would pass on to it. An
-                // estimate for what is owed takes in nothing else.
                 // An estimate for what is held takes in only the bodies
                 // ahead: those its root pushes, and what they push.
                 // With nobody ahead any more, it takes in the bodies around
                 // that are awake.
-                let step = if !root.strikes && marks[root.body].held != [0; 3] {
+                // A body that pushes this one by its record belongs to the
+                // load of a strike, whatever the strike would pass on to it.
+                let step = if !root.strikes {
                     let takes = if marks[root.body].front == 0 { !bodies[j].asleep } else { follows(&bodies[i], &bodies[j], margin) };
                     takes.then_some((arrival[i], load[i], false))
                 } else if follows(&bodies[j], &bodies[i], margin) {
                     Some((arrival[i], load[i], false))
-                } else if root.strikes {
-                    advance(scene, &bodies[i], &bodies[j], &bodies[root.body], (depth == 0).then_some(root.time), arrival[i], load[i])
                 } else {
-                    None
+                    advance(scene, &bodies[i], &bodies[j], &bodies[root.body], (depth == 0).then_some(root.time), arrival[i], load[i])
                 };
                 let Some((time, transmitted, bridge)) = step else {
                     continue;
@@ -350,7 +314,7 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], marks: &mut [Mark], i
     }
     }
     let mut local = vec![usize::MAX; bodies.len()];
-    // A member's mass in the estimate: its own, and for one whose pushers
+    // A member's mass for its record: its own, and for one whose pushers
     // lie outside the group theirs as well (whole numbers, any order).
     let mut whole = vec![0u64; bodies.len()];
     for (k, mut group) in groups.into_iter().enumerate() {
@@ -385,7 +349,7 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], marks: &mut [Mark], i
             }
             heavy && peer
         };
-        let owes = |&i: &usize| marks[i].owed != [0; 3] || marks[i].held != [0; 3];
+        let owes = |&i: &usize| marks[i].held != [0; 3];
         if !group.iter().any(needs_help) && !group.iter().any(owes) {
             continue;
         }
@@ -393,7 +357,7 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], marks: &mut [Mark], i
         for (l, &i) in group.iter().enumerate() {
             local[i] = l;
         }
-        let estimate = Group { members: &group, local: &local, across_gap: &across_gap, whole: &whole, root: roots[k], number: k as u32 + 1, calm, account, attempt: Attempt::Whole };
+        let estimate = Group { members: &group, local: &local, across_gap: &across_gap, whole: &whole, root: roots[k], number: k as u32 + 1, records: records && calm, attempt: Attempt::Whole };
         // An estimate that would leave its bodies and what they hold with
         // more energy than they had changes nothing. It is done again with
         // nothing given up for the bodies ahead and only as much handed on
@@ -424,14 +388,14 @@ struct Group<'a> {
     root: Root,
     /// Counted from 1.
     number: u32,
-    /// It may keep records: no member is faster than the margin in a tick
-    /// (`record::is_calm`) and the strike is not along gravity.
-    calm: bool,
-    account: Account,
+    /// It keeps records and holds a push: `ResolverConfig::impact_holds`,
+    /// no member is faster than the margin in a tick (`record::is_calm`)
+    /// and the strike is not along gravity.
+    records: bool,
     attempt: Attempt,
 }
 
-/// How much an estimate does with a push that is held (`Account::Held`).
+/// How much an estimate does with a push that is held.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Attempt {
     /// Hands on what its members hold and holds what they give up for the
@@ -445,7 +409,7 @@ enum Attempt {
 }
 
 /// The bodies a member pushes from inside its estimate to outside it, as
-/// one body (`Account::Held`).
+/// one body.
 #[derive(Clone, Copy)]
 struct Ahead {
     /// Their mass and that of the bodies they push, by their records.
@@ -454,17 +418,9 @@ struct Ahead {
     at: Option<usize>,
 }
 
-/// The bodies that push a member from outside its estimate, as one body.
-struct Outside {
-    /// Their velocity, by mass, in 1/256 units.
-    velocity: Fixed3,
-    /// Its place among the bodies of the solve.
-    at: usize,
-}
-
-/// Fails, with nothing changed, if `Account::Held` would end with more
-/// energy in the bodies and in what they hold than there was: by the energy
-/// that came with what was held, and the energy the members would gain.
+/// Fails, with nothing changed, if it would end with more energy in the
+/// bodies and in what they hold than there was: by the energy that came
+/// with what was held, and the energy the members would gain.
 fn solve_group(scene: Scene, states: &mut [PassState], marks: &mut [Mark], group: Group) -> Result<(), (u128, u128)> {
     let Scene {
         bodies,
@@ -472,8 +428,7 @@ fn solve_group(scene: Scene, states: &mut [PassState], marks: &mut [Mark], group
         params,
         ..
     } = scene;
-    let Group { members, local, across_gap, whole, root, number, calm, account, attempt } = group;
-    let holds = account == Account::Held && calm;
+    let Group { members, local, across_gap, whole, root, number, records: holds, attempt } = group;
     let active = holds && attempt != Attempt::Plain;
     let margin = params.contact_margin;
     let time = root.time;
@@ -484,9 +439,8 @@ fn solve_group(scene: Scene, states: &mut [PassState], marks: &mut [Mark], group
     let mut contacts = Vec::new();
     let mut inverse_mass = Vec::new();
     let mut own = Vec::new();
-    // After the members and the wall come the pushers outside the group:
-    // one body for each member that has any, with their mass and velocity.
-    let mut outside: Vec<Option<Outside>> = Vec::new();
+    // After the members and the wall come the bodies ahead of the group:
+    // one body for each member that pushes any, with their mass and velocity.
     let mut loads: Vec<(f64, DVec3)> = Vec::new();
     let mut ahead: Vec<Ahead> = Vec::new();
     let wall = members.len();
@@ -494,35 +448,6 @@ fn solve_group(scene: Scene, states: &mut [PassState], marks: &mut [Mark], group
         let body = &bodies[i];
         inverse_mass.push(1. / f64::from(body.mass));
         own.push(DVec3::from_array(to_f32(body.off).map(f64::from)));
-        // Nothing moves on the account of pushers when the push is held.
-        let extra = if account == Account::Held { 0 } else { whole[i] - u64::from(mass_of(body)) };
-        outside.push((extra > 0).then(|| {
-            // Whole numbers, so the pushers may come in any order.
-            let (mut momentum, mut from, mut room) = ([0i128; 3], [0i128; 3], f64::INFINITY);
-            for &j in relations.of(i) {
-                let other = &bodies[j as usize];
-                if local[j as usize] != usize::MAX || !follows(other, body, margin) {
-                    continue;
-                }
-                let weight = i128::from(other.motion.record.behind);
-                for k in 0..3 {
-                    momentum[k] += weight * i128::from(other.off[k]);
-                    from[k] += weight * i128::from(i64::from(body.motion.pos[k]) - i64::from(other.motion.pos[k]));
-                }
-                room = room.min(gap(body, other));
-            }
-            let half = i128::from(extra) / 2;
-            let velocity = momentum.map(|p| ((p + if p < 0 { -half } else { half }) / i128::from(extra)) as i64);
-            let at = wall + 1 + loads.len();
-            // They may come closer by the room between them and no more.
-            let normal = DVec3::from_array(from.map(|v| v as f64)).normalize_or_zero();
-            if normal != DVec3::ZERO {
-                contacts.push(Contact { a, b: at, normal, room });
-            }
-            // With the change they owe already.
-            loads.push((1. / extra as f64, DVec3::from_array(add(velocity, marks[i].owed).map(|v| v as f64 / 256.))));
-            Outside { velocity, at }
-        }));
         // The bodies it pushes that are outside the group: one extra body
         // ahead of it, with their recorded mass and their velocity by mass
         // (whole numbers, so they may come in any order).
@@ -543,7 +468,7 @@ fn solve_group(scene: Scene, states: &mut [PassState], marks: &mut [Mark], group
                 room = room.min(gap(body, other));
             }
             let normal = DVec3::from_array(from.map(|v| v as f64)).normalize_or_zero();
-            if holds && attempt == Attempt::Whole && front.mass > 0 && normal != DVec3::ZERO {
+            if attempt == Attempt::Whole && front.mass > 0 && normal != DVec3::ZERO {
                 let half = i128::from(front.mass) / 2;
                 let velocity = momentum.map(|p| ((p + if p < 0 { -half } else { half }) / i128::from(front.mass)) as f64 / 256.);
                 front.at = Some(wall + 1 + loads.len());
@@ -605,14 +530,6 @@ fn solve_group(scene: Scene, states: &mut [PassState], marks: &mut [Mark], group
         inverse_mass.push(inverse);
         velocity.push(start);
     }
-    // A member whose pushers are all here is paid what it is owed: every
-    // member behind it (its pushers, theirs and so on) takes the change of
-    // velocity directly, and one with pushers outside the group passes it
-    // on to them. If their mass is more than the pushers' records say, the
-    // change is smaller by that; if it is less, the rest of the row has not
-    // closed up yet and the debt waits. So nobody takes more than was owed.
-    // Members are in key order, so each body's sum has one order.
-    let mut paid = vec![false; members.len()];
     let mut reached = vec![false; members.len()];
     let mut stack = Vec::new();
     let mut payers = Vec::new();
@@ -688,58 +605,20 @@ fn solve_group(scene: Scene, states: &mut [PassState], marks: &mut [Mark], group
             velocity[at] += DVec3::from_array(hold[l].map(|v| v as f64 / 256.)) / ahead[l].mass as f64;
         }
     }
-    for (a, &i) in members.iter().enumerate() {
-        let owed = marks[i].owed;
-        if owed == [0; 3] {
-            continue;
-        }
-        let pushers = || relations.of(i).iter().map(|&j| j as usize).filter(|&j| follows(&bodies[j], &bodies[i], margin));
-        if pushers().next().is_none() || pushers().any(|j| local[j] == usize::MAX) {
-            continue;
-        }
-        let recorded: u64 = pushers().map(|j| u64::from(marks[j].behind)).sum();
-        reached.fill(false);
-        payers.clear();
-        stack.extend(pushers().map(|j| local[j]));
-        let mut mass = 0u64;
-        while let Some(l) = stack.pop() {
-            if std::mem::replace(&mut reached[l], true) {
-                continue;
-            }
-            payers.push(l);
-            mass += whole[members[l]];
-            let behind = relations.of(members[l]).iter().map(|&x| x as usize);
-            stack.extend(behind.filter(|&x| local[x] != usize::MAX && follows(&bodies[x], &bodies[members[l]], margin)).map(|x| local[x]));
-        }
-        if mass < recorded {
-            continue;
-        }
-        paid[a] = true;
-        let change = DVec3::from_array(owed.map(|v| v as f64 / 256.)) * (recorded as f64 / mass as f64);
-        for &l in &payers {
-            velocity[l] += change;
-            if let Some(out) = &outside[l] {
-                velocity[out.at] += change;
-            }
-        }
-    }
     // Bodies have key order. Give their contacts the same order
     // before doing any floating point reductions.
     contacts.sort_by(|c, d| (c.a, c.b).cmp(&(d.a, d.b)));
     let mut solved = project(&contacts, &inverse_mass, &velocity);
-    // What the members get on the account of pushers outside is not theirs
-    // until those have paid. Unless the configuration lends in full, count
-    // only as much of the outside mass as leaves the members no more
-    // kinetic energy than they had: the largest such share, to 1/4096.
-    // With a push that is held it is the mass ahead that is counted, and
-    // the members may gain what came with the momentum handed to them.
+    // The members may gain the energy that came with the momentum handed
+    // to them and no more. If they would, count only as much of the mass
+    // ahead as leaves them within it: the largest such share, to 1/4096.
     let allowed = budget_in as f64 / 65_536.;
     let risen = |solved: &[DVec3]| {
         let gain: f64 = members.iter().enumerate().map(|(l, &i)| f64::from(bodies[i].mass) * (solved[l].length_squared() - own[l].length_squared())).sum();
         gain > allowed
     };
     let mut share = 1.;
-    if account != Account::Lent && !loads.is_empty() && risen(&solved) {
+    if !loads.is_empty() && risen(&solved) {
         let with = |share: f64| {
             let mut inverse = inverse_mass.clone();
             for (load, &(whole, _)) in inverse[wall + 1..].iter_mut().zip(&loads) {
@@ -866,16 +745,6 @@ fn solve_group(scene: Scene, states: &mut [PassState], marks: &mut [Mark], group
             mark.pace = to_fixed(solved[l].to_array().map(|x| x as f32)).map(i64::abs);
             mark.fresh = true;
         }
-        if paid[l] {
-            mark.owed = [0; 3];
-        } else if let Some(out) = &outside[l] {
-            // Its pushers outside the group owe what the solve took from
-            // the share of them it counted (and what they owed before, if
-            // that is still unpaid).
-            let taken = (exact[out.at] - velocity[out.at]) * share;
-            mark.owed = sub(to_fixed((velocity[out.at] + taken).to_array().map(|x| x as f32)), out.velocity);
-            mark.fresh = true;
-        }
         let off = to_fixed(solved[l].to_array().map(|x| x as f32));
         states[i].kept = to_fixed(kept[l].to_array().map(|x| x as f32));
         if off == states[i].off {
@@ -887,8 +756,9 @@ fn solve_group(scene: Scene, states: &mut [PassState], marks: &mut [Mark], group
         states[i].struck = bodies[i].asleep;
         states[i].touched = true;
     }
-    if !calm {
-        // Too fast for a record: see `record::is_calm`.
+    if !holds {
+        // No records (`ResolverConfig::impact_holds` is off), or too fast
+        // for one: see `record::is_calm`.
         for &i in members {
             marks[i] = Mark { load: marks[i].load, group: number, ..Mark::default() };
         }
@@ -896,7 +766,7 @@ fn solve_group(scene: Scene, states: &mut [PassState], marks: &mut [Mark], group
     }
     // An estimate for what is held has no strike: its bodies lie along the
     // way its root moves, and it leaves the mass behind them as it is.
-    if !root.strikes && (!holds || bodies[root.body].disp == [0; 3]) {
+    if !root.strikes && bodies[root.body].disp == [0; 3] {
         return Ok(());
     }
     // The mass behind each member: its own (with that of its pushers
@@ -917,16 +787,14 @@ fn solve_group(scene: Scene, states: &mut [PassState], marks: &mut [Mark], group
     }
     // And the mass ahead of each: the members farther along the strike, and
     // what the bodies it pushes outside the group have ahead of them.
-    if holds {
-        let (mut beyond, mut end) = (0u64, row.len());
-        while end > 0 {
-            let level = row[..end].iter().rev().take_while(|e| e.0 == row[end - 1].0).count();
-            for &(_, i) in &row[end - level..end] {
-                marks[i].ahead = (beyond + ahead[local[i]].mass).min(u64::from(u32::MAX)) as u32;
-            }
-            beyond += row[end - level..end].iter().map(|&(_, i)| u64::from(mass_of(&bodies[i])) + ahead[local[i]].mass).sum::<u64>();
-            end -= level;
+    let (mut beyond, mut end) = (0u64, row.len());
+    while end > 0 {
+        let level = row[..end].iter().rev().take_while(|e| e.0 == row[end - 1].0).count();
+        for &(_, i) in &row[end - level..end] {
+            marks[i].ahead = (beyond + ahead[local[i]].mass).min(u64::from(u32::MAX)) as u32;
         }
+        beyond += row[end - level..end].iter().map(|&(_, i)| u64::from(mass_of(&bodies[i])) + ahead[local[i]].mass).sum::<u64>();
+        end -= level;
     }
     Ok(())
 }

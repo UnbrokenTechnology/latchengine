@@ -41,12 +41,7 @@ pub struct ImpactRecord {
     /// Mass of the bodies this one pushes, itself left out: those ahead of
     /// it in the last impact estimate, and what they push in turn.
     pub ahead: u32,
-    /// `ResolverConfig::impact_lends` only. A change of velocity (1/256
-    /// units per tick) that the bodies pushing this one have not taken yet:
-    /// the estimate let this body pass on a push as if their mass were its
-    /// own, and they pay it back when an estimate reaches them.
-    pub owed: [i32; 3],
-    /// `ResolverConfig::impact_holds` only. Momentum (mass times 1/256 units
+    /// Momentum (mass times 1/256 units
     /// per tick) that the bodies behind have given up already and the bodies
     /// ahead have not received yet. It is in no body's velocity while it is
     /// here.
@@ -59,7 +54,7 @@ pub struct ImpactRecord {
 
 impl ImpactRecord {
     /// No record.
-    pub const NONE: Self = Self { behind: 0, ahead: 0, owed: [0; 3], held: [0; 3], budget: [0; 2] };
+    pub const NONE: Self = Self { behind: 0, ahead: 0, held: [0; 3], budget: [0; 2] };
 
     /// `budget` as one number.
     pub fn energy(&self) -> u64 {

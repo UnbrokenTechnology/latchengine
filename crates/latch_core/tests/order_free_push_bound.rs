@@ -4,9 +4,10 @@
 //!
 //! With `impact_holds` (the default) the bodies and what their records hold
 //! never have more momentum or energy than the bodies started with; the
-//! tests here try to break that. With `impact_lends` a row moves on the
-//! account of its pusher, and the first test pins that this makes momentum
-//! when the pusher is gone: the reason it stays off.
+//! tests here try to break that. Two earlier accounts let a row move on the
+//! account of its pusher (lending, in full or capped by the row's energy).
+//! Both made momentum when the pusher was gone and were removed; the first
+//! test is the case that showed it.
 mod common;
 
 use common::mixed_scene::State;
@@ -41,15 +42,14 @@ fn row(lights: i32, mass: u32, speed: i16) -> MixedScene {
     MixedScene::of(balls)
 }
 
-/// "held" (the default), "lent" or "capped": who answers for a push that
-/// crosses the edge of an impact estimate.
+/// "held" (the default: impact records that hold a push) or "off" (no
+/// impact records).
 fn config(account: &str) -> ResolverConfig {
-    // `COMPARE=capped` (or `lent`) runs every test with that account, to
-    // see which of its failures the held push is not the cause of.
+    // `COMPARE=off` runs every test without records, to see which of its
+    // failures the held push is not the cause of.
     let other = std::env::var("COMPARE").ok();
     let account = other.as_deref().unwrap_or(account);
     ResolverConfig {
-        impact_lends: account == "lent",
         impact_holds: account == "held",
         ..order_free(10)
     }
@@ -181,12 +181,12 @@ fn ledger(run: &MixedRun, gravity: f64) -> Ledger {
     l
 }
 
-/// Lending is not bounded, and a push that is held is. A heavy body hits a
-/// row and is taken out of the world while the push is on its way. What the
-/// rest of the row has can only be what the heavy body gave up. With
-/// `impact_lends` the row goes on to the speed the two would have had
-/// together: 145,165 of momentum from nothing when the pusher goes after
-/// tick 2 (it gave 8,176). The default without either switch made 32,101.
+/// A heavy body hits a row and is taken out of the world while the push is
+/// on its way. What the rest of the row has can only be what the heavy body
+/// gave up. (With lending the row went on to the speed the two would have
+/// had together: 145,165 of momentum from nothing when the pusher went
+/// after tick 2, having given 8,176. Lending capped by the row's energy
+/// made 32,101. Both are removed.) Without records nothing is made either.
 #[test]
 fn a_row_cannot_keep_the_push_of_a_body_that_is_gone() {
     let gain = |account: &str, lights: i32, at: usize| {
@@ -209,10 +209,8 @@ fn a_row_cannot_keep_the_push_of_a_body_that_is_gone() {
             assert!(most <= slack, "{lights} lights, pusher gone after tick {at}: the row has {most:.0} more than it was given");
         }
     }
-    let (lent, slack) = gain("lent", 48, 2);
-    assert!(lent > 100. * slack, "lending made {lent:.0}");
-    let (capped, _) = gain("capped", 48, 2);
-    assert!(capped > 20. * slack, "the capped account made {capped:.0}");
+    let (off, slack) = gain("off", 48, 2);
+    assert!(off <= slack, "without records the row has {off:.0} more than it was given");
 }
 
 /// The ledger over a run: bodies and records together never have more
@@ -273,7 +271,8 @@ fn a_held_push_never_has_more_than_the_start() {
 // without records), and each strike turns the other's records round. The
 // energy still never rises. Momentum is not kept: a push that is held and
 // cannot go on is dropped, which leaves the other side's (measured: up to
-// 82,608 of 300,000 a side; 315,654 with `impact_holds` off).
+// 82,608 of 300,000 a side; 315,654 with the capped lending that was
+// removed).
 #[test]
 fn pushes_from_both_ends_make_no_energy() {
     for lights in [30, 48, 96, 97] {
@@ -692,7 +691,7 @@ fn a_rammed_pile_of_mixed_bodies_never_gains_energy() {
 #[ignore = "20,000 bodies for 10,000 ticks, twice"]
 fn twenty_thousand_mixed_bodies_for_ten_thousand_ticks() {
     let (most, held, fastest) = pile_peak(20_000, 60_000, 10_000, "held");
-    let (without, _, speed) = pile_peak(20_000, 60_000, 10_000, "capped");
+    let (without, _, speed) = pile_peak(20_000, 60_000, 10_000, "off");
     assert!(held > 0., "nothing was ever held");
     assert!(
         most <= without * 1.002,
@@ -708,7 +707,7 @@ fn twenty_thousand_mixed_bodies_for_ten_thousand_ticks() {
 #[test]
 #[ignore = "measurement"]
 fn pusher_removed_while_the_row_moves_on_its_account() {
-    for account in ["held", "capped", "lent"] {
+    for account in ["held", "off"] {
         for lights in [48, 96] {
             for at in [1usize, 2, 3, 4, 5, 6, 8, 12, 20, 40, 80] {
                 let mut run = asleep(row(lights, 1000, 300), floor(), config(account));

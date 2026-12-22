@@ -5,7 +5,6 @@ use super::fixed::{add, from_units, remainder, round_to_units, split, sub, to_f3
 use super::light_body::{is_light_for, Heavier, Light, Press};
 use super::link_groups::LinkGroups;
 use super::pair_push::{together, PairState, Side, Wish};
-use super::impact::Account;
 use super::record::{self, Mark};
 use super::relations::{reach, Relations};
 use super::wake::Wake;
@@ -95,14 +94,14 @@ pub(crate) fn solve(scene: Scene, config: &ResolverConfig) -> Solved {
     let mut marks: Vec<Mark> =
         if recorded { (0..bodies.len()).into_par_iter().map(|i| record::carried(i, scene)).collect() } else { vec![Mark::default(); bodies.len()] };
     if entries > 0 && impact_reach > 0 {
-        super::impact::seed(scene, &mut before, &mut marks, impact_reach, Account::of(config));
+        super::impact::seed(scene, &mut before, &mut marks, impact_reach, config.impact_holds);
     }
-    let owing = marks.par_iter().with_min_len(1024).any(|m| m.owed != [0; 3] || m.held != [0; 3]);
+    let holding = marks.par_iter().with_min_len(1024).any(|m| m.held != [0; 3]);
     let mut presses_before = vec![Press::default(); entries];
     let mut presses = presses_before.clone();
     for pass in 0..passes {
         let which = Pass { first: pass == 0, last: pass + 1 == passes };
-        let read = Before { states: &before, presses: &presses_before, marks: owing.then_some(&marks[..]) };
+        let read = Before { states: &before, presses: &presses_before, marks: holding.then_some(&marks[..]) };
         let relax_all = |(task, (states, presses)): (usize, (&mut [PassState], &mut [Press]))| {
             let first = task * TASK;
             let mut rest = presses;
@@ -165,7 +164,7 @@ struct Wishes<'a> {
 struct Before<'a> {
     states: &'a [PassState],
     presses: &'a [Press],
-    /// The records, if any body still owes a change of velocity.
+    /// The records, if any body holds a push.
     marks: Option<&'a [Mark]>,
 }
 
@@ -407,11 +406,10 @@ impl Solved {
         let total = add(to_fixed(carried.map(|v| v * damping)), left);
         let stored = total.map(split);
         let mark = &self.marks[i];
-        let owed = mark.owed.map(|v| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
         // Held momentum that does not fit is dropped, never made up.
         let held = mark.held.map(|v| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
         let budget = [mark.budget as u32, (mark.budget >> 32) as u32];
-        let record = if mark.behind == 0 { ImpactRecord::default() } else { ImpactRecord { behind: mark.behind, ahead: mark.ahead, owed, held, budget } };
+        let record = if mark.behind == 0 { ImpactRecord::default() } else { ImpactRecord { behind: mark.behind, ahead: mark.ahead, held, budget } };
         GrainMotion { pos, vel: stored.map(|s| s.0), rest, frac: stored.map(|s| s.1), record }
     }
 
