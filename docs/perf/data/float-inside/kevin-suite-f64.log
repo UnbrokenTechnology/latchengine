@@ -1,0 +1,169 @@
+     Running unittests src\lib.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_asset/88460cd230cdb33b\out\latch_asset-88460cd230cdb33b.exe)
+     Running unittests src\lib.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_audio/fbdf331d46823b8b\out\latch_audio-fbdf331d46823b8b.exe)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\lib.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/02d7d603fd5f4338\out\latch_core-02d7d603fd5f4338.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 44 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.32s
+     Running tests\axis_lock.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/8c6e734a1791c046\out\axis_lock-8c6e734a1791c046.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\character.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/140530d26550b7d0\out\character-140530d26550b7d0.exe)
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests\component_identity.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/5939106fa1d6762e\out\component_identity-5939106fa1d6762e.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests\default_solver_unchanged.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/8afa6e2cc410bbc2\out\default_solver_unchanged-8afa6e2cc410bbc2.exe)
+test piles_keep_their_hashes ... FAILED
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.92s
+     Running tests\define_component_handles.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/208697d532fa3689\out\define_component_handles-208697d532fa3689.exe)
+     Running tests\despawn_across_pages.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/ff6f60ca9bbd1325\out\despawn_across_pages-ff6f60ca9bbd1325.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\float_inside.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/0b3e0e45bbd07e92\out\float_inside-0b3e0e45bbd07e92.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 6.24s
+     Running tests\game_host.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/281ab60d8ffb4739\out\game_host-281ab60d8ffb4739.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+     Running tests\level_extremes.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/ef7e4ed51dd6cb04\out\level_extremes-ef7e4ed51dd6cb04.exe)
+     Running tests\level_parts.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/91284d769eefe2f4\out\level_parts-91284d769eefe2f4.exe)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\locked_sleeping.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/51dd680c676f41e8\out\locked_sleeping-51dd680c676f41e8.exe)
+test it_is_off_by_default ... FAILED
+     Running tests\order_free_chain.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/9cda4ac2c8c2655c\out\order_free_chain-9cda4ac2c8c2655c.exe)
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.34s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.00s
+     Running tests\order_free_cost.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/8826f278a07719aa\out\order_free_cost-8826f278a07719aa.exe)
+     Running tests\order_free_impacts.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/ea5986e475db6e4b\out\order_free_impacts-ea5986e475db6e4b.exe)
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\order_free_mixed.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/dc4cd39b34ecf8b4\out\order_free_mixed-dc4cd39b34ecf8b4.exe)
+test result: ok. 9 passed; 0 failed; 8 ignored; 0 measured; 0 filtered out; finished in 0.10s
+     Running tests\order_free_mixed_quality.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/1d1804cae24a6c1a\out\order_free_mixed_quality-1d1804cae24a6c1a.exe)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.35s
+     Running tests\order_free_mixed_two_servers.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/4cccaf74cc3f4493\out\order_free_mixed_two_servers-4cccaf74cc3f4493.exe)
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 12.44s
+     Running tests\order_free_order.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/7c9e653c3e99b97e\out\order_free_order-7c9e653c3e99b97e.exe)
+     Running tests\order_free_quality.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/dd15951927124065\out\order_free_quality-dd15951927124065.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.57s
+     Running tests\order_free_size_sleep.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/112f4a6c86f10672\out\order_free_size_sleep-112f4a6c86f10672.exe)
+test result: ok. 0 passed; 0 failed; 6 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\order_free_small_between_big.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/3b88621833d70331\out\order_free_small_between_big-3b88621833d70331.exe)
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 9 passed; 0 failed; 4 ignored; 0 measured; 0 filtered out; finished in 29.16s
+     Running tests\order_free_two_servers.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/8d4b6f16024a09fb\out\order_free_two_servers-8d4b6f16024a09fb.exe)
+     Running tests\paged_storage.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/4443d4100929ad02\out\paged_storage-4443d4100929ad02.exe)
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 5.32s
+     Running tests\paged_storage_ticks.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/756f91710c43e0cd\out\paged_storage_ticks-756f91710c43e0cd.exe)
+test result: ok. 23 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.08s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests\platform_edges.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/ab330a0994406cb8\out\platform_edges-ab330a0994406cb8.exe)
+     Running tests\query_views_allocate_nothing.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/ac61a15a32868461\out\query_views_allocate_nothing-ac61a15a32868461.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+     Running tests\query_views_in_ticks.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/5b2dde89f45dfc1b\out\query_views_in_ticks-5b2dde89f45dfc1b.exe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.60s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.79s
+     Running tests\query_views_match_brute_force.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/815240957ee0ea75\out\query_views_match_brute_force-815240957ee0ea75.exe)
+     Running tests\raw_layout_boundaries.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/72b92a9133fd1e36\out\raw_layout_boundaries-72b92a9133fd1e36.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.72s
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\region_layout_cost.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/fdc1aa2d1077c400\out\region_layout_cost-fdc1aa2d1077c400.exe)
+     Running tests\region_layouts.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/f00bc1548d7e5ca7\out\region_layouts-f00bc1548d7e5ca7.exe)
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running tests\region_resolver_bounded_overlap.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/dd766d3f3e94c243\out\region_resolver_bounded_overlap-dd766d3f3e94c243.exe)
+     Running tests\region_resolver_contacts.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/8d0c8d40f0a8988a\out\region_resolver_contacts-8d0c8d40f0a8988a.exe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 8.95s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+     Running tests\region_resolver_determinism.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/bb77f49e6660aae2\out\region_resolver_determinism-bb77f49e6660aae2.exe)
+     Running tests\region_resolver_multi_page.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/cc8fab7c73545f70\out\region_resolver_multi_page-cc8fab7c73545f70.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.48s
+     Running tests\region_resolver_pile_overlap.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/52292f29ebc9934f\out\region_resolver_pile_overlap-52292f29ebc9934f.exe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+     Running tests\region_resolver_sleeping.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/72930539ab13d8f5\out\region_resolver_sleeping-72930539ab13d8f5.exe)
+test result: ok. 0 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\region_resolver_sparse_world.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/56626dfc0180d0ac\out\region_resolver_sparse_world-56626dfc0180d0ac.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.84s
+     Running tests\region_resolver_tunnelling.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/a0a389a0d5fd9b82\out\region_resolver_tunnelling-a0a389a0d5fd9b82.exe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests\region_resolver_walls.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/0fb6f3b202624f0b\out\region_resolver_walls-0fb6f3b202624f0b.exe)
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.27s
+     Running tests\rollback.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/c16417d29588f7da\out\rollback-c16417d29588f7da.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.51s
+     Running tests\rollback_two_servers.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/59dcfb06f48ff5b3\out\rollback_two_servers-59dcfb06f48ff5b3.exe)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.59s
+     Running tests\same_bits_guard.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/c479a608cddf9f14\out\same_bits_guard-c479a608cddf9f14.exe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.71s
+     Running tests\schedule_build.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/93aa36d9e78e43e4\out\schedule_build-93aa36d9e78e43e4.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests\schedule_collision.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/28de5345144f98a1\out\schedule_collision-28de5345144f98a1.exe)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\schedule_determinism.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/7648932964b44269\out\schedule_determinism-7648932964b44269.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.72s
+     Running tests\schedule_replay.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/0676d5c3d184c9f6\out\schedule_replay-0676d5c3d184c9f6.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+     Running tests\schedule_two_servers.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/926f33f82969b360\out\schedule_two_servers-926f33f82969b360.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests\solid_level.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/c7996472e4316a51\out\solid_level-c7996472e4316a51.exe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.90s
+     Running tests\solid_level_cost.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/be27a6e1e276aada\out\solid_level_cost-be27a6e1e276aada.exe)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+     Running tests\solver_extremes.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/35992e5a00750af5\out\solver_extremes-35992e5a00750af5.exe)
+test result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\spatial_hash_finds_all_pairs.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/c1bd32cbd6506aea\out\spatial_hash_finds_all_pairs-c1bd32cbd6506aea.exe)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.07s
+test radius_not_a_multiple_of_the_cell_size ...      Running tests\stable_archetype_order.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/68e32b8b7734ffbc\out\stable_archetype_order-68e32b8b7734ffbc.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests\stair_course.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/756ba7c75ddcab35\out\stair_course-756ba7c75ddcab35.exe)
+     Running tests\stair_support.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/127695d912d5804f\out\stair_support-127695d912d5804f.exe)
+test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\stairs.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/b3475ce7e9e6c5d3\out\stairs-b3475ce7e9e6c5d3.exe)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running tests\view.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_core/0eef6b989abdcf89\out\view-0eef6b989abdcf89.exe)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+     Running unittests src\main.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_editor/627a7da4b19a3b27\out\latch_editor-627a7da4b19a3b27.exe)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\lib.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_env/9f3007dcf294367d\out\latch_env-9f3007dcf294367d.exe)
+     Running unittests src\lib.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_metrics/cceb11b17e5145f9\out\latch_metrics-cceb11b17e5145f9.exe)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\lib.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_net/cdbba2c4ea220d22\out\latch_net-cdbba2c4ea220d22.exe)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\actor_lifetime.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_net/6cb50a3e250e9540\out\actor_lifetime-6cb50a3e250e9540.exe)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+     Running tests\border_exchange.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_net/286396f3aac0cb98\out\border_exchange-286396f3aac0cb98.exe)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.24s
+     Running tests\exchange_refusals.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_net/29c7de3f12842f02\out\exchange_refusals-29c7de3f12842f02.exe)
+     Running tests\golden_replay.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_net/d4cfe4f44f8fec52\out\golden_replay-d4cfe4f44f8fec52.exe)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+test grains_with_the_default_solver ... FAILED
+test result: FAILED. 5 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 34.56s
+     Running tests\server.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_net/4067c17ff71f2b9d\out\server-4067c17ff71f2b9d.exe)
+     Running tests\two_servers.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_net/6b208aa2dbfe3baf\out\two_servers-6b208aa2dbfe3baf.exe)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.93s
+     Running unittests src\lib.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_render/ca6c69857226f3d2\out\latch_render-ca6c69857226f3d2.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.48s
+test text_batch::resized_labels_stay_in_bounds ...      Running tests\walking.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_render/e8712876a3cf8322\out\walking-e8712876a3cf8322.exe)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running unittests src\lib.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_runtime/366fae2f59d81e62\out\latch_runtime-366fae2f59d81e62.exe)
+     Running unittests demo\main.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_runtime/8ff7050a05ddb2b0\out\latch-8ff7050a05ddb2b0.exe)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests\cues.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_runtime/3964f8bf5c7923b8\out\cues-3964f8bf5c7923b8.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests\custom_intent.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_runtime/50fa86247c4b140e\out\custom_intent-50fa86247c4b140e.exe)
+     Running tests\embedded_server.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_runtime/50bf263608fed62c\out\embedded_server-50bf263608fed62c.exe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests\intent_sources.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_runtime/20dca73575d5f7a2\out\intent_sources-20dca73575d5f7a2.exe)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.51s
+     Running
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests\rollback.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_runtime/39d194c967cc0780\out\rollback-39d194c967cc0780.exe)
+     Running unittests src\lib.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_script/578eb1fe1985e95a\out\latch_script-578eb1fe1985e95a.exe)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src\lib.rs (D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9947-ef08e6328eec3820\debug\build\latch_services/d36e278e4d2ee68b\out\latch_services-d36e278e4d2ee68b.exe)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+kevin_build: exit 101 after 264 s
+exit 101
