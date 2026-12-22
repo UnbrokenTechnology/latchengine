@@ -5,6 +5,7 @@ use super::fixed::{add, from_units, remainder, round_to_units, split, sub, to_f3
 use super::light_body::{is_light_for, Heavier, Light, Press};
 use super::link_groups::LinkGroups;
 use super::pair_push::{together, PairState, Side, Wish};
+use super::impact::Account;
 use super::record::{self, Mark};
 use super::relations::{reach, Relations};
 use super::wake::Wake;
@@ -94,9 +95,9 @@ pub(crate) fn solve(scene: Scene, config: &ResolverConfig) -> Solved {
     let mut marks: Vec<Mark> =
         if recorded { (0..bodies.len()).into_par_iter().map(|i| record::carried(i, scene)).collect() } else { vec![Mark::default(); bodies.len()] };
     if entries > 0 && impact_reach > 0 {
-        super::impact::seed(scene, &mut before, &mut marks, impact_reach, config.impact_lends);
+        super::impact::seed(scene, &mut before, &mut marks, impact_reach, Account::of(config));
     }
-    let owing = marks.par_iter().with_min_len(1024).any(|m| m.owed != [0; 3]);
+    let owing = marks.par_iter().with_min_len(1024).any(|m| m.owed != [0; 3] || m.held != [0; 3]);
     let mut presses_before = vec![Press::default(); entries];
     let mut presses = presses_before.clone();
     for pass in 0..passes {
@@ -407,7 +408,10 @@ impl Solved {
         let stored = total.map(split);
         let mark = &self.marks[i];
         let owed = mark.owed.map(|v| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
-        let record = if mark.behind == 0 { ImpactRecord::default() } else { ImpactRecord { behind: mark.behind, owed } };
+        // Held momentum that does not fit is dropped, never made up.
+        let held = mark.held.map(|v| v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
+        let budget = [mark.budget as u32, (mark.budget >> 32) as u32];
+        let record = if mark.behind == 0 { ImpactRecord::default() } else { ImpactRecord { behind: mark.behind, ahead: mark.ahead, owed, held, budget } };
         GrainMotion { pos, vel: stored.map(|s| s.0), rest, frac: stored.map(|s| s.1), record }
     }
 

@@ -10,14 +10,21 @@ pub struct ResolverConfig {
     /// Maximum number of neighbour steps from a strike for the initial
     /// impact estimate. Zero disables the estimate. All servers must agree.
     pub impact_reach: usize,
-    /// Order-free solver with impact records (`GrainMotion::record`): at the
+    /// Order-free solver with impact records (`GrainMotion::record`). At the
     /// edge of its reach an impact estimate counts the mass of the bodies
-    /// that push from outside it, and they pay the change of velocity back
-    /// in a later tick. Off (the default): only as far as the estimate
-    /// itself adds no kinetic energy to its bodies, so the energy never
-    /// rises. On: in full, so a push crosses a long row `impact_reach` bodies
-    /// a tick, and the row has too much energy and momentum until the far
-    /// pushers have paid (a few ticks). All servers must agree.
+    /// ahead of it, which earlier estimates recorded. What the bodies of the
+    /// estimate give up for them is held in the record of the body at the
+    /// edge and handed on `impact_reach` bodies a tick, so a slow push
+    /// crosses a row of any length. Held momentum is in no body's velocity:
+    /// the bodies never have more momentum or energy than without it. On by
+    /// default. All servers must agree.
+    pub impact_holds: bool,
+    /// The opposite account, off by default and NOT bounded (see "Lending"
+    /// in `docs/order-free-solver.md`): the estimate counts the mass of the
+    /// bodies that push from behind its edge, its bodies move at once, and
+    /// the pushers pay the change of velocity back in a later tick. If they
+    /// are gone by then, nobody pays. Overrides `impact_holds`. All servers
+    /// must agree.
     pub impact_lends: bool,
     /// A block is `2^block_shift` cells along each axis (cells are one
     /// diameter wide). 3 gives 8³ = 512 cells, about 600 packed grains.
@@ -50,6 +57,7 @@ impl Default for ResolverConfig {
         Self {
             iterations: 10,
             impact_reach: 16,
+            impact_holds: true,
             impact_lends: false,
             block_shift: 3,
             target_region_grains: 1_000,

@@ -33,6 +33,16 @@ pub(crate) struct Mark {
     pub group: u32,
     /// `owed` was worked out in that estimate: by the pushers outside it.
     pub fresh: bool,
+    /// `ImpactRecord::ahead`, `held` and `budget` as the tick will store them.
+    pub ahead: u32,
+    pub held: Fixed3,
+    pub budget: u64,
+    /// The mass `held` is for: the bodies this one pushes and what they
+    /// push; after an estimate, those of them outside it.
+    pub front: u64,
+    /// The speed of this body when what it holds was last written (1/256
+    /// units, per axis, never negative): `seen` shows no more of it.
+    pub pace: Fixed3,
 }
 
 /// `behind` is one of the bodies that push `ahead`, by their records: both
@@ -76,6 +86,9 @@ pub(crate) fn mass_of(body: &Body) -> u32 {
 /// * The mass behind is at most the body's own plus that of its pushers as
 ///   they are now, so a row that broke forgets the far part one body a tick.
 /// * What is owed is kept only while a pusher touches (nobody else can pay).
+/// * The mass ahead is that of the bodies it pushes now with what they
+///   push. What is held is for them; without any it is for the bodies
+///   around (`Mark::front` is 0), and ends when its energy is used up.
 /// * Asleep, immovable or faster than the margin in a tick (`is_calm`): none.
 ///   (`finish` stores none for a sleeper.)
 pub(crate) fn carried(i: usize, scene: Scene) -> Mark {
@@ -85,27 +98,55 @@ pub(crate) fn carried(i: usize, scene: Scene) -> Mark {
     if stored.behind == 0 || body.asleep || body.immovable || !is_calm(body, params.contact_margin) {
         return Mark::default();
     }
-    let (mut pushing, mut pushed, mut pushes) = (0u64, false, false);
+    let (mut pushing, mut pushed, mut ahead) = (0u64, false, None::<u64>);
     for &j in relations.of(i) {
         let other = &bodies[j as usize];
         if follows(other, body, params.contact_margin) {
             pushing += u64::from(other.motion.record.behind);
             pushed = true;
         } else if follows(body, other, params.contact_margin) {
-            pushes = true;
+            ahead = Some(ahead.unwrap_or(0) + ahead_of(other));
         }
     }
-    if !pushed && !pushes {
+    // What is held needs energy to give: without any it is dropped. That
+    // momentum is lost; none is ever made. With nobody left to push (the
+    // row broke, or a push from the other side turned it round) it is kept
+    // for the bodies around, with half the energy each tick it waits.
+    let budget = if ahead.is_some() { stored.energy() } else { stored.energy() / 2 };
+    let held = if budget > 0 { stored.held.map(i64::from) } else { [0; 3] };
+    if !pushed && ahead.is_none() && held == [0; 3] {
         return Mark::default();
     }
     let load = (u64::from(mass_of(body)) + pushing).min(u64::from(u32::MAX)) as u32;
+    let budget = if held == [0; 3] { 0 } else { budget };
     Mark {
         behind: stored.behind.min(load),
         owed: if pushed { stored.owed.map(i64::from) } else { [0; 3] },
         load,
         group: 0,
         fresh: false,
+        ahead: ahead.unwrap_or(0).min(u64::from(u32::MAX)) as u32,
+        front: ahead.unwrap_or(0),
+        pace: body.off.map(i64::abs),
+        held,
+        budget,
     }
+}
+
+/// A body's mass and that of the bodies it pushes, by its stored record.
+#[inline]
+pub(crate) fn ahead_of(body: &Body) -> u64 {
+    u64::from(mass_of(body)) + u64::from(body.motion.record.ahead)
+}
+
+/// The same from the records of the bodies it pushes now, which is what
+/// `carried` makes of its record in this tick. The body at the edge of the
+/// last estimate stored what its neighbour knew a tick before; the
+/// neighbour's own record is newer.
+pub(crate) fn pushed_by(j: usize, scene: Scene) -> u64 {
+    let Scene { bodies, relations, params, .. } = scene;
+    let ahead = relations.of(j).iter().map(|&x| &bodies[x as usize]).filter(|x| follows(&bodies[j], x, params.contact_margin)).map(ahead_of);
+    u64::from(mass_of(&bodies[j])) + ahead.sum::<u64>().min(u64::from(u32::MAX))
 }
 
 /// What to add to `other`'s momentum as body `me` sees it (and to `me`'s as
@@ -117,10 +158,30 @@ pub(crate) fn carried(i: usize, scene: Scene) -> Mark {
 #[inline]
 pub(crate) fn seen(me: usize, other: usize, marks: &[Mark], bodies: &[Body], margin: i32) -> Fixed3 {
     let (mine, theirs) = (&marks[me], &marks[other]);
+    let together = mine.group != 0 && mine.group == theirs.group;
+    // The mirror with a push that is held: a body this one holds momentum
+    // for is seen as if it had received its part. An estimate has handed
+    // their part to the bodies it took in.
+    // Never more than the speed of the body that holds (and 2.5 units, as
+    // in the estimate): a push makes nothing faster than what pushes, and
+    // the masses in the records can be wrong when pushes meet. Without
+    // this bound two pushes meeting head-on made the passes throw a light
+    // body off at 45 times the speed of the strikers.
+    let part = |m: &Mark, _holder: &Body| {
+        [0, 1, 2].map(|k| {
+            let most = i128::from(m.pace[k]) + 640;
+            if m.front == 0 { 0 } else { (i128::from(m.held[k]) / i128::from(m.front)).clamp(-most, most) as i64 }
+        })
+    };
+    if mine.held != [0; 3] && !(mine.fresh && together) && follows(&bodies[me], &bodies[other], margin) {
+        return part(mine, &bodies[me]);
+    }
+    if theirs.held != [0; 3] && !(theirs.fresh && together) && follows(&bodies[other], &bodies[me], margin) {
+        return part(theirs, &bodies[other]).map(|v| -v);
+    }
     if mine.owed == [0; 3] && theirs.owed == [0; 3] {
         return [0; 3];
     }
-    let together = mine.group != 0 && mine.group == theirs.group;
     if mine.owed != [0; 3] && !(mine.fresh && together) && follows(&bodies[other], &bodies[me], margin) {
         mine.owed
     } else if theirs.owed != [0; 3] && !(theirs.fresh && together) && follows(&bodies[me], &bodies[other], margin) {
@@ -161,7 +222,7 @@ mod tests {
     }
 
     fn body(key: u64, x: i32, behind: u32, rest: u16) -> Body {
-        let motion = GrainMotion { pos: [x, 0, 0], rest, record: ImpactRecord { behind, owed: [0; 3] }, ..GrainMotion::default() };
+        let motion = GrainMotion { pos: [x, 0, 0], rest, record: ImpactRecord { behind, ..ImpactRecord::NONE }, ..GrainMotion::default() };
         Body::new(key, motion, SphereBody { diameter: 2_000, mass: 1 }, false, &params())
     }
 

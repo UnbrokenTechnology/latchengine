@@ -38,11 +38,33 @@ pub struct ImpactRecord {
     /// behind it in the last impact estimate it was part of. A touching
     /// neighbour with a smaller value is one of those that push it.
     pub behind: u32,
-    /// A change of velocity (1/256 units per tick) that the bodies pushing
-    /// this one have not taken yet: the estimate let this body pass on a
-    /// push as if their mass were its own, and they pay it back when an
-    /// estimate reaches them.
+    /// Mass of the bodies this one pushes, itself left out: those ahead of
+    /// it in the last impact estimate, and what they push in turn.
+    pub ahead: u32,
+    /// `ResolverConfig::impact_lends` only. A change of velocity (1/256
+    /// units per tick) that the bodies pushing this one have not taken yet:
+    /// the estimate let this body pass on a push as if their mass were its
+    /// own, and they pay it back when an estimate reaches them.
     pub owed: [i32; 3],
+    /// `ResolverConfig::impact_holds` only. Momentum (mass times 1/256 units
+    /// per tick) that the bodies behind have given up already and the bodies
+    /// ahead have not received yet. It is in no body's velocity while it is
+    /// here.
+    pub held: [i32; 3],
+    /// The kinetic energy (mass times squared velocity in 1/256 units, low
+    /// and high half of a `u64`) that `held` may give to the bodies ahead:
+    /// what the bodies behind lost when they gave it up.
+    pub budget: [u32; 2],
+}
+
+impl ImpactRecord {
+    /// No record.
+    pub const NONE: Self = Self { behind: 0, ahead: 0, owed: [0; 3], held: [0; 3], budget: [0; 2] };
+
+    /// `budget` as one number.
+    pub fn energy(&self) -> u64 {
+        u64::from(self.budget[0]) | u64::from(self.budget[1]) << 32
+    }
 }
 
 impl GrainMotion {

@@ -40,7 +40,7 @@ impl Pos {
 }
 
 impl Vel {
-    pub const ZERO: Self = Self { x: 0, y: 0, z: 0, rest: 0, frac: [0; 3], spare: 0, record: ImpactRecord { behind: 0, owed: [0; 3] } };
+    pub const ZERO: Self = Self { x: 0, y: 0, z: 0, rest: 0, frac: [0; 3], spare: 0, record: ImpactRecord::NONE };
 }
 
 pub struct Sand;
