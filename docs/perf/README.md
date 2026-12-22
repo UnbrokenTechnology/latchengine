@@ -15,7 +15,11 @@ cargo run --release -p latch_core --example physics_bench -- rollback
 docs/perf/run-series.sh
 # the tables
 python3 docs/perf/tools/summarize.py docs/perf/data > docs/perf/RESULTS.md
+# before/after of a change, from curve logs taken in turn
+python3 docs/perf/tools/compare.py BEFORE1.log,BEFORE2.log AFTER1.log,AFTER2.log
 ```
+
+A finished item of the plan adds a folder `data/<date>-<item>/` with its logs and a `section.md`, which `summarize.py` puts at the end of RESULTS.md.
 
 Options, all modes: `--scenes pile,mixed,slide,logs,sparse,strewn`, `--sizes 100,1000,5000,20000,100000`, `--threads 1,0` (0 = every logical core), `--ticks 50`, `--repeats 3`, `--solvers order_free,default`, `--order shuffled|spatial`, `--iterations 10`, `--reach 16`.
 

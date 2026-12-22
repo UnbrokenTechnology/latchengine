@@ -121,3 +121,28 @@ Branch `karen/perf-pass-kernel`, on `karen/fixed-point-solvers` (PR #100, `fcde1
 **Found on the way, not changed:** when *nothing* moves, a sleeper lying deeper in a still immovable body than the rest allowance stays asleep (today's shortcut); as soon as any body anywhere moves, `find_woken` wakes it. That jump exists on the base commit; I kept it bit for bit (test `a_sleeper_pressed_into_a_still_immovable_wakes_only_if_something_moves`). Making it local would change results.
 
 **Dead ends:** (a) an active set by distance from awake bodies: in `strewn` everything is within a few diameters of something awake, nothing is saved. (b) Following connected groups of sleepers, or a fixed `copy_hops` (59) steps: takes in whole piles. (c) A wider first guess for fast bodies ("a hard hit travels through several sleepers in one tick"): it does not; a sleeper skips whatever began the tick still, so a strike travels one body per tick outside the impact estimate. Removed.
+
+### 2026-12-22, item 2 (C, sleeping bodies), Karen job 9925: the numbers
+
+Commit `d7dd51e` against `fc34c77`, Kevin, the two builds in turn in one night (base three times, change twice); `quiet_ms`, the fastest run of each. Commands, all rows (seven cases at 1,000 and 20,000 bodies, the sleeping scenes up to 100,000) and the spread between the runs: RESULTS.md, "Item C"; raw lines and the script in `data/2026-12-22-sleeping-bodies/`.
+
+| 20,000 bodies | 1 thread, before | after | 24 threads, before | after |
+|---|---:|---:|---:|---:|
+| pile_asleep | 28.5 | 1.89 | 6.93 | 2.20 |
+| strewn (93% asleep) | 11.9 | 2.86 | 5.73 | 3.07 |
+| sparse (2% asleep) | 10.4 | 10.6 | 5.13 | 5.47 |
+| pile_awake | 156 | 158 | 15.7 | 15.7 |
+| mixed | 249 | 256 | 32.1 | 31.7 |
+| slide | 219 | 214 | 26.8 | 26.9 |
+| logs | 83.8 | 84.3 | 67.8 | 69.3 |
+
+- **Hash:** unchanged in all 68 cases, on 1 and 24 threads (the `Same bits` column). Nothing here changes results, so no recorded-games run for a changed result was needed; the base's hashes were the same on both CPU types and these are the base's hashes. Not run on the Mac by me (builds belong on Kevin).
+- The scenes without sleepers differ by less than the spread between two runs of the same build (other jobs were building on Kevin): no change claimed there, in either direction.
+- A world where nothing moves at all (pile_asleep at 1,000): 0.144 to 0.016 ms on one thread, 0.310 to 0.016 on 24. That is the copy out of the world and back.
+- **Bodies that fit a budget, sleeping scenes** (1 thread / 24 threads): pile_asleep in 16 ms 12,000 / 49,000 before, over 100,000 after; in 4 ms 3,500 / 11,000 to 38,000 / 35,000; in 1 ms 1,600 / 1,600 to 10,000 / 7,700. strewn in 16 ms 26,000 / 62,000 to over 100,000; in 4 ms 8,200 / 13,000 to 29,000 / 28,000; in 1 ms 2,400 / 2,000 to 9,500 / 7,600.
+- **What is left of a sleeping world's tick** at 20,000 bodies (2 to 3 ms, the same on 1 and 24 threads, so all of it runs on one thread): copying every body out of the world 0.7 to 1.0 ms (item D), choosing the active set 0.7 to 0.9 ms (a grid over the still bodies built anew each tick, 40 ns a body), pair search and solve of the few bodies near a mover 0.4 to 0.9 ms together. Next steps for this item, not done: keep the still bodies' grid from tick to tick (they do not move) or build it on all threads; do not copy sleeping bodies out of the world at all (needs D's kept buffers and a mark per archetype that nothing was written).
+- `sparse` gains nothing: 2% of it sleeps, and below one still body in eight the active set is not tried (`Tuning::worth`), so an awake world pays one count over the bodies and nothing else. The threshold is a guess, not tuned: between 2% and 93% asleep I have no scene.
+- **`same_bits_guard` refuses floating point in a new simulation file.** My first version measured distances in `f64` (only to choose a superset, never a result); the guard test failed in the workspace run. The nearness test is now whole numbers (`i128`). The numbers above are of that version.
+- **A measuring trap, for everyone who benchmarks two source trees in one `kevin_build` run:** cargo names the build files of two checkouts of the same workspace alike, and `kevin_build` sets `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR` to one cache folder. Building the base from a copy inside the worktree with only `--manifest-path` (or `--target-dir`) made cargo call the second tree "fresh" and run the first tree's program: "after" was the base, to the last allocation count. Set both variables to a folder of its own for the second tree (`ab.sh` does). The sign to look for: `alloc_kb_per_tick` and `allocs_per_tick` on one thread equal to the decimal.
+- Also: a `kevin_build` client that is killed while it waits for a slot keeps the worktree's lock on Kevin until its wait would have ended (up to `--wait` seconds); every new run from that worktree gets exit 75 at once until then.
+- Workspace tests on Kevin at `d7dd51e`: `cargo test --workspace --lib --bins --tests --no-fail-fast`, 80 test programs, 382 passed, 0 failed, 33 ignored. `cargo clippy --workspace --lib --bins --tests`: no warning in a file this item touches (89 warning lines in all, none new).
