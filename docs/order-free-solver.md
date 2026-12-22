@@ -18,7 +18,7 @@ After estimating impact impulses, each tick makes a fixed number of ordinary pas
 |---|---|
 | A pass reads only the previous pass | No visiting order exists that could matter, and a push travels exactly one neighbour per pass |
 | Both sides compute a relation the same way and get opposite pushes | Any server may solve it |
-| Pushes are added as integers (1/256 unit) | Integer sums do not depend on order, float sums do |
+| Everything is computed in whole numbers (lengths in 1/256 unit) | Integer sums do not depend on order, float sums do |
 | Ties go by `Key` | Storage rows differ between servers |
 | Which bodies may touch is decided from the state at the start of the tick | Every server that has both bodies agrees |
 | The "is it at rest" and "does it wake a sleeper" checks read the pass before the last | Otherwise influence would travel one neighbour farther than the passes |
@@ -26,7 +26,7 @@ After estimating impact impulses, each tick makes a fixed number of ordinary pas
 
 A body pushed by several others at once would overshoot if each push acted alone, so each relation corrects only its part (mass splitting, Tonge et al. 2012). The number of pushes is taken from the passes before.
 
-The arithmetic of one ordinary push is `f32` with only `+ - * /` and `sqrt`, which IEEE 754 defines exactly, and is rounded to fixed point before anything is added.
+All arithmetic is fixed point ([same-bits.md](same-bits.md)). Rounding is to the nearest value with halves away from zero, so both sides of a relation round to opposite pushes. A sphere's diameter and the contact margin together are at most 40 m (`SphereParams::LARGEST`); beyond that the resolver returns an error.
 
 ## Places and momentum
 
@@ -83,7 +83,7 @@ The first edge uses the swept contact at the time of the first hit. Each further
 
 A light body with a heavier neighbour and either a comparable neighbour or a sleeping state calls for a joint estimate. Other contacts keep their ordinary starting state. The estimate uses the same rule in piles, on the floor and in flight.
 
-For each such group, sort bodies and contact pairs by key. Minimize kinetic energy over nonnegative normal impulses using projected conjugate gradients in `f64`. A direction changes both velocities by opposite impulses divided by the true masses. Stop a step at the first impulse that would turn negative and restart there. Each step costs linear time in the bodies and contacts, with at most 128 steps. A touching wall has zero inverse mass. The solver gives each body its estimated velocity, wakes sleepers whose velocity changes and advances from first touch for a common time limited by half the search margin. If rounding the estimate to stored whole velocities would increase total kinetic energy, truncate the estimate toward zero first. This can cost momentum as a heavy body picks up successive neighbours. Round to 1/256 unit and run all the usual passes, including friction, links and sleep checks.
+For each such group, sort bodies and contact pairs by key. Minimize kinetic energy over nonnegative normal impulses using projected conjugate gradients in whole numbers. A direction changes both velocities by opposite impulses divided by the true masses. Stop a step at the first impulse that would turn negative and restart there. Each step costs linear time in the bodies and contacts, with at most 128 steps. A touching wall has zero inverse mass. The solver gives each body its estimated velocity, wakes sleepers whose velocity changes and advances from first touch for a common time limited by half the search margin. If rounding the estimate to stored whole velocities would increase total kinetic energy, truncate the estimate toward zero first. This can cost momentum as a heavy body picks up successive neighbours. Round to 1/256 unit and run all the usual passes, including friction, links and sleep checks.
 
 A later push can put two bodies on crossing paths, particularly on the tick after a bend. A correction across a path runs out of room at half the margin per body. When predicted penetration along the normal exceeds the combined margin, the placement solve shortens the path instead. For first touch at t and error e, keep t + (1 − t) × margin / (2e) of the travel. At equal fractions on both paths the remaining normal error is half a margin. Use the earliest such limit over all neighbours and repeat on subsequent passes, leaving the final one for ordinary correction and friction. The shortened segment stays inside the swept envelope. Different neighbours may set different limits, so this is not a guarantee against crossing. Momentum still gets the ordinary paired impulses.
 

@@ -87,7 +87,7 @@ The tree indexes world bounds of boxes. A tick checks the current column identit
 
 For each sweep, work in box coordinates. Between consecutive face crossings along the capsule spine, squared distance to the box is quadratic. Minimize each interval and subtract the radius. When the spine intersects the box, use the shallowest separating plane of the box extended along the spine. Sweeping advances only as far as a supporting plane allows. The rounded contact at a flush join becomes tangent to travel. A touching plane that the body moves along or away from cannot block it. Each slide tests the remaining path again.
 
-Calculations use binary64 and round the result back to integer positions and velocities. Ground tolerates one position unit of rounding. A sweep has 48 advances and a tick has 12 slide attempts. At the cap the solver may stop short. Avoid spawning bodies wedged between surfaces with insufficient room. There may be no valid recovery.
+Calculations use whole numbers: places in 2^24ths of a unit, directions and moments in 2^60ths ([same-bits.md](same-bits.md)). The result is rounded to integer positions and velocities. `normal` is in billionths (`level::NORMAL`). Ground tolerates one position unit of rounding. A sweep has 48 advances and a tick has 12 slide attempts. At the cap the solver may stop short. Avoid spawning bodies wedged between surfaces with insufficient room. There may be no valid recovery.
 
 ## Replay and servers
 
