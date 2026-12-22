@@ -11,7 +11,7 @@ use crate::collision::region_solve::contact_model;
 use crate::collision::rest_state::next_rest;
 use crate::collision::sphere_kernel::ContactModel;
 use crate::collision::{GrainMotion, SphereParams};
-use crate::fixed::{add, along, dot, from_units, length, offset, part, ratio, round_to_units, scale, sub, Fixed3, ONE, UNIT};
+use crate::fixed::{add, along, dot, from_units, length, offset, part, ratio, round_to_units, scale, sub, within_push, Fixed3, ONE, UNIT};
 use rayon::prelude::*;
 
 /// How many relations are assumed to push a body in the first pass, when
@@ -294,7 +294,7 @@ fn confine(body: &Body, state: PassState, params: &SphereParams, model: &Contact
     let shift = inside_walls(body, keep_in_envelope(state.shift, [0; 3], envelope));
     let end = inside_walls(body, keep_in_envelope(state.end, from_units(body.disp), envelope));
     // Walls stop the momentum too; the envelope does not.
-    let stop = |off: Fixed3| sub(inside_walls(body, add(shift, off)), shift);
+    let stop = |off: Fixed3| sub(inside_walls(body, add(shift, within_push(off))), shift);
     let own = stop(sub(state.off, state.pressed));
     let off = stop(add(own, state.pressed));
     let half_fall = -along(from_units(params.gravity.map(i32::from)), model.up) / 2;

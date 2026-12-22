@@ -23,3 +23,15 @@ pub struct SphereParams {
     /// When grains fall asleep and wake.
     pub sleep: SleepParams,
 }
+
+impl SphereParams {
+    /// Most that a sphere's diameter and [`contact_margin`](Self::contact_margin)
+    /// may add up to: 40 m. Beyond it, squares of distances between two
+    /// neighbours could leave the range of `crate::fixed`.
+    pub const LARGEST: i32 = 4_000_000;
+
+    /// Can the solvers work with spheres this big?
+    pub(super) fn can_hold(&self, diameter: i32) -> bool {
+        diameter > 0 && diameter.saturating_add(self.contact_margin.max(0)) <= Self::LARGEST
+    }
+}

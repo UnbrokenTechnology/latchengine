@@ -3,7 +3,7 @@
 //! momentum twice. The partition lasts only for this initial estimate.
 
 use super::body::Body;
-use crate::fine::{along as fine_along, fine, length as fine_length, quotient, to_fixed, Fine3, FINE, FINE_BITS};
+use crate::fine::{along as fine_along, fine, length as fine_length, product, quotient, to_fixed, Fine3, FINE, FINE_BITS};
 use super::light_body::is_light_for;
 use super::relations::reach;
 use super::solver::{PassState, Scene};
@@ -367,6 +367,11 @@ const INVERSE_BITS: u32 = 50;
 const CHANGE_BITS: u32 = 48;
 /// Fractional bits of the step along a direction.
 const STEP_BITS: u32 = 40;
+/// Bits of a direction's largest part. With very unequal masses directions
+/// can grow from step to step; longer ones are scaled down before use.
+const DIRECTION_BITS: u32 = 48;
+/// A direction with more bits than this starts again from the gradient.
+const MOST_DIRECTION_BITS: u32 = 90;
 
 /// Squared speed, in 2^48ths, of an error too small to matter: 1/65,536 of a
 /// unit per tick.
@@ -402,15 +407,25 @@ fn project(contacts: &[Contact], inverse: &[i64], initial: &[Fine3]) -> Vec<Fine
         let mut limit = i128::MAX;
         let mut slope = 0;
         delta.fill([0; 3]);
-        for (((c, d), &r), &p) in contacts.iter().zip(&mut direction).zip(&residual).zip(&impulse) {
-            *d = r + ((beta * *d) >> UNIT_BITS);
-            if *d < 0 {
+        for (d, &r) in direction.iter_mut().zip(&residual) {
+            *d = r.saturating_add(product(beta, *d, UNIT_BITS));
+        }
+        let bits_of = |direction: &[i128]| 128 - direction.iter().fold(0, |all, d| all | d.unsigned_abs()).leading_zeros();
+        let mut bits = bits_of(&direction);
+        if bits > MOST_DIRECTION_BITS {
+            direction.copy_from_slice(&residual);
+            bits = bits_of(&direction);
+        }
+        let scale = bits.saturating_sub(DIRECTION_BITS);
+        for ((c, d), &p) in contacts.iter().zip(&direction).zip(&impulse) {
+            let d = d >> scale;
+            if d < 0 {
                 // Rounded up, so that what limits the step ends at zero.
-                limit = limit.min(quotient(p, -*d, STEP_BITS) + 1);
+                limit = limit.min(quotient(p, -d, STEP_BITS) + 1);
             }
-            slope -= i128::from(fine_along(c.normal, sub(v[c.a], v[c.b]))) * *d;
+            slope -= i128::from(fine_along(c.normal, sub(v[c.a], v[c.b]))) * d;
             for (body, sign) in [(c.a, 1), (c.b, -1)] {
-                let push = (*d * i128::from(sign * inverse[body])) >> (INVERSE_BITS + FINE_BITS - CHANGE_BITS);
+                let push = (d * i128::from(sign * inverse[body])) >> (INVERSE_BITS + FINE_BITS - CHANGE_BITS);
                 for k in 0..3 {
                     delta[body][k] += (push * i128::from(c.normal[k])) >> UNIT_BITS;
                 }
@@ -422,7 +437,7 @@ fn project(contacts: &[Contact], inverse: &[i64], initial: &[Fine3]) -> Vec<Fine
             .map(|(c, d)| {
                 let apart = [0, 1, 2].map(|k| delta[c.a][k] - delta[c.b][k]);
                 let speed: i128 = (0..3).map(|k| apart[k] * i128::from(c.normal[k])).sum();
-                (speed >> UNIT_BITS) * d
+                (speed >> UNIT_BITS) * (d >> scale)
             })
             .sum();
         if curvature <= 0 || slope <= 0 {
@@ -432,7 +447,7 @@ fn project(contacts: &[Contact], inverse: &[i64], initial: &[Fine3]) -> Vec<Fine
         let step = quotient(slope, curvature, STEP_BITS + CHANGE_BITS - FINE_BITS).min(limit);
         previous_norm = if step == limit { 0 } else { norm };
         for (p, d) in impulse.iter_mut().zip(&direction) {
-            *p = (*p + ((step * d) >> STEP_BITS)).max(0);
+            *p = (*p + product(step, d >> scale, STEP_BITS)).max(0);
         }
         for (value, change) in v.iter_mut().zip(&delta) {
             for k in 0..3 {
@@ -441,4 +456,51 @@ fn project(contacts: &[Contact], inverse: &[i64], initial: &[Fine3]) -> Vec<Fine
         }
     }
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Any masses, at the highest speeds, in rows and in rings: the numbers
+    /// fit (tests check for overflow), momentum stays, and energy does not
+    /// rise.
+    #[test]
+    fn any_mix_of_masses_fits() {
+        let mut state = 5u64;
+        let mut next = |bound: u64| {
+            state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (state >> 33) % bound
+        };
+        for _ in 0..3_000 {
+            let count = 2 + next(24) as usize;
+            let masses: Vec<i128> = (0..count).map(|_| (1i128 << next(32)) + next(1_000) as i128).collect();
+            let lightest = *masses.iter().min().unwrap();
+            let inverse: Vec<i64> = masses.iter().map(|m| ((lightest << INVERSE_BITS) / m) as i64).collect();
+            let speed = [1, 300, 32_768][next(3) as usize];
+            let velocity: Vec<Fine3> = (0..count).map(|_| [0; 3].map(|_: i64| (next(2 * speed + 1) as i64 - speed as i64) * FINE)).collect();
+            let mut contacts = Vec::new();
+            for a in 0..count {
+                for b in a + 1..count {
+                    if b == a + 1 || next(6) == 0 {
+                        let n = [0; 3].map(|_: i64| next(2_001) as i64 - 1_000);
+                        contacts.extend(unit(n).map(|normal| Contact { a, b, normal }));
+                    }
+                }
+            }
+            let solved = project(&contacts, &inverse, &velocity);
+            // Compared in floating point, as a check from outside.
+            let sums = |v: &[Fine3]| {
+                let of = |k: usize| v.iter().zip(&masses).map(|(v, &m)| m as f64 * v[k] as f64 / FINE as f64).sum::<f64>();
+                let energy = v.iter().zip(&masses).map(|(v, &m)| m as f64 * v.iter().map(|&c| (c as f64 / FINE as f64).powi(2)).sum::<f64>()).sum::<f64>();
+                ([of(0), of(1), of(2)], energy)
+            };
+            let ((p0, e0), (p1, e1)) = (sums(&velocity), sums(&solved));
+            let most = masses.iter().sum::<i128>() as f64 * speed as f64;
+            for k in 0..3 {
+                assert!((p0[k] - p1[k]).abs() < 1e-5 * most, "momentum {p0:?} became {p1:?}: {masses:?}");
+            }
+            assert!(e1 <= e0 * (1.0 + 1e-6) + 1e-3 * most, "energy {e0} became {e1}: {masses:?}");
+        }
+    }
 }

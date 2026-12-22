@@ -64,6 +64,17 @@ pub(crate) fn offset(a: [i32; 3], b: [i32; 3]) -> Fixed3 {
     [0, 1, 2].map(|k| (i64::from(a[k]) - i64::from(b[k])) << LENGTH_BITS)
 }
 
+/// The farthest a push may move a body in one tick, 10 m on each axis: 32
+/// times what the greatest speed covers. A body squeezed between two that
+/// nearly face each other could be sent any distance, whose square would not
+/// fit.
+pub(crate) const FARTHEST_PUSH: i64 = ONE << 20;
+
+#[inline]
+pub(crate) fn within_push(v: Fixed3) -> Fixed3 {
+    v.map(|c| c.clamp(-FARTHEST_PUSH, FARTHEST_PUSH))
+}
+
 /// Exact dot product; of two lengths it is in 1/65,536 square units.
 #[inline]
 pub(crate) fn dot(a: Fixed3, b: Fixed3) -> i64 {

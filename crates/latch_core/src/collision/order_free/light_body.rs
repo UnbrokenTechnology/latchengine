@@ -19,7 +19,7 @@ use super::pair_push::{PairState, PUSH_BITS};
 use super::solver::PassState;
 use crate::collision::sphere_kernel::ContactModel;
 use crate::collision::sweep_toi::first_touch;
-use crate::fixed::{add, round_shift_wide, sub, Fixed3, LENGTH_BITS, UNIT, UNIT_BITS};
+use crate::fixed::{add, round_shift_wide, sub, Fixed3, FARTHEST_PUSH, LENGTH_BITS, UNIT, UNIT_BITS};
 
 /// From this mass ratio on the lighter body of a pair works out the push.
 /// Nearer to 1, solving the pair alone does well.
@@ -28,6 +28,9 @@ const MUCH_HEAVIER: i64 = 2;
 /// A light body finds contacts it runs into only because others push it in
 /// up to this many rounds; the next pass finds the rest.
 const CONTACT_ROUNDS: usize = 4;
+
+/// [`FARTHEST_PUSH`] as a `fine` length.
+const FARTHEST: i64 = FARTHEST_PUSH << (FINE_BITS - LENGTH_BITS);
 
 pub(crate) fn is_light_for(light: &Body, heavy: &Body) -> bool {
     heavy.mass >= light.mass * MUCH_HEAVIER
@@ -116,7 +119,7 @@ impl Light<'_> {
             if round > 0 && planes.len() == known {
                 break;
             }
-            x = balance(free, x, planes);
+            x = balance(free, x, planes).map(|c| c.clamp(-FARTHEST, FARTHEST));
         }
         for (h, at) in heavier.iter().zip(pushing.iter().copied()) {
             let (normal, far) = match at {

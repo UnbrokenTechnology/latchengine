@@ -1,10 +1,11 @@
 //! Maths that gives the same bits on every CPU and operating system.
 //!
-//! Simulation code may use integers, and of floating point only what IEEE 754
-//! defines exactly: `+ - * /`, `sqrt`, rounding, comparing and converting.
-//! `sin`, `exp`, `powi` and the like come from the platform's library and
-//! differ in the last bit between systems (`tests/same_bits_guard.rs` refuses
-//! them; the recordings in `latch_net/tests/golden` are the proof).
+//! A step uses whole numbers only. Metres and degrees are converted when
+//! something is created, with what IEEE 754 defines exactly: `+ - * /`,
+//! `sqrt`, rounding, comparing and converting. `sin`, `exp`, `powi` and the
+//! like come from the platform's library and differ in the last bit between
+//! systems (`tests/same_bits_guard.rs` refuses them; the recordings in
+//! `latch_net/tests/golden` are the proof).
 
 pub use glam::*;
 

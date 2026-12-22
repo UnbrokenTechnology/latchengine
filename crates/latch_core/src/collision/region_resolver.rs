@@ -114,7 +114,7 @@ impl RegionResolver {
     /// solver orders ties by Key, then entity id (also the fallback when
     /// no Key exists). Use stable keys to replay across spawn orders.
     pub fn run<G: GrainComponents>(&mut self, world: &mut World) -> Result<ResolverStats, ResolverError> {
-        if self.params.diameter <= 0 {
+        if !self.params.can_hold(self.params.diameter) {
             return Err(ResolverError::BadDiameter(self.params.diameter));
         }
         if self.config.order_free {
@@ -138,7 +138,7 @@ impl RegionResolver {
     /// `world` ends up with the same bits as if one server held everything.
     /// Needs `ResolverConfig::order_free`.
     pub fn run_with_copies<G: GrainComponents>(&mut self, world: &mut World, copies: &World) -> Result<ResolverStats, ResolverError> {
-        if self.params.diameter <= 0 {
+        if !self.params.can_hold(self.params.diameter) {
             return Err(ResolverError::BadDiameter(self.params.diameter));
         }
         if !self.config.order_free {
