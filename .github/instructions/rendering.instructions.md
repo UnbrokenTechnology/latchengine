@@ -12,7 +12,7 @@ Single authoring surface → runtime strategy selection based on capability prob
 
 Always target 60+ FPS (higher is fine, but never lower).
 
-Because we have an always-on server (see [networking instructions](networking.instructions.md)), we automatically decouple simulation from rendering. Simulation should never be blocked by rendering, and rendering should never cause simulation to drop below 50 Ticks-Per-Second (TPS).
+Because we have an always-on server (see [networking instructions](networking.instructions.md)), we automatically decouple simulation from rendering. Simulation should never be blocked by rendering, and rendering should never make the simulation miss its fixed 16 ms tick (62.5 ticks per second).
 
 ## Architecture
 
@@ -44,6 +44,11 @@ On startup:
 | Skinning | GPU matrices | CPU skinning + upload |
 | Shadows | Depth map | Projected blob/static texture |
 | Particles | GPU compute/VBO | CPU batches |
+| sRGB textures | Hardware sRGB | Linear + manual gamma |
+| Derivatives | `dFdx`/`dFdy` | Finite differences |
+| Texture arrays | Hardware arrays | Atlases |
+| Reflections | Static cubemap | Screen-quad fake |
+| Visibility | Frustum (always) + occlusion queries | Frustum + PVS for static geometry |
 
 It's not important that the fallback matches the GPU output pixel-for-pixel, just that it looks visually similar.
 
@@ -119,6 +124,8 @@ Logarithmic reallocations, amortized O(1) like Vec.
 - Features such as reflections, water surfaces and light rays are easy to implement in a way that does not harm performance.
 - If the engine has solved shadows, a developer turns them on without worrying about how they work.
 - No per-feature design yet; no promise of which tier gets which technique.
+- Built (wgpu 3D scene): sun, sky, ambient, shadows and distance fog on by default; frustum culling. Not built: transparency.
+- Ideas not decided: a library of checkbox effects (alpha fog, volumetric clouds, water, smoke, fur and grass), pre-compiled shaders for sub-second loading, viewports (render to a virtual screen shown anywhere). Whether "no custom shaders" means no shader language at all or an engine-owned one is open. See [`docs/design-status.md`](../../docs/design-status.md#rendering-effects).
 
 ## Effect IR (Future)
 
