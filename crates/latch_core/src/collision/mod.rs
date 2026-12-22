@@ -71,6 +71,8 @@ pub use distance_link::{DistanceLink, DISTANCE_LINK_COMPONENT_ID};
 pub use grain_components::GrainComponents;
 pub use grain_motion::GrainMotion;
 pub use locked_cluster::LockedCluster;
+#[cfg(feature = "tick_profile")]
+pub use order_free::profile as tick_profile;
 pub use penetration::measure_penetration;
 pub use penetration_report::PenetrationReport;
 pub use region_resolver::RegionResolver;
