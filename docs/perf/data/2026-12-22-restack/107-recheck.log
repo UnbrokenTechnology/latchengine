@@ -1,0 +1,36 @@
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 50 x repeats 9
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# slide 1000: built in 1 ms, warmed 100 ticks in 701 ms
+CURVE,slide,1000,order_free,24,Shuffled,10,16,0,3604,0,242,7.2211,8.5725,15.0390,10.4497,5.5718,46.9,537.1,1342,7e752173a4a8a774
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 30 x repeats 3
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# pile 50000: built in 1 ms, warmed 335 ticks in 7215 ms
+CURVE,pile_asleep,50000,order_free,24,Shuffled,10,16,0,1311,49983,0,4.6717,5.4399,6.4366,4.9925,4.5407,15.7,827.3,708,2f56c7bc029dd6a7
+CURVE,pile_awake,50000,order_free,24,Shuffled,10,16,0,243021,0,21,22.5656,25.5180,27.6307,22.7899,22.1333,7.3,17116.2,6912,9c0aaa3b1556117e
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 50 x repeats 9
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# slide 1000: built in 1 ms, warmed 100 ticks in 646 ms
+CURVE,slide,1000,order_free,24,Shuffled,10,16,0,3604,0,242,6.5860,8.4095,14.7636,8.5733,5.4126,49.5,537.1,1342,7e752173a4a8a774
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 30 x repeats 3
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# pile 50000: built in 1 ms, warmed 335 ticks in 8134 ms
+CURVE,pile_asleep,50000,order_free,24,Shuffled,10,16,0,1311,49983,0,4.6793,5.5178,5.8224,5.2996,4.3982,15.2,827.3,708,2f56c7bc029dd6a7
+CURVE,pile_awake,50000,order_free,24,Shuffled,10,16,0,243021,0,21,22.9006,25.3330,28.7938,23.3282,22.4427,7.7,17116.2,6915,9c0aaa3b1556117e
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 50 x repeats 9
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# slide 1000: built in 1 ms, warmed 100 ticks in 685 ms
+CURVE,slide,1000,order_free,24,Shuffled,10,16,0,3604,0,242,7.5787,8.7511,15.1574,9.3656,5.6033,52.9,537.1,1342,7e752173a4a8a774
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 30 x repeats 3
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# pile 50000: built in 1 ms, warmed 335 ticks in 7208 ms
+CURVE,pile_asleep,50000,order_free,24,Shuffled,10,16,0,1311,49983,0,4.9293,5.5129,5.9227,5.0560,4.6907,10.8,827.3,708,2f56c7bc029dd6a7
+CURVE,pile_awake,50000,order_free,24,Shuffled,10,16,0,243021,0,21,23.8517,26.8281,29.4478,25.1119,23.1313,8.0,17116.2,6914,9c0aaa3b1556117e
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 50 x repeats 9
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# slide 1000: built in 1 ms, warmed 100 ticks in 665 ms
+CURVE,slide,1000,order_free,24,Shuffled,10,16,0,3604,0,242,7.5127,8.6800,15.6108,8.6207,5.5310,54.4,537.1,1342,7e752173a4a8a774
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 30 x repeats 3
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# pile 50000: built in 1 ms, warmed 335 ticks in 7221 ms
+CURVE,pile_asleep,50000,order_free,24,Shuffled,10,16,0,1311,49983,0,4.8210,5.6549,5.9426,5.5084,4.5998,13.2,827.3,708,2f56c7bc029dd6a7
+CURVE,pile_awake,50000,order_free,24,Shuffled,10,16,0,243021,0,21,23.9092,26.4836,70.9527,26.0624,23.3089,8.4,17116.2,6911,9c0aaa3b1556117e

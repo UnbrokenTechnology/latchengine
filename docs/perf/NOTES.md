@@ -18,21 +18,10 @@ Status: `open` (nobody), `claimed`, `in review`, `merged`, `dropped`. The letter
 
 | Item | Owns these files | Status | Branch | Who | Since |
 |---|---|---|---|---|---|
-| A pair search, S spatial row order | `collision/order_free/relations.rs`, the copy-out order in `gather.rs` | open | | | |
+| A pair search, S spatial row order | `collision/order_free/relations.rs`, new `cell_order.rs` and `pair_grid.rs`, the copy-out order | in review | `karen/perf-pair-search-order` (on `karen/perf-tick-memory`) | Karen job 9926 | 2026-12-21 |
 | B pass kernel | `collision/order_free/solver.rs`, `pair_push.rs`, `light_body.rs`, new `pair_pass.rs` | in review | `karen/perf-pass-kernel` (on `karen/fixed-point-solvers`) | Karen job 9942 | 2026-12-21 |
 | C sleeping costs nothing | `collision/order_free/tick.rs`, `wake.rs`, new `active.rs` | in review | `karen/perf-sleeping-bodies` (on `karen/63-impact-record`) | Karen job 9925 | 2026-12-21 |
-| D tick memory | new `collision/order_free/memory.rs`, `gather.rs`, `body.rs`, `collision/grain_writeback.rs`, `region_resolver.rs` (the `run_order_free` part) | in review | `karen/perf-tick-memory` (on `karen/perf-sleeping-bodies`) | Karen job 9927 | 2026-12-21 |
-
-| C sleeping costs nothing | `collision/order_free/tick.rs`, `wake.rs`, new `active.rs` | claimed | `karen/perf-sleeping-bodies` | Karen job 9925 | 2026-12-21 |
-| D tick memory | `collision/order_free/gather.rs`, `body.rs`, `collision/grain_writeback.rs`, `region_resolver.rs` (the `run_order_free` part) | open | | | |
-
-
-| A pair search, S spatial row order | `collision/order_free/relations.rs`, new `cell_order.rs` and `pair_grid.rs`, the copy-out order | claimed | `karen/perf-pair-search-order` | Karen job 9926 | 2026-12-21 |
-
-| A pair search, S spatial row order | `collision/order_free/relations.rs`, new `cell_order.rs` and `pair_grid.rs`, the copy-out order | in review | `karen/perf-pair-search-order` | Karen job 9926 | 2026-12-21 |
-| B pass kernel | `collision/order_free/solver.rs`, `pair_push.rs`, `light_body.rs` | open, after fixed point lands | | | |
-| C sleeping costs nothing | `collision/order_free/tick.rs`, `wake.rs` (+ a new file) | open | | | |
-| D tick memory | `collision/order_free/gather.rs`, `body.rs`, `collision/grain_writeback.rs`, `region_resolver.rs` (the `run_order_free` part) | in review | `karen/perf-tick-memory` | Karen job 9927 | 2026-12-21 |
+| D tick memory | new `collision/order_free/memory.rs`, `gather.rs`, `body.rs`, `collision/grain_writeback.rs`, `region_resolver.rs` (the `run_order_free` part) | in review | `karen/perf-tick-memory` | Karen job 9927 | 2026-12-21 |
 | E links | `collision/order_free/link_groups.rs`, `link_solve.rs` | open | | | |
 | F rollback in place | `scheduler/history.rs`, `scheduler/simulation.rs` (`restore_columns`) | open | | | |
 | G small worlds on one thread | `collision/order_free/solver.rs` (`TASK`, the pool decision) | passes only: in review with B; the rest of the tick open | `karen/perf-pass-kernel` | Karen job 9942 | 2026-12-21 |
@@ -166,7 +155,7 @@ Measured again on 22 Dec after the rebase onto #93 (whole-number solver); the fi
 
 ### 2026-12-21, item 4 (D, tick memory), Karen job 9927: what the set-up share is made of
 
-Measured with the float solver, before the rebase, and not again. Before any change: `fc34c77` plus `tools/setup-breakdown.patch` (extra timers and a `setup` mode; apply it to that commit to measure again), Kevin, 24 threads, 20,000 bodies, quiet ms:
+Measured with the float solver, before the rebase, and not again. Measured with the float solver, before the rebase, and not again. Before any change: `fc34c77` plus `tools/setup-breakdown.patch` (extra timers and a `setup` mode; apply it to that commit to measure again), Kevin, 24 threads, 20,000 bodies, quiet ms:
 `cargo run --release -p latch_core --example physics_bench --features tick_profile -- setup --sizes 20000 --ticks 30 --repeats 3`. Raw lines, also for one thread: `data/2026-12-21-tick-memory/setup-before.log`.
 
 | Part | pile_awake | pile_asleep | sparse | strewn | slide | logs | mixed |
@@ -200,11 +189,6 @@ Measured again on 22 Dec after the rebase onto #103 (whole-number solver); the f
 - **Rule for whoever adds a buffer:** write every entry before reading it, and add it to `scribble` in the tests. `unset` hands out whatever was there.
 - **For item 3 (A, S):** your `place` replaces `slot_of_row` (drop that buffer). `archetypes` also holds the copies' entries; only the first `own_archetypes` are written back. The vectors of `Relations` are still new every tick.
 
-- **For item 3 (A, S), when the branches meet:** your `place` replaces `slot_of_row` (drop that buffer). Your sorted copy of the bodies wants a second `Vec<Body>` in `TickMemory`, swapped with `bodies`. `archetypes` now also holds the copies' entries; only the first `own_archetypes` are written back. The vectors of `Relations` are still new every tick.
-- **For item 2 (C):** if the solver skips bodies, the skipped entries of `after` and `presses` hold an earlier tick's values, not zeros. Write them once or do not read them.
-- **For item B:** `presses_before` is still cleared every tick, on all threads. A first pass that does not read it would save that.
-- **PR #93 (impact records)** rewrites `impact.rs`: expect conflicts in `seed`, `solve_group` and `project`, where only the vectors' origin changed.
-
 ### 2026-12-21, item 3 (A and S, pair search and cell order), Karen job 9926: what I touch
 
 - New `order_free/cell_order.rs`: `sort_by_cell(&mut bodies, owned) -> place` puts `bodies[..owned]` and `bodies[owned..]` each in the order of a Morton curve and returns the new index of every body (`place[old] = new`). `gather.rs` is **not** changed.
@@ -215,22 +199,20 @@ Measured again on 22 Dec after the rebase onto #103 (whole-number solver); the f
 
 ### 2026-12-22, item 3 (A and S), Karen job 9926: results
 
-Commit `901b4c5` against `fc34c77`, Kevin. All sizes, the commands and what "after" is at each size: RESULTS.md, "item 3"; raw lines in `data/2026-12-21-pair-search/`.
+Measured again on 22 Dec after the rebase onto #105 (whole-number solver); the figures from before it are gone from this entry. `d037bd4` (#105) against `3234776`, Kevin. All rows and the commands: RESULTS.md, "item 3"; raw lines in `data/2026-12-22-restack/`.
 
-- **Tick time**, median `quiet_ms`: at 20,000 bodies 9 to 40% less on 1 thread, 1 to 23% less on 24; at 100,000, 12 to 41% less on 1 thread, 9 to 25% less on 24.
-- **Hash:** unchanged in every case, before and after, on 1 and 24 threads, and on arm64 against the recorded hashes. The set of pairs is the same as before and the order of the bodies cannot reach a result, so no recording changed.
-- Where it comes from (steps table in RESULTS.md): the search takes 40 to 84% less time at 20,000 bodies on 1 thread. The order costs about 0.9 ms there and pays in the passes only when the bodies no longer fit the caches: `solve` takes 15 to 30% less at 100,000 on 1 thread in the scenes with many contacts, 3 to 10% less at 20,000.
+- **Tick time**, `quiet_ms`, the faster of two rounds, 20,000 bodies: on 1 thread pile_awake 117 to 96.3, mixed 364 to 308, slide 290 to 240, logs 109 to 93.9, sparse 10.1 to 7.50, strewn 2.24 to 1.98, pile_asleep 1.28 to 1.24; on 24 threads 12.3 to 9.63, 41.7 to 36.2, 57.7 to 52.2, 67.2 to 64.0, 3.11 to 2.07, 2.44 to 1.92, 1.49 to 1.36.
+- **Hash:** unchanged in all 44 cases, on 1 and 24 threads, and the recorded games replay unchanged on x86-64 and arm64. The set of pairs is the same as before and the order of the bodies cannot reach a result.
+- Where it comes from (20,000 bodies, 1 thread): the search takes 40 to 75% less time; the order costs 0.5 to 0.7 ms in a world that is awake; `solve` takes 5 to 17% less in the scenes with many contacts.
 
-**When item 2 (C) and this one are both merged: sort the part, not the world.** With C a sleeping pile of 20,000 ticks in about 2 ms, and this order costs 0.8 to 0.9 ms if every body is sorted. Move the `sort_by_cell` call to the bodies C selects (`solve_part`), and pass the new places to `LinkGroups::renumber`, which C adds. My gain in `pile_asleep` and C's are the same time saved twice: do not add them up.
+**Joined with items 2 and 4:** only the bodies C selects are sorted, not the world, and the links are renumbered with `LinkGroups::renumber`. A sleeping world therefore pays almost nothing for the order (0.00 to 0.08 ms at 20,000). The sorted copy of the bodies and `place` are kept in `TickMemory` (`OrderMemory`). The arrays of 16 bytes per body, those of the grid and of `Relations` are still new every tick.
 
-**For item 4 (D):** git reports conflicts with your branch in `mod.rs`, `profile.rs` and `tick.rs`. Fresh memory is most likely what is left of the order step: keep the sorted `Vec<Body>`, the two arrays of 16 bytes per body and `place`; then the arrays of the grid and of `Relations`.
+**For item 1 (B, G):** from 1,024 solved bodies on, neighbours in space are now near in the index too (Morton order, owned bodies first, then copies). Below that, bodies are in storage order. Building the lists of `Relations` from the pairs still runs on one thread.
 
-**For item 1 (B, G):** from 1,024 bodies on, neighbours in space are now near in the index too (Morton order, owned bodies first, then copies). Below that, bodies are in storage order. Building the lists of `Relations` from the pairs still runs on one thread.
-
-**Learned:**
+**Learned** (measured before the rebase):
 - Threads that fall asleep cost more than small steps save. At 500 bodies on 24 threads the order step took 0.06 to 0.10 ms against 0.01 on one thread, hence the 1,024 (`kevin-threshold-256.log`). With 512 bodies per search task the search ran on one thread there and `mixed` and `slide` ticked 4 to 6% slower in all; with 128 they are level (`kevin-task-512.log`). `with_min_len` does not help a step that has no such limit: look for a bare `par_iter`.
 - One-thread steps over all bodies show at 100,000: the bounds of the order and filling the grid took about 6 ms until they ran on all threads.
 - Two runs a side mislead on 24 threads: `mixed` at 20,000 read +11% with 2 and -6% with 8. Small sleeping worlds jump between two levels, up to 3 times apart. Take turns in one slot and use medians.
 - `--ticks 30` runs 33 ticks (3 are skipped but hashed): the recorded hashes in RESULTS.md need `--ticks 30`.
 
-**Dead end:** cells of half the size with more cells looked at: clearly slower. Cells of 9/8 of the usual body's box were slightly better than 10/8 in piles.
+**Dead end** (before the rebase): cells of half the size with more cells looked at: clearly slower. Cells of 9/8 of the usual body's box were slightly better than 10/8 in piles.
