@@ -143,7 +143,7 @@ impl RegionBuffer {
                 self.vel[i].map(|v| round_to_units(v).clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16)
             };
             asleep += usize::from(falls_asleep);
-            *slot = GrainMotion { pos, vel, rest };
+            *slot = GrainMotion { pos, vel, rest, frac: [0; 3], record: Default::default() };
         }
         asleep
     }

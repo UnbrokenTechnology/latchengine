@@ -182,6 +182,8 @@ impl LockedCruise {
                         pos: *at,
                         vel: step,
                         rest,
+                        frac: [0; 3],
+                        record: Default::default(),
                     });
                 }
                 falling
@@ -256,6 +258,8 @@ impl LockedCruise {
                             pos: *pos,
                             vel,
                             rest: params.sleep.ticks,
+                            frac: [0; 3],
+                            record: Default::default(),
                         }
                 })
             }))

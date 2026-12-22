@@ -24,6 +24,10 @@ fn mixed_cost() {
     if let Ok(reach) = std::env::var("REACH") {
         config.impact_reach = reach.parse().unwrap();
     }
+    // `ACCOUNT=off`: without impact records.
+    if std::env::var("ACCOUNT").as_deref() == Ok("off") {
+        config.impact_holds = false;
+    }
     let mut run = MixedRun::new(
         scene.clone(),
         SphereParams {

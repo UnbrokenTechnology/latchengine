@@ -108,6 +108,7 @@ impl LinkGroups {
                 if !body.immovable {
                     body.disp = body.inside_walls(moved.place.map(|v| round_shift(v, FINE_BITS) as i32));
                     body.off = to_fixed(moved.velocity);
+                    body.left = body.stored_below_one();
                 }
             }
         }

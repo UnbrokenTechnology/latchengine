@@ -68,7 +68,7 @@ mod window_gather;
 pub use box_walls::BoxWalls;
 pub use distance_link::{DistanceLink, DISTANCE_LINK_COMPONENT_ID};
 pub use grain_components::GrainComponents;
-pub use grain_motion::GrainMotion;
+pub use grain_motion::{GrainMotion, ImpactRecord};
 pub use locked_cluster::LockedCluster;
 #[cfg(feature = "tick_profile")]
 pub use order_free::profile as tick_profile;

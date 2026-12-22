@@ -17,6 +17,8 @@ impl GrainComponents for Ball {
             pos: [p.x, p.y, p.z],
             vel: [v.x as i16, v.y as i16, v.z as i16],
             rest: 0,
+            frac: [0; 3],
+            record: Default::default(),
         }
     }
     fn store(m: GrainMotion) -> (Position, Velocity) {

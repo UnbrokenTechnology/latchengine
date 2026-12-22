@@ -360,6 +360,7 @@ fn a_small_cluster_does_not_break_up_a_large_one_in_the_air() {
             y: -1_000,
             z: 0,
             rest,
+            ..Vel::ZERO
         };
         latch_core::spawn!(world, pos, falling);
     }

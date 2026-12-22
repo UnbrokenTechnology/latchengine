@@ -1,6 +1,6 @@
 //! One sphere as the order-free solver sees it.
 
-use crate::fixed::{from_units, Fixed3};
+use crate::fixed::{from_units, remainder, Fixed3};
 use crate::collision::rest_state::{is_asleep, REST_WOKEN};
 use crate::collision::{BoxWalls, GrainMotion, SphereBody, SphereParams};
 
@@ -21,8 +21,15 @@ pub(crate) struct Body {
     /// Displacement over the tick if nothing but the walls and the body's
     /// links is in the way.
     pub disp: [i32; 3],
-    /// Velocity at the end of the tick if nothing else is in the way.
+    /// Velocity at the end of the tick if nothing else is in the way, with
+    /// the part below one unit that is stored (`GrainMotion::frac`): the
+    /// whole solver works with the exact velocity, so no part of a body's
+    /// momentum or energy is outside what it accounts for.
     pub off: Fixed3,
+    /// Stored velocity below one unit that `off` does not hold (a linked
+    /// body, whose `off` comes from its group's free motion). `finish` adds
+    /// it to what is stored.
+    pub left: Fixed3,
     /// Sleeping: does not move this tick unless something strikes it.
     pub asleep: bool,
     /// Woken through its support last tick or by a box this tick.
@@ -50,6 +57,7 @@ impl Body {
             walls: if immovable { BoxWalls::OPEN } else { walls_for(shape.diameter, params) },
             disp: [0; 3],
             off: [0; 3],
+            left: [0; 3],
             asleep: sleeping && !boxed,
             wakes_above: woken || (sleeping && boxed),
             supported: is_supported(&motion, params),
@@ -68,7 +76,17 @@ impl Body {
             (i32::from(self.motion.vel[a]) + i32::from(gravity[a])).clamp(i32::from(i16::MIN), i32::from(i16::MAX))
         });
         self.disp = self.inside_walls(free);
-        self.off = from_units(self.disp);
+        // The part below one unit goes with the velocity, except along an
+        // axis on which a wall cuts the path: the wall takes that too.
+        let whole = from_units(self.disp);
+        let below = self.stored_below_one();
+        self.off = [0, 1, 2].map(|a| whole[a] + if self.disp[a] == free[a] { below[a] } else { 0 });
+        self.left = [0; 3];
+    }
+
+    /// The stored velocity below one unit, in 1/256 units.
+    pub fn stored_below_one(&self) -> Fixed3 {
+        [0, 1, 2].map(|a| remainder(self.motion.vel[a], self.motion.frac[a]))
     }
 
     /// `disp`, cut where it would leave the walls.

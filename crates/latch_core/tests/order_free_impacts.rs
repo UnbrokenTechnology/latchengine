@@ -89,7 +89,7 @@ fn start(scene: MixedScene, params: latch_core::collision::SphereParams, config:
     for b in &scene.balls {
         let [x, y, z] = b.vel;
         let rest = if b.key == Key(1) { 0 } else { params.sleep.ticks };
-        spawn!(world, b.key, Pos::at(b.pos), Vel { x, y, z, rest }, b.body);
+        spawn!(world, b.key, Pos::at(b.pos), Vel { x, y, z, rest, ..Vel::ZERO }, b.body);
     }
     let mut run = MixedRun::new(scene, params, config);
     run.world = world;
@@ -104,7 +104,17 @@ fn measure(kind: &str, n: i32, mass: u32, speed: i16, passes: usize) {
     watch(kind, n, mass, speed, impact(kind, n, mass, speed, passes));
 }
 
-fn watch(kind: &str, n: i32, mass: u32, speed: i16, mut run: MixedRun) {
+/// For the measurements: `ACCOUNT=off` switches `impact_holds` off (no
+/// impact records).
+fn as_asked(mut run: MixedRun) -> MixedRun {
+    let asked = std::env::var("ACCOUNT").unwrap_or_default();
+    let config = latch_core::collision::ResolverConfig { impact_holds: asked != "off", ..*run.resolver.config() };
+    run.resolver = latch_core::collision::RegionResolver::new(*run.resolver.params(), config);
+    run
+}
+
+fn watch(kind: &str, n: i32, mass: u32, speed: i16, run: MixedRun) {
+    let mut run = as_asked(run);
     let start = if kind == "free" { 55000 / i32::from(speed) } else { 0 };
     run.ticks(start as usize);
     let axis = if kind == "drop" { 1 } else { 0 };
@@ -341,7 +351,9 @@ fn the_last_copy_can_decide_which_strike_claims_a_contact() {
         let params = empty_space();
         let hops = 3 * reach + 1 + config.iterations;
         let resolver = latch_core::collision::RegionResolver::new(params, config);
-        assert_eq!(resolver.copy_distance(7500, 1500), hops as u64 * 8000 + 14 * 3000);
+        // Two hops more than this scene needs: for the impact records, and
+        // for what the bodies next to an estimate have ahead of them.
+        assert_eq!(resolver.copy_distance(7500, 1500), (hops as u64 + 2) * 8000 + 14 * 3000);
         let first = config.iterations + reach;
         let second = first + 2 * reach;
         // The leftmost body alone belongs to server A. Both strikes can
@@ -491,9 +503,10 @@ fn disabling_impact_estimates_keeps_the_two_hops_needed_to_wake_a_squeezed_pair(
 /// Issue #63. A slow push on 48 lights reaches the far heavy end only as
 /// a fraction of a unit of velocity per tick. Rounded to whole units, it
 /// is lost every tick, so the far end never takes the momentum. Whole
-/// unit drops of the near end lose more. Fails until #63 is fixed.
+/// unit drops of the near end lose more.
+// It lost 2,220 until a sleeper took the push of a sleeper struck in the
+// same tick (`relax`); with the impact record it loses 423.
 #[test]
-#[ignore = "issue #63: momentum lost through a row longer than the impact reach"]
 fn a_slow_push_through_a_long_row_keeps_its_momentum() {
     let mut run = impact("floor", 48, 1000, 300, 10);
     let initial = run.momentum()[0];
@@ -506,3 +519,224 @@ fn a_slow_push_through_a_long_row_keeps_its_momentum() {
     assert!(run.state(99).1.x > 0, "far end {:?}", run.state(99));
 }
 
+
+/// The same run with nothing asleep at the start.
+fn awake(run: MixedRun) -> MixedRun {
+    let params = *run.resolver.params();
+    let mut world = World::new();
+    for b in &run.scene.balls {
+        let [x, y, z] = b.vel;
+        spawn!(world, b.key, Pos::at(b.pos), Vel { x, y, z, ..Vel::ZERO }, b.body);
+    }
+    let mut awake = MixedRun::new(run.scene, params, order_free(10));
+    awake.world = world;
+    awake
+}
+
+// Issue #63. Without the velocity remainder this lost 22,545: gains below
+// half a unit a tick were rounded away at both heavy ends, and the impact
+// estimate dropped what it rounded towards zero.
+#[test]
+fn a_slow_push_through_a_long_awake_row_keeps_its_momentum() {
+    let mut run = awake(impact("floor", 48, 1000, 300, 10));
+    let initial = run.momentum()[0];
+    for _ in 0..300 {
+        run.tick();
+    }
+    let lost = initial - run.momentum()[0];
+    // Half a unit for each heavy end and each light.
+    assert!(lost.abs() <= 0.5 * (2. * 1000. + 48.), "lost {lost} of {initial}");
+    assert!(run.state(99).1.x > 0, "far end {:?}", run.state(99));
+}
+
+/// Mass times squared speed over all bodies: (as stored, with remainders).
+fn energies(run: &MixedRun) -> (f64, f64) {
+    use latch_core::collision::GrainComponents;
+    let states = run.states();
+    let (mut stored, mut exact) = (0., 0.);
+    for b in &run.scene.balls {
+        let (p, v) = states[&b.key];
+        let square = |v: [f64; 3]| v.iter().map(|c| c * c).sum::<f64>();
+        stored += f64::from(b.body.mass) * square([v.x, v.y, v.z].map(f64::from));
+        exact += f64::from(b.body.mass) * square(common::sand_scene::Sand::load(p, v).exact_velocity().map(|c| f64::from(c) / 256.));
+    }
+    (stored, exact)
+}
+
+/// The energy that held momentum may still give to the bodies ahead
+/// (`ImpactRecord::budget`), in the units of `energies`.
+fn budgets(run: &MixedRun) -> f64 {
+    run.states().values().map(|s| s.1.record.energy() as f64 / 65_536.).sum()
+}
+
+// The solver works with the exact velocity, the part below one unit
+// included, and no estimate may leave its bodies more energy than they had
+// (whole numbers). Over 1,000 ticks the energy with remainders never rises
+// by more than the rounding of the passes, and what is stored in whole
+// units never exceeds the start. A push that is held takes energy out of
+// the bodies and gives part of it to the bodies ahead later: the bodies'
+// energy and what the records may still give, together, never rise.
+#[test]
+fn keeping_remainders_adds_no_energy_over_a_long_push() {
+    let runs = [
+        ("asleep", impact("floor", 48, 1000, 300, 10)),
+        ("awake", awake(impact("floor", 48, 1000, 300, 10))),
+        ("fast", impact("floor", 48, 1000, 3000, 10)),
+        ("spaced", spaced(12, 300, 100)),
+        ("free", impact("free", 48, 1000, 300, 10)),
+    ];
+    for (name, mut run) in runs {
+        let (start, _) = energies(&run);
+        let (mut low, mut most) = (start, 0f64);
+        for tick in 1..=1000 {
+            run.tick();
+            let (stored, exact) = energies(&run);
+            let exact = exact + budgets(&run);
+            assert!(stored <= start, "{name} tick {tick}: stored {stored} of {start}");
+            // The estimate cannot raise this sum (whole numbers, checked
+            // in every estimate). The passes can, by the rounding of a
+            // push to 1/256 unit. It used to be 4.3e-4 of the start in one
+            // tick (free row), nearly all of it from the estimate, whose
+            // ledger left out the stored velocity below one unit.
+            most = most.max((exact - low) / start);
+            assert!(exact - low <= 5e-6 * start, "{name} tick {tick}: {exact} after {low}");
+            low = low.min(exact);
+        }
+        println!("RISE {name}: at most {most:.2e} of the start above an earlier low");
+    }
+}
+
+/// Issue #63, the table of the slow push: what is lost, how fast the far
+/// end is, when it reaches 95% of the common speed, and how far energy and
+/// momentum rise above the start on the way.
+#[test]
+#[ignore = "measurement"]
+fn slow_push_table() {
+    let runs = [
+        ("asleep48", impact("floor", 48, 1000, 300, 10), 48),
+        ("awake48", awake(impact("floor", 48, 1000, 300, 10)), 48),
+        ("asleep96", impact("floor", 96, 1000, 300, 10), 96),
+        ("fast48", impact("floor", 48, 1000, 3000, 10), 48),
+        ("fast96", impact("floor", 96, 1000, 3000, 10), 96),
+        ("spaced12", spaced(12, 300, 100), 12),
+        ("free48", impact("free", 48, 1000, 300, 10), 48),
+    ];
+    for (name, run, lights) in runs {
+        let mut run = as_asked(run);
+        let initial = run.momentum()[0];
+        let common = initial / f64::from(2000 + lights);
+        let (start, _) = energies(&run);
+        let (mut low, mut rise, mut above, mut over, mut most) = (start, 0f64, 0, 0f64, 0f64);
+        let mut reached = 0;
+        // Ticks with more momentum than at the start, by more than rounding
+        // explains (half a unit for each body), and the last of them.
+        let (mut ahead, mut last) = (0, 0);
+        let mut peak = 0f64;
+        for tick in 1..=1000 {
+            run.tick();
+            peak = peak.max(run.overlap().0);
+            if run.momentum()[0] - initial > 0.5 * f64::from(2000 + lights) {
+                ahead += 1;
+                last = tick;
+            }
+            let (stored, exact) = energies(&run);
+            rise = rise.max((exact - low) / start);
+            low = low.min(exact);
+            over = over.max(stored / start - 1.);
+            above += usize::from(stored > start);
+            most = most.max(run.momentum()[0] - initial);
+            let far = f64::from(run.state(99).1.x);
+            if reached == 0 && far >= 0.95 * common {
+                reached = tick;
+            }
+            if tick == 300 || tick == 1000 {
+                println!(
+                    "PUSH {name} tick {tick}: lost {:.0} of {initial:.0}, near {} far {} common {common:.1}, overlap {:.2}%",
+                    initial - run.momentum()[0],
+                    run.state(1).1.x,
+                    run.state(99).1.x,
+                    run.overlap().0
+                );
+            }
+        }
+        println!(
+            "PUSH {name}: far end at 95% on tick {reached} (0 = never), peak overlap {peak:.2}%, energy at the end {:.4} of the start, largest rise above an earlier low {:.4}%, above the start by at most {:.4}% on {above} ticks, momentum above the start by at most {most:.0}, by more than rounding on {ahead} ticks, the last {last}",
+            energies(&run).0 / start,
+            rise * 100.,
+            over * 100.
+        );
+    }
+}
+
+/// How far a slow push has come after `ticks`: (far end, common speed,
+/// momentum lost).
+fn pushed(mut run: MixedRun, ticks: usize) -> (i16, f64, f64) {
+    let initial = run.momentum()[0];
+    let mass: f64 = run.scene.balls.iter().map(|b| f64::from(b.body.mass)).sum();
+    run.ticks(ticks);
+    (run.state(99).1.x, initial / mass, initial - run.momentum()[0])
+}
+
+// Issue #63, the owner's idea: every body keeps a record of the mass that
+// pushed it, so an impact estimate knows what lies beyond its far edge. The
+// first account of it let the row move at once on the account of the bodies
+// behind (lending): 48 lights in 4 ticks and 96 in 9, but with 18.1% more
+// energy and 143,297 of 300,000 more momentum than the start for two ticks,
+// and for good if the pusher was gone by then. It was removed; the figures
+// are in `docs/order-free-solver.md`.
+//
+// The record holds the push at the front and hands it on: the far
+// end of 48 lights has the common speed of 146 by tick 7 and keeps it, and
+// the row has lost nothing beyond rounding at tick 300.
+#[test]
+fn a_slow_push_arrives_with_the_held_push() {
+    let (far, common, lost) = pushed(impact("floor", 48, 1000, 300, 10), 300);
+    assert!(f64::from(far) > 0.95 * common, "far end {far} of {common:.1}");
+    assert!(lost.abs() <= 0.5 * (2. * 1000. + 48.), "lost {lost}");
+    let (far, common, _) = pushed(impact("floor", 48, 1000, 300, 10), 10);
+    assert!(f64::from(far) > 0.95 * common, "far end at tick 10: {far} of {common:.1}");
+    let (far, common, _) = pushed(impact("floor", 96, 1000, 300, 10), 40);
+    assert!(f64::from(far) > 0.95 * common, "96 lights, far end at tick 40: {far} of {common:.1}");
+}
+
+// The record is part of the state that servers copy, and what it adds to a
+// tick reads one hop more than before (`copy_distance`). A slow push
+// through a border between two servers, anywhere along the row, must give
+// what one server gives: positions, velocities, remainders and records.
+#[test]
+fn a_recorded_push_across_a_border_agrees_with_one_server() {
+    use common::mixed_pair::{first_mixed_difference, one_mixed_server, MixedPair, Reach};
+    use latch_core::scheduler::TickInputs;
+    for holds in [true, false] {
+        // `back`: far enough for the row to fall asleep before the hit.
+        for (back, ticks) in [(0, 60), (18_000, 130)] {
+            let run = impact("floor", 48, 1000, 300, 10);
+            let params = *run.resolver.params();
+            let config = latch_core::collision::ResolverConfig { impact_holds: holds, ..order_free(10) };
+            let resolver = latch_core::collision::RegionResolver::new(params, config);
+            let distance = resolver.copy_distance(2000, 600);
+            let mut scene = run.scene;
+            scene.balls[0].pos[0] -= back;
+            for border in [1_000, 31_000, 47_000, 95_000] {
+                let mut single = one_mixed_server(&scene, params, config);
+                let mut pair = MixedPair::new(&scene, params, config, border, Reach::Groups(distance as f64));
+                let differs = first_mixed_difference(&mut pair, &mut single, ticks, |_| TickInputs::new(), |_, _| {});
+                assert_eq!(differs, None, "holds {holds}, back {back}, border {border}");
+            }
+            // And in any order of the bodies, on any number of threads.
+            let one = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+            let four = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+            let mut a = MixedRun::new(scene.clone(), params, config);
+            let mut b = MixedRun::new(scene.clone(), params, config);
+            b.world = scene.world(42);
+            let mut recorded = false;
+            for _ in 0..ticks {
+                one.install(|| a.tick());
+                four.install(|| b.tick());
+                assert_eq!(a.states(), b.states());
+                recorded |= a.states().values().any(|s| s.1.record.behind != 0);
+            }
+            assert_eq!(recorded, holds, "back {back}: records kept {recorded} with `impact_holds` {holds}");
+        }
+    }
+}

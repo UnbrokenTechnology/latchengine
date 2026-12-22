@@ -5,16 +5,17 @@ use super::light_body::{is_light_for, Heavier, Light, Press};
 use super::link_groups::LinkGroups;
 use super::pair_pass::{empty_presses, Found, PairTable, PassContext, PassMemory};
 use super::pair_push::{first_pushes, together, PairState, Side, Wish, PUSH};
+use super::record::{self, Mark};
 use super::relations::{reach, Relations};
 use super::wake::Wake;
 use crate::collision::grain_envelope::keep_in_envelope;
 use crate::collision::region_solve::contact_model;
 use crate::collision::rest_state::next_rest;
 use crate::collision::sphere_kernel::ContactModel;
-use crate::collision::{GrainMotion, SphereParams};
+use crate::collision::{GrainMotion, ImpactRecord, ResolverConfig, SphereParams};
 #[cfg(test)]
 use crate::fixed::part;
-use crate::fixed::{add, along, dot, from_units, length, offset, ratio, round_to_units, scale, sub, within_push, Fixed3, ONE, UNIT};
+use crate::fixed::{add, along, dot, from_units, length, offset, ratio, round_to_units, scale, split, sub, within_push, Fixed3, ONE, UNIT};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -56,6 +57,8 @@ pub(crate) struct PassState {
 pub(crate) struct Solved {
     pub last: Vec<PassState>,
     pub before_last: Vec<PassState>,
+    /// Every body's impact record as this tick leaves it.
+    pub marks: Vec<Mark>,
 }
 
 /// The tick's bodies and what connects them.
@@ -70,8 +73,8 @@ pub(crate) struct Scene<'a> {
 /// Run `passes` passes. After pass `k` a body's state depends on the bodies
 /// at most `k` relations away from the initial impact estimates. A linked group counts
 /// as one body.
-pub(crate) fn solve(scene: Scene, passes: usize, impact_reach: usize) -> Solved {
-    solve_by(scene, passes, impact_reach, Visits::Once)
+pub(crate) fn solve(scene: Scene, config: &ResolverConfig) -> Solved {
+    solve_by(scene, config, Visits::Once)
 }
 
 /// How a pass gets at a relation's pushes.
@@ -84,16 +87,17 @@ enum Visits {
     FromEachSide,
 }
 
-fn solve_by(scene: Scene, passes: usize, impact_reach: usize, visits: Visits) -> Solved {
+fn solve_by(scene: Scene, config: &ResolverConfig, visits: Visits) -> Solved {
     // The passes work in the memory of an earlier tick.
     let mut memory = PassMemory::take();
-    let solved = solve_in(scene, passes, impact_reach, visits, &mut memory);
+    let solved = solve_in(scene, config, visits, &mut memory);
     memory.give_back();
     solved
 }
 
 /// The solve in `memory`, whatever an earlier tick left there.
-fn solve_in(scene: Scene, passes: usize, impact_reach: usize, visits: Visits, memory: &mut PassMemory) -> Solved {
+fn solve_in(scene: Scene, config: &ResolverConfig, visits: Visits, memory: &mut PassMemory) -> Solved {
+    let (passes, impact_reach) = (config.iterations, config.impact_reach);
     let Scene { bodies, links, params, .. } = scene;
     let model = contact_model(params);
     let mut before: Vec<PassState> =
@@ -102,10 +106,17 @@ fn solve_in(scene: Scene, passes: usize, impact_reach: usize, visits: Visits, me
     // One entry per body and relation, if any pair is unequal enough.
     let unequal = |i: usize| scene.relations.of(i).iter().any(|&j| is_light_for(&bodies[i], &bodies[j as usize]));
     let entries = if (0..bodies.len()).into_par_iter().any(unequal) { scene.relations.first(bodies.len()) } else { 0 };
+    // Records of earlier impacts, cut down to what still touches. Only an
+    // impact estimate writes one, so a world without any skips all of this.
+    let recorded = bodies.par_iter().with_min_len(4 * TASK).any(|b| b.motion.record.behind != 0);
+    let mut marks: Vec<Mark> =
+        if recorded { (0..bodies.len()).into_par_iter().map(|i| record::carried(i, scene)).collect() } else { vec![Mark::default(); bodies.len()] };
     let seeded = entries > 0 && impact_reach > 0;
     if seeded {
-        super::impact::seed(scene, &mut before, impact_reach);
+        super::impact::seed(scene, &mut before, &mut marks, impact_reach, config.impact_holds);
     }
+    let holding = (recorded || seeded) && marks.par_iter().with_min_len(4 * TASK).any(|m| m.held != [0; 3]);
+    let held_marks = holding.then_some(&marks[..]);
     let PassMemory { pairs, found, presses } = memory;
     // Whether some body is struck: before the passes only the impact
     // estimate says so; then the passes keep it up (any thread may be the
@@ -130,14 +141,15 @@ fn solve_in(scene: Scene, passes: usize, impact_reach: usize, visits: Visits, me
             bodies,
             model: &model,
             wake_speed: i64::from(params.sleep.wake_speed) * ONE,
-            margin: i64::from(params.contact_margin.max(0)) * ONE,
+            contact_margin: params.contact_margin,
+            marks: held_marks,
             first: which.first,
             last: which.last,
             any_struck,
         };
         let struck_now = AtomicBool::new(false);
         pairs.visit_all(&before, &cx, found);
-        let read = Before { states: &before, presses: &presses_before[..], pairs, found: &*found, any_struck: cx.any_struck };
+        let read = Before { states: &before, presses: &presses_before[..], pairs, found: &*found, any_struck: cx.any_struck, marks: held_marks };
         let relax_all = |(task, (states, presses)): (usize, (&mut [PassState], &mut [Press]))| {
             let first = task * TASK;
             let mut rest = presses;
@@ -182,7 +194,7 @@ fn solve_in(scene: Scene, passes: usize, impact_reach: usize, visits: Visits, me
         }
         std::mem::swap(&mut before, &mut after);
     }
-    Solved { last: before, before_last: after }
+    Solved { last: before, before_last: after, marks }
 }
 
 /// The bodies in groups of `TASK`, each with the entries of its relations
@@ -221,6 +233,16 @@ struct Before<'a> {
     found: &'a Found,
     /// Some body is struck (see `PassContext`).
     any_struck: bool,
+    /// The records, if any body holds a push.
+    marks: Option<&'a [Mark]>,
+}
+
+impl Before<'_> {
+    /// `record::seen`, if any body holds a push.
+    #[inline]
+    fn seen(&self, me: usize, other: usize, scene: Scene) -> Fixed3 {
+        self.marks.map_or([0; 3], |marks| record::seen(me, other, marks, scene.bodies, scene.params.contact_margin))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -233,7 +255,7 @@ struct Pass {
 /// left them, summed as integers, then kept near its path and in the walls.
 /// `press`: what it leaves for its heavier neighbours.
 fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactModel, pass: Pass, press: &mut [Press], wishes: &mut Wishes<'a>) -> PassState {
-    let Scene { bodies, relations, .. } = scene;
+    let Scene { bodies, relations, params, .. } = scene;
     let (body, me) = (&bodies[i], before.states[i]);
     let related = relations.of(i);
     press.fill(Press::default());
@@ -279,7 +301,7 @@ fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactMode
             // pass later. (One that sleeps works out nothing.)
             if share.works_out() {
                 let (other, it) = (&bodies[j as usize], &before.states[j as usize]);
-                heavier.push(Heavier { entry: k, state: it, pair: pair_state(body, &me, other, it, share.fixed(), pass) });
+                heavier.push(Heavier { entry: k, state: it, pair: PairState { held: before.seen(i, j as usize, scene), ..pair_state(body, &me, other, it, share.fixed(), pass, params) } });
             } else {
                 let theirs = before.presses[relations.mirror(entry + k)];
                 pressed = add(pressed, theirs.push);
@@ -378,16 +400,21 @@ fn relax_from_one_side<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model
     for (k, &j) in related.iter().enumerate() {
         let (other, it) = (&bodies[j as usize], &before.states[j as usize]);
         let other_sleeps = other.asleep && !it.struck;
-        if sleeps && (other_sleeps || other.is_still()) {
+        // Two bodies that stay asleep do nothing to each other. One that was
+        // struck in this tick moves: the other must see its push, or the
+        // struck one would give up momentum that nobody takes (issue #63).
+        if sleeps && (other_sleeps || (other.immovable && other.disp == [0; 3])) {
             continue;
         }
+        let seen = before.seen(i, j as usize, scene);
         let mut pair = PairState {
-            me: side(body, &me, other, pass),
-            other: side(other, it, body, pass),
+            me: side(body, &me, other, pass, params),
+            other: side(other, it, body, pass, params),
             reach: reach(body, other),
             start: sub(add(offset(body.motion.pos, other.motion.pos), me.shift), it.shift),
             end: sub(sub(me.end, me.shift), sub(it.end, it.shift)),
             off: sub(me.off, it.off),
+            held: seen,
         };
         // A sleeping body does not yield to what merely leans on it, but a
         // hit moves it at once: otherwise a pebble would stop a truck.
@@ -472,23 +499,25 @@ fn confine(body: &Body, state: PassState, params: &SphereParams, model: &Contact
 
 /// The relation of `body` with `other` as `light_body` wants it, seen from
 /// `body`. `fixed`: whether the two can be pushed in this pass (`pair_pass`).
-fn pair_state(body: &Body, me: &PassState, other: &Body, it: &PassState, fixed: [bool; 2], pass: Pass) -> PairState {
+fn pair_state(body: &Body, me: &PassState, other: &Body, it: &PassState, fixed: [bool; 2], pass: Pass, params: &SphereParams) -> PairState {
     PairState {
-        me: Side { fixed: fixed[0], ..side(body, me, other, pass) },
-        other: Side { fixed: fixed[1], ..side(other, it, body, pass) },
+        me: Side { fixed: fixed[0], ..side(body, me, other, pass, params) },
+        other: Side { fixed: fixed[1], ..side(other, it, body, pass, params) },
         reach: reach(body, other),
         start: sub(add(offset(body.motion.pos, other.motion.pos), me.shift), it.shift),
         end: sub(sub(me.end, me.shift), sub(it.end, it.shift)),
         off: sub(me.off, it.off),
+        held: [0; 3],
     }
 }
 
 /// What a relation needs to know of one of its bodies.
-fn side(body: &Body, state: &PassState, other: &Body, pass: Pass) -> Side {
+fn side(body: &Body, state: &PassState, other: &Body, pass: Pass, params: &SphereParams) -> Side {
     let pushes = |counted: u32| if pass.first { first_pushes(body, other) } else { i64::from(counted.max(1)) * PUSH };
     Side {
         key: body.key,
         mass: body.mass,
+        place: record::place_mass(body, other, params.contact_margin),
         fixed: body.immovable || (body.asleep && !state.struck),
         held: state.held || body.supported || body.is_still(),
         stopped: state.stopped,
@@ -516,7 +545,7 @@ impl Solved {
         let (body, state) = (&bodies[i], &self.last[i]);
         if body.asleep && !state.struck {
             let rest = woken.rest(body.motion.rest);
-            return GrainMotion { pos: body.motion.pos, vel: [0; 3], rest };
+            return GrainMotion { pos: body.motion.pos, vel: [0; 3], rest, frac: [0; 3], record: ImpactRecord::default() };
         }
         let moved = state.end;
         let pos = [0, 1, 2].map(|a| {
@@ -531,14 +560,29 @@ impl Solved {
         let rest = if state.struck { 0 } else { next_rest(body.motion.rest, self.is_at_rest(i, moved, scene), &params.sleep) };
         // A linked group falls asleep as a whole (see `LinkGroups::build`).
         if params.sleep.ticks > 0 && rest >= params.sleep.ticks && !state.struck && !body.linked {
-            return GrainMotion { pos, vel: [0; 3], rest };
+            return GrainMotion { pos, vel: [0; 3], rest, frac: [0; 3], record: ImpactRecord::default() };
         }
         let damping = if state.touched { params.linear_damping.share() } else { UNIT };
         // Only contacts lift a body out of something it stands on.
         let shift = if state.lifted { state.shift } else { [0; 3] };
         let carried = carried_velocity(shift, state.off, params);
-        let vel = scale(carried, damping).map(|v| round_to_units(v).clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16);
-        GrainMotion { pos, vel, rest }
+        // `off` is the exact velocity, with the part below one unit, and
+        // is stored exactly (`split`). Only a linked body has a stored part
+        // that its `off` does not hold: velocity like the rest, damped with
+        // it and added before rounding. Per body and in whole 1/256 units,
+        // so no order or region split changes it.
+        let total = add(scale(carried, damping), scale(body.left, damping));
+        let stored = total.map(split);
+        let mark = &self.marks[i];
+        // Held momentum that does not fit is dropped, never made up, and
+        // so is what has been held for `HELD_TICKS` and no estimate of this
+        // tick released.
+        let lasts = mark.age < record::HELD_TICKS;
+        let held = mark.held.map(|v| if lasts { v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32 } else { 0 });
+        let budget = if held == [0; 3] { [0; 2] } else { [mark.budget as u32, (mark.budget >> 32) as u32] };
+        let waited = if held == [0; 3] { 0 } else { mark.age };
+        let record = if mark.behind == 0 { ImpactRecord::default() } else { ImpactRecord { behind: mark.behind, ahead: mark.ahead, held, budget, waited } };
+        GrainMotion { pos, vel: stored.map(|s| s.0), rest, frac: stored.map(|s| s.1), record }
     }
 
     /// The body moved little and ends overlapping nothing by much. Other
@@ -638,14 +682,14 @@ mod tests {
             sleep: SleepParams::for_diameter(2_000),
         };
         let body = |key, x| {
-            let motion = GrainMotion { pos: [x, 0, 0], vel: [0; 3], rest: params.sleep.ticks - 1 };
+            let motion = GrainMotion { pos: [x, 0, 0], rest: params.sleep.ticks - 1, ..GrainMotion::default() };
             Body::new(key, motion, SphereBody { diameter: 2_000, mass: 1 }, false, &params)
         };
         let bodies = [body(1, 0), body(2, 1_903)];
         let links = LinkGroups::default();
         let relations = Relations::find(&bodies, &links, 500);
         let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params: &params };
-        let mut state = Solved { last: vec![PassState::default(); 2], before_last: vec![PassState::default(); 2] };
+        let mut state = Solved { last: vec![PassState::default(); 2], before_last: vec![PassState::default(); 2], marks: vec![Mark::default(); 2] };
         // Three units to spare. Both see a stationary neighbour in the
         // previous pass. Rounding 1.5 units inward twice costs four.
         for (step, sleeps) in [(3 * ONE / 2, false), (ONE, true)] {
@@ -694,7 +738,7 @@ mod tests {
                     let at = if i % 16 == 15 { i - 1 } else { i };
                     let pos = [at % 8 * 1_800 + 500, at / 64 * 2_000 + 2_000, at / 8 % 8 * 1_800 + 500];
                     let pos = if at == i { pos.map(|c| c + jitter(500)) } else { pos };
-                    GrainMotion { pos, vel: [jitter(600) as i16, 0, jitter(600) as i16], rest: 0 }
+                    GrainMotion { pos, vel: [jitter(600) as i16, 0, jitter(600) as i16], ..GrainMotion::default() }
                 })
                 .collect();
             let links = LinkGroups::default();
@@ -714,14 +758,16 @@ mod tests {
                 let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params: &params };
                 let passes = [10, 10, 1, 2, 3][tick % 5];
                 let reach = [16, 0][tick % 2];
-                let once = solve_by(scene, passes, reach, Visits::Once);
-                let twice = solve_by(scene, passes, reach, Visits::FromEachSide);
+                let config = ResolverConfig { iterations: passes, impact_reach: reach, ..ResolverConfig::default() };
+                let once = solve_by(scene, &config, Visits::Once);
+                let twice = solve_by(scene, &config, Visits::FromEachSide);
                 assert!(once.last == twice.last, "{name}, tick {tick}: the last pass differs");
+                assert!(once.marks == twice.marks, "{name}, tick {tick}: the records differ");
                 assert!(once.before_last == twice.before_last, "{name}, tick {tick}: the pass before the last differs");
                 if tick % 3 == 0 {
                     // The same in memory that holds no tick's leftovers.
                     let (pairs, entries) = (relations.pair_count() as usize, relations.first(bodies.len()));
-                    let dirty = solve_in(scene, passes, reach, Visits::Once, &mut PassMemory::garbage(pairs * (tick % 2), entries * (tick % 2)));
+                    let dirty = solve_in(scene, &config, Visits::Once, &mut PassMemory::garbage(pairs * (tick % 2), entries * (tick % 2)));
                     assert!(dirty.last == once.last && dirty.before_last == once.before_last, "{name}, tick {tick}: garbage was read");
                 }
                 slept += bodies.iter().filter(|b| b.asleep).count();
@@ -753,7 +799,7 @@ mod tests {
             .map(|i| {
                 let mut jitter = |span: usize| next(&mut seed, span) as i32 - span as i32 / 2;
                 let pos = [i % 8 * 1_800 + 500, i / 64 * 2_000 + 2_000, i / 8 % 8 * 1_800 + 500].map(|c| c + jitter(500));
-                GrainMotion { pos, vel: [jitter(600) as i16, 0, jitter(600) as i16], rest: 0 }
+                GrainMotion { pos, vel: [jitter(600) as i16, 0, jitter(600) as i16], ..GrainMotion::default() }
             })
             .collect();
         let links = LinkGroups::default();
@@ -771,18 +817,77 @@ mod tests {
                 .collect();
             let relations = Relations::find(&bodies, &links, 500);
             let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params: &params };
-            let (passes, reach) = ([10, 1, 2][tick % 3], [16, 0][tick % 2]);
-            let fresh = solve_in(scene, passes, reach, Visits::Once, &mut PassMemory::default());
+            let config = ResolverConfig { iterations: [10, 1, 2][tick % 3], impact_reach: [16, 0][tick % 2], ..ResolverConfig::default() };
+            let fresh = solve_in(scene, &config, Visits::Once, &mut PassMemory::default());
             let (pairs, entries) = (relations.pair_count() as usize, relations.first(bodies.len()));
             // Too small, just right, too big; then the same memory again.
             let mut memory = PassMemory::garbage(pairs * (tick % 3) / 2, entries * (tick % 3) / 2);
             for _ in 0..2 {
-                let dirty = solve_in(scene, passes, reach, Visits::Once, &mut memory);
+                let dirty = solve_in(scene, &config, Visits::Once, &mut memory);
                 assert!(dirty.last == fresh.last && dirty.before_last == fresh.before_last, "tick {tick}");
             }
             acted += fresh.last.iter().filter(|s| s.off_pushes > 0).count();
             grains = (0..bodies.len()).map(|i| fresh.finish(i, scene, Wake::None)).collect();
         }
         assert!(acted > 5_000, "only {acted} bodies were pushed");
+    }
+
+    /// `off`: in 1/256 units.
+    fn alone(motion: GrainMotion, params: &SphereParams, off: Fixed3) -> GrainMotion {
+        let bodies = [Body::new(1, motion, SphereBody { diameter: 2_000, mass: 1 }, false, params)];
+        let links = LinkGroups::default();
+        let relations = Relations::find(&bodies, &links, 500);
+        let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params };
+        let last = PassState { end: off, off, touched: true, ..PassState::default() };
+        Solved { last: vec![last], before_last: vec![PassState::default()], marks: vec![Mark::default()] }.finish(0, scene, Wake::None)
+    }
+
+    fn space(linear_damping: f64, sleep: SleepParams) -> SphereParams {
+        SphereParams {
+            diameter: 2_000,
+            walls: BoxWalls::OPEN,
+            gravity: [0; 3],
+            contact_margin: 500,
+            linear_damping: crate::Fraction::new(linear_damping),
+            tangent_friction: crate::Fraction::NONE,
+            sleep,
+        }
+    }
+
+    #[test]
+    fn gains_below_half_a_unit_add_up_over_ticks() {
+        let params = space(1.0, SleepParams::OFF);
+        let mut motion = GrainMotion::default();
+        let mut speeds = Vec::new();
+        for _ in 0..8 {
+            // Each tick the passes leave its exact velocity plus 3/8,
+            // towards -z as towards +x.
+            let exact = motion.exact_velocity().map(i64::from);
+            motion = alone(motion, &params, [exact[0] + 96, 0, exact[2] - 96]);
+            speeds.push(motion.vel[0]);
+            assert_eq!(motion.vel[2], -motion.vel[0]);
+            assert_eq!(motion.exact_velocity()[2], -motion.exact_velocity()[0]);
+        }
+        // 3/8 a tick: 0.375, 0.75, 1.125, 1.5, 1.875, 2.25, 2.625, 3.
+        assert_eq!(speeds, [0, 1, 1, 2, 2, 2, 3, 3]);
+        assert_eq!(motion.exact_velocity(), [768, 0, -768]);
+    }
+
+    #[test]
+    fn damping_slows_the_remainder_too() {
+        let params = space(0.5, SleepParams::OFF);
+        let motion = GrainMotion { vel: [1, 0, 0], frac: [64, 0, 0], ..GrainMotion::default() };
+        // (1 + 1/4 stored below one unit + 1/4 gained) halved.
+        assert_eq!(alone(motion, &params, [384, 0, 0]).exact_velocity(), [192, 0, 0]);
+    }
+
+    #[test]
+    fn a_body_that_falls_asleep_or_sleeps_keeps_no_remainder() {
+        let params = space(1.0, SleepParams::for_diameter(2_000));
+        let dozing = GrainMotion { rest: params.sleep.ticks - 1, frac: [100, -128, 7], ..GrainMotion::default() };
+        let slept = alone(dozing, &params, [64, 0, 0]);
+        assert_eq!((slept.rest, slept.vel, slept.frac), (params.sleep.ticks, [0; 3], [0; 3]));
+        let asleep = GrainMotion { frac: [100, -128, 7], ..slept };
+        assert_eq!(alone(asleep, &params, [64, 0, 0]), slept);
     }
 }

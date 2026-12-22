@@ -21,12 +21,13 @@
 use super::body::Body;
 use super::light_body::{is_light_for, Press};
 use super::pair_push::{capped, first_pushes, height, Wish, END_STEP, PUSH, PUSH_BITS, SPLIT_BITS};
+use super::record::{place_mass, seen, Mark};
 use super::relations::reach;
 use super::solver::{PassState, Scene};
 use crate::collision::fallback_normal::fallback_normal;
 use crate::collision::sphere_kernel::ContactModel;
 use crate::collision::sweep_toi::first_touch;
-use crate::fixed::{add, along, along_by, dot, length_and_unit, offset, part, ratio, scale, sub, unit, Fixed3, UNIT, UNIT_BITS};
+use crate::fixed::{add, along, along_by, dot, length_and_unit, offset, part, ratio, scale, sub, unit, Fixed3, ONE, UNIT, UNIT_BITS};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -308,7 +309,10 @@ pub(crate) struct PassContext<'a> {
     pub model: &'a ContactModel,
     /// A sleeper wakes when struck faster than this.
     pub wake_speed: i64,
-    pub margin: i64,
+    /// `SphereParams::contact_margin`.
+    pub contact_margin: i32,
+    /// The impact records, if any body holds a push.
+    pub marks: Option<&'a [Mark]>,
     pub first: bool,
     pub last: bool,
     /// Some body is struck. While none is, two sleepers do nothing to each
@@ -341,7 +345,7 @@ impl PairTable {
     /// `with_sleepers`: also the pairs of two sleepers (needed as soon as
     /// some body is struck).
     pub fn build(&mut self, scene: Scene, with_sleepers: bool) {
-        let Scene { bodies, relations, .. } = scene;
+        let Scene { bodies, relations, params, .. } = scene;
         let entries = relations.first(bodies.len());
         let Self { owners, heads, shapes, refs, among_sleepers, asleep, with_sleepers: has_sleepers } = self;
         *has_sleepers = with_sleepers;
@@ -371,7 +375,7 @@ impl PairTable {
             owners.par_extend((0..entries as u32).into_par_iter().with_min_len(TASK).filter(owns));
         }
         let head = |&e: &u32| Head::new(ends(e), bodies);
-        let shape = |head: &Head| if head.flags & BOTH_ASLEEP == BOTH_ASLEEP { Shape::default() } else { Shape::new(head.bodies, bodies) };
+        let shape = |head: &Head| if head.flags & BOTH_ASLEEP == BOTH_ASLEEP { Shape::default() } else { Shape::new(head.bodies, bodies, params.contact_margin) };
         // The entries of pairs left out keep what they held: `left_out`
         // says which they are, and they are not read.
         refs.resize_with(entries, AtomicU32::default);
@@ -466,12 +470,13 @@ impl PairTable {
 }
 
 impl Shape {
-    fn new(ends: [u32; 2], bodies: &[Body]) -> Self {
+    fn new(ends: [u32; 2], bodies: &[Body], margin: i32) -> Self {
         let [first, second] = ends.map(|i| &bodies[i as usize]);
+        let place = [place_mass(first, second, margin), place_mass(second, first, margin)];
         Self {
             reach: reach(first, second),
             apart: offset(first.motion.pos, second.motion.pos),
-            placing: own_shares([capped(second.mass, first.mass), capped(first.mass, second.mass)]),
+            placing: own_shares([capped(place[1], place[0]), capped(place[0], place[1])]),
             momentum: own_shares([second.mass, first.mass]),
             first_pushes: [first_pushes(first, second) as i32, first_pushes(second, first) as i32],
         }
@@ -539,16 +544,19 @@ impl Head {
             return (0, out, rubs);
         }
         let sleeps = [self.has(0, ASLEEP) && !a.struck, self.has(1, ASLEEP) && !b.struck];
-        // An immovable body takes nothing; a sleeper nothing from what is
-        // still itself.
-        let mut takes_part = [0, 1].map(|s| !self.has(s, IMMOVABLE) && !(sleeps[s] && (sleeps[1 - s] || self.has(1 - s, STILL))));
+        // An immovable body takes nothing; a sleeper nothing from another
+        // that stays asleep or from what cannot move and does not. One that
+        // was struck in this tick moves: the other must see its push, or
+        // the struck one would give up momentum that nobody takes (#63).
+        let stands = |s: usize| self.has(s, IMMOVABLE) && self.has(s, STILL);
+        let mut takes_part = [0, 1].map(|s| !self.has(s, IMMOVABLE) && !(sleeps[s] && (sleeps[1 - s] || stands(1 - s))));
         if !(takes_part[0] || takes_part[1]) {
             return (0, out, rubs);
         }
         // The table has no numbers for two sleepers: one was struck.
         let made;
         let shape = if self.flags & BOTH_ASLEEP == BOTH_ASLEEP {
-            made = Shape::new(self.bodies, cx.bodies);
+            made = Shape::new(self.bodies, cx.bodies, cx.contact_margin);
             &made
         } else {
             shape
@@ -619,8 +627,9 @@ impl Head {
             // the envelope. Shorten travel along the path until the normal
             // error fits well inside the margin. Later passes can then
             // finish the correction. Reserve the final pass for friction.
-            if !cx.last && error > cx.margin {
-                let remaining = ratio(cx.margin, 2 * error);
+            let margin = i64::from(cx.contact_margin.max(0)) * ONE;
+            if !cx.last && error > margin {
+                let remaining = ratio(margin, 2 * error);
                 out.until = (time + part(UNIT - time, remaining)) as i32;
             }
             if error > 0 {
@@ -644,6 +653,12 @@ impl Head {
         let off_touch = if same { end_touch } else { self.touch(start, off, reach, at_start, cx) };
         if let Some(Touch { normal, up, .. }) = off_touch {
             let (error, resting) = if same { end_contact } else { (target - along(add(start, off), normal), sides.resting_height(off, up, model)) };
+            // A push that one of the two holds for the other counts as
+            // received already, as far as that leaves less to correct: a
+            // record only makes a push smaller (see `record::seen` and
+            // `PairState::touch_by_momentum`).
+            let held = cx.marks.map_or([0; 3], |marks| seen(self.bodies[0] as usize, self.bodies[1] as usize, marks, cx.bodies, cx.contact_margin));
+            let error = error + along(held, normal).min(0);
             let mine = sides.shares(momentum, resting);
             let split = split(mine, pushes([a.off_pushes, b.off_pushes]));
             flags |= OFF_TOUCH | when(error > 0, OFF_PUSH);
@@ -803,13 +818,13 @@ mod tests {
         let mut bodies = Vec::new();
         for (d, &diameter) in sizes.iter().enumerate() {
             for (m, &mass) in masses.iter().enumerate() {
-                let motion = GrainMotion { pos: [i32::MIN + d as i32, 0, i32::MAX - m as i32], vel: [0; 3], rest: 0 };
+                let motion = GrainMotion { pos: [i32::MIN + d as i32, 0, i32::MAX - m as i32], ..GrainMotion::default() };
                 bodies.push(Body::new(bodies.len() as u64, motion, SphereBody { diameter, mass }, false, &params));
             }
         }
         for a in 0..bodies.len() as u32 {
             for b in 0..bodies.len() as u32 {
-                let shape = Shape::new([a, b], &bodies);
+                let shape = Shape::new([a, b], &bodies, 500);
                 let [first, second] = [a, b].map(|i| &bodies[i as usize]);
                 // The wide numbers the narrow ones were cut from.
                 let pushes = [first_pushes(first, second), first_pushes(second, first)];

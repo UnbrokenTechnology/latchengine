@@ -65,7 +65,7 @@ fn solve_bodies(bodies: &[Body], links: &LinkGroups, owned: usize, params: &Sphe
 fn solve_related(scene: Scene, owned: usize, config: &ResolverConfig) -> (Vec<GrainMotion>, ResolverStats) {
     let Scene { bodies, relations, params, .. } = scene;
     let passes = config.iterations;
-    let state = solve(scene, passes, config.impact_reach);
+    let state = solve(scene, config);
     let woken = find_woken(bodies, relations, &state, params, passes);
     let solved: Vec<GrainMotion> = (0..owned).into_par_iter().map(|i| state.finish(i, scene, woken[i])).collect();
     let stats = ResolverStats {
@@ -117,7 +117,7 @@ mod tests {
             let jitter = |seed: &mut u64| next(seed, 601) as i32 - 300;
             let pos = [i % 8 * 1_900 + 300, i / 64 * 2_000 + 1_500, i / 8 % 8 * 1_900 + 300];
             let pos = pos.map(|c| c + jitter(&mut seed));
-            start.push(GrainMotion { pos, vel: [next(&mut seed, 3_000) as i16, 0, 0], rest: 0 });
+            start.push(GrainMotion { pos, vel: [next(&mut seed, 3_000) as i16, 0, 0], ..GrainMotion::default() });
         }
         let (mut plain, mut shuffled) = (start.clone(), start);
         let links = LinkGroups::default();

@@ -33,7 +33,12 @@ const CONTACT_ROUNDS: usize = 4;
 const FARTHEST: i64 = FARTHEST_PUSH << (FINE_BITS - LENGTH_BITS);
 
 pub(crate) fn is_light_for(light: &Body, heavy: &Body) -> bool {
-    heavy.mass >= light.mass * MUCH_HEAVIER
+    is_light(light.mass, heavy.mass)
+}
+
+/// The same for two masses.
+pub(crate) fn is_light(light: i64, heavy: i64) -> bool {
+    heavy >= light * MUCH_HEAVIER
 }
 
 /// The push of a light body on a heavier one's momentum.
@@ -163,8 +168,11 @@ impl Light<'_> {
             None => return None,
         };
         // Standing still, the other leaves this room along the normal.
+        // A push that one of the two holds for the other (`PairState::held`)
+        // counts as received where that asks less of this body, and never
+        // where it would ask more: a record only makes a push smaller.
         let room = (pair.target() << (FINE_BITS - LENGTH_BITS)) - along(normal, fine(pair.start));
-        let bound = room + along(normal, theirs);
+        let bound = room + along(normal, theirs) + along(normal, fine(pair.held)).min(0);
         let index = planes.len();
         if pair.other.fixed {
             planes.push(Plane { normal, bound, stiff: RIGID });

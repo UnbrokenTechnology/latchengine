@@ -25,6 +25,7 @@ mod pair_pass;
 mod pair_push;
 #[cfg(feature = "tick_profile")]
 pub mod profile;
+mod record;
 mod relations;
 mod solver;
 mod tick;

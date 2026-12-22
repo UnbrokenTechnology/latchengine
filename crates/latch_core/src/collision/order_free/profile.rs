@@ -145,7 +145,7 @@ pub fn profiled_tick<G: GrainComponents>(
     if split {
         let timed = |passes: usize, reach: usize| {
             let start = Instant::now();
-            let state = solve(scene, passes, reach);
+            let state = solve(scene, &ResolverConfig { iterations: passes, impact_reach: reach, ..*config });
             let spent = start.elapsed().as_nanos() as u64;
             drop(state);
             spent
@@ -157,13 +157,13 @@ pub fn profiled_tick<G: GrainComponents>(
         profile.solve_estimate_ns = estimate.saturating_sub(setup);
         profile.solve_first_last_ns = two.saturating_sub(estimate);
         clock = Instant::now();
-        let state = solve(scene, passes, config.impact_reach);
+        let state = solve(scene, config);
         let full = lap(&mut clock);
         drop(state);
         profile.solve_middle_ns = full.saturating_sub(two);
         clock = Instant::now();
     }
-    let state = solve(scene, passes, config.impact_reach);
+    let state = solve(scene, config);
     profile.solve_ns = lap(&mut clock);
 
     let woken = find_woken(&bodies, &relations, &state, params, passes);

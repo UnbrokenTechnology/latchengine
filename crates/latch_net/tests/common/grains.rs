@@ -124,7 +124,7 @@ pub fn shoves(
                     x,
                     y: 0,
                     z,
-                    rest: 0,
+                    ..Vel::ZERO
                 },
                 late: next(most_late + 1),
                 to: next(servers) as usize,

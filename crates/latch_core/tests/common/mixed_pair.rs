@@ -48,7 +48,7 @@ fn server(scene: &MixedScene, params: SphereParams, config: ResolverConfig, ours
         balls.reverse();
     }
     for b in balls {
-        let vel = Vel { x: b.vel[0], y: b.vel[1], z: b.vel[2], rest: 0 };
+        let vel = Vel { x: b.vel[0], y: b.vel[1], z: b.vel[2], ..Vel::ZERO };
         add(b.key, EntityBuilder::new().with(Pos::at(b.pos)).with(vel).with(b.body));
     }
     for &(key, link) in &scene.links {
