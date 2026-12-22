@@ -72,6 +72,26 @@ impl TickInputs {
         Ok(())
     }
 
+    /// Add every input of `later`; for the same entity and component the
+    /// value of `later` counts.
+    pub fn merge(&mut self, later: &TickInputs) {
+        let values = later.values.iter();
+        self.values.extend(values.map(|(k, v)| (*k, v.clone())));
+    }
+
+    /// Add the inputs `from` has for the entity `key`.
+    pub fn merge_entity(&mut self, from: &TickInputs, key: Key) {
+        let of_key = from.values.range((key, 0)..=(key, ComponentId::MAX));
+        self.values.extend(of_key.map(|(k, v)| (*k, v.clone())));
+    }
+
+    /// Every entity with an input, in key order.
+    pub fn keys(&self) -> impl Iterator<Item = Key> + '_ {
+        let mut last = None;
+        let keys = self.values.keys().map(|&(key, _)| key);
+        keys.filter(move |&key| last.replace(key) != Some(key))
+    }
+
     pub fn contains<T: Component>(&self, key: Key) -> bool {
         self.values.contains_key(&(key, T::id()))
     }

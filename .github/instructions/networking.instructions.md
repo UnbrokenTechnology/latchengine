@@ -71,6 +71,7 @@ Average input-to-action latency: ~8 ms (half a tick).
 - Fixed spatial regions (~192 m grid, tunable)
 - One cell = one authoritative server instance
 - Handoff via snapshot → transfer → resume (no dual authority)
+- Built for servers in one process: the exchange, hand-over and border copies ([`docs/border-exchange.md`](../../docs/border-exchange.md)). Which server owns a cell is one function, `latch_net::authority::AuthorityMap`; the hash ring is not built.
 
 > **Idea to try (not decided, not implemented):** assign servers contiguous ranges of cells along a Hilbert curve, sized by entity count, and rebalance by moving range boundaries. See `docs/hilbert-curve-sharding.md`. The fixed cells and consistent hash ring described here remain the current design.
 

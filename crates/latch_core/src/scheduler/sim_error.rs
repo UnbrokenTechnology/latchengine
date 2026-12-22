@@ -34,4 +34,14 @@ pub enum SimError {
     InputComponentMissing { key: Key, component: ComponentId },
     #[error("tick {tick} is not in the history (oldest tick held: {oldest:?})")]
     TickNotHeld { tick: u64, oldest: Option<u64> },
+    /// A neighbour ended or failed. Between ticks the state is whole, but
+    /// nobody simulates that server's part of the world any more.
+    #[error("a neighbouring server is gone")]
+    NeighbourGone,
+    #[error("the servers are not at the same point: {reason}")]
+    OutOfStep { reason: String },
+    #[error("border exchange failed: {0}")]
+    Exchange(#[source] SystemError),
+    #[error("a game with neighbours runs tick by tick with them: use step, not advance")]
+    AdvanceWithNeighbours,
 }

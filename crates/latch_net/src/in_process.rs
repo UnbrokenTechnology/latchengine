@@ -1,10 +1,15 @@
 //! Client and server in one program: two queues, and states passed by
-//! reference count instead of copied.
+//! reference count instead of copied. And several servers in one program.
 
-use crate::transport::{ClientEnd, Disconnected, InputPacket, ServerEnd, StatePacket};
+use crate::transport::{
+    ClientEnd, Disconnected, InputPacket, PeerEnd, PeerPacket, ServerEnd, StatePacket,
+};
+use crate::NodeId;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 /// States waiting for a client that does not keep up: 16 ticks, 256 ms.
 /// The oldest is dropped for a new one, so a stalled client costs a fixed
@@ -125,5 +130,54 @@ impl Drop for ClientSide {
         *lock(&self.0.wake) = None;
         // Nobody will show these any more.
         drop(std::mem::take(&mut *lock(&self.0.states)));
+    }
+}
+
+/// One end of a connection between two servers. Nothing is dropped; the
+/// servers run in step, so no more than the packets of one tick wait.
+pub struct PeerSide {
+    to: Sender<PeerPacket>,
+    from: Receiver<PeerPacket>,
+}
+
+/// The two ends of a connection between two servers.
+pub fn peers() -> (PeerSide, PeerSide) {
+    let ((to_b, from_a), (to_a, from_b)) = (channel(), channel());
+    (
+        PeerSide {
+            to: to_b,
+            from: from_b,
+        },
+        PeerSide {
+            to: to_a,
+            from: from_a,
+        },
+    )
+}
+
+/// A connection between every two of `nodes`: for each node, in the order
+/// given, its ends and who is at the other.
+pub fn mesh(nodes: &[NodeId]) -> Vec<Vec<(NodeId, PeerSide)>> {
+    let mut ends: Vec<Vec<(NodeId, PeerSide)>> = nodes.iter().map(|_| Vec::new()).collect();
+    for a in 0..nodes.len() {
+        for b in a + 1..nodes.len() {
+            let (at_a, at_b) = peers();
+            ends[a].push((nodes[b], at_a));
+            ends[b].push((nodes[a], at_b));
+        }
+    }
+    ends
+}
+
+impl PeerEnd for PeerSide {
+    fn send(&mut self, packet: PeerPacket) -> Result<(), Disconnected> {
+        self.to.send(packet).map_err(|_| Disconnected)
+    }
+    fn receive(&mut self, patience: Duration) -> Result<Option<PeerPacket>, Disconnected> {
+        match self.from.recv_timeout(patience) {
+            Ok(packet) => Ok(Some(packet)),
+            Err(RecvTimeoutError::Timeout) => Ok(None),
+            Err(RecvTimeoutError::Disconnected) => Err(Disconnected),
+        }
     }
 }

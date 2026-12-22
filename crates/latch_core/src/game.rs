@@ -12,8 +12,8 @@
 
 use crate::ecs::{Component, EntityBuilder};
 use crate::scheduler::{
-    EntityRecord, History, Key, Schedule, SimError, Simulation, Snapshot, StateFrame, System,
-    TickInputs,
+    EntityRecord, History, Key, Neighbours, Proposal, Schedule, SimError, Simulation, Snapshot,
+    StateFrame, System, TickInputs,
 };
 use crate::time::FrameClock;
 use std::collections::{BTreeMap, VecDeque};
@@ -121,6 +121,11 @@ pub struct Game {
     history: History,
     rerun_from: Option<u64>,
     rollbacks: Rollbacks,
+    neighbours: Option<Box<dyn Neighbours>>,
+    /// With neighbours: inputs given here that the others do not know yet.
+    given: BTreeMap<u64, TickInputs>,
+    /// Have the servers agreed on what comes before the next tick?
+    agreed: bool,
     spent: Duration,
     costs: VecDeque<Duration>,
 }
@@ -155,6 +160,9 @@ impl Game {
             history: History::new(),
             rerun_from: None,
             rollbacks: Rollbacks::default(),
+            neighbours: None,
+            given: BTreeMap::new(),
+            agreed: false,
             spent: Duration::ZERO,
             costs: VecDeque::with_capacity(HISTORY),
         }
@@ -162,6 +170,89 @@ impl Game {
 
     pub fn lock_axis(&mut self, axis: Axis) {
         self.simulation.lock_axis(axis);
+    }
+
+    /// Run as one of several servers that share a world
+    /// (`docs/border-exchange.md`). From now on each step waits for the
+    /// others, so each game needs its own thread, and only `step` and its
+    /// variants run ticks. An input may be given to any of the servers. All
+    /// must join at the same tick, with the same seed and schedule.
+    pub fn join(&mut self, neighbours: impl Neighbours + 'static) {
+        self.neighbours = Some(Box::new(neighbours));
+        self.agreed = false;
+    }
+
+    /// Stop being one of several servers. The others are told by their next
+    /// step; the entities owned here stay here.
+    pub fn leave(&mut self) -> Result<(), SimError> {
+        if self.neighbours.take().is_some() {
+            for (tick, inputs) in std::mem::take(&mut self.given) {
+                self.inputs.entry(tick).or_default().merge(&inputs);
+            }
+            self.simulation.set_ghosts(&[])?;
+        }
+        Ok(())
+    }
+
+    /// Tell the other servers what came in late here and learn what came in
+    /// late there, once per new tick. Afterwards `pending_rerun` is the same
+    /// on every server. `step` does this itself; call it before only to
+    /// prepare for ticks run again. Without neighbours it does nothing.
+    pub fn agree(&mut self) -> Result<(), SimError> {
+        let Some(neighbours) = &mut self.neighbours else {
+            return Ok(());
+        };
+        if self.agreed {
+            return Ok(());
+        }
+        let tick = self.simulation.tick_number();
+        let oldest = self.history.oldest().unwrap_or(tick);
+        let mut inputs = std::mem::take(&mut self.given);
+        // An input given between `agree` and `step` can be too old by now.
+        let open = inputs.split_off(&oldest);
+        self.rollbacks.refused += inputs.values().map(|i| i.len() as u64).sum::<u64>();
+        let late = open.keys().next().copied().filter(|&t| t < tick);
+        let mine = Proposal {
+            tick,
+            seed: self.simulation.seed(),
+            oldest,
+            rerun_from: self.rerun_from.into_iter().chain(late).min(),
+            inputs: open,
+        };
+        let start = Instant::now();
+        let proposals = neighbours.agree(mine)?;
+        self.spent += start.elapsed();
+        for proposal in proposals {
+            let theirs = (proposal.tick, proposal.seed, proposal.oldest);
+            if theirs != (tick, self.simulation.seed(), oldest) {
+                return Err(SimError::OutOfStep {
+                    reason: format!(
+                        "(tick, seed, oldest tick held) is {:?} here and {theirs:?} there",
+                        (tick, self.simulation.seed(), oldest)
+                    ),
+                });
+            }
+            // The same order everywhere: of two values for one component
+            // at one tick, every server keeps the same one.
+            for (at, inputs) in &proposal.inputs {
+                self.inputs.entry(*at).or_default().merge(inputs);
+            }
+            if let Some(from) = proposal.rerun_from {
+                self.rerun_from = Some(self.rerun_from.map_or(from, |t| t.min(from)));
+            }
+        }
+        self.agreed = true;
+        Ok(())
+    }
+
+    /// Where inputs from outside go: straight into the log, or first to the
+    /// other servers.
+    fn given_at(&mut self, tick: u64) -> &mut TickInputs {
+        let log = match self.neighbours {
+            Some(_) => &mut self.given,
+            None => &mut self.inputs,
+        };
+        log.entry(tick).or_default()
     }
 
     pub fn simulation(&self) -> &Simulation {
@@ -206,10 +297,7 @@ impl Game {
 
     /// Set a component at the next tick boundary. Values persist until changed.
     pub fn input<T: Component + Copy>(&mut self, key: Key, value: T) {
-        self.inputs
-            .entry(self.next_tick())
-            .or_default()
-            .set(key, value);
+        self.given_at(self.next_tick()).set(key, value);
     }
 
     /// The inputs of `tick`, to add to. The last value for the same entity
@@ -220,7 +308,7 @@ impl Game {
     /// An older tick is refused, and nothing changes.
     pub fn inputs_at(&mut self, tick: u64) -> Result<&mut TickInputs, PastTick> {
         self.rerun_from(tick)?;
-        Ok(self.inputs.entry(tick).or_default())
+        Ok(self.given_at(tick))
     }
 
     /// Set a component at the start of `tick`, as [`inputs_at`](Self::inputs_at).
@@ -308,9 +396,11 @@ impl Game {
         mut sample: impl FnMut(&Simulation, &mut TickInputs),
         mut after_tick: impl FnMut(u64, &Simulation),
     ) -> Result<(), SimError> {
+        self.agree()?;
         self.settle(&mut sample, &mut after_tick)?;
         let id = self.next_tick();
         self.run_tick(&mut sample)?;
+        self.agreed = false;
         self.count_cost();
         after_tick(id, &self.simulation);
         Ok(())
@@ -362,9 +452,15 @@ impl Game {
     ) -> Result<(), SimError> {
         let start = Instant::now();
         let tick = self.next_tick();
+        if let Some(neighbours) = &mut self.neighbours {
+            neighbours.exchange(&mut self.simulation)?;
+        }
         self.history.record(&self.simulation);
         let mut commands = self.inputs.get(&tick).cloned().unwrap_or_default();
         sample(&self.simulation, &mut commands);
+        if let Some(neighbours) = &mut self.neighbours {
+            neighbours.share_inputs(&self.simulation, &mut commands)?;
+        }
         self.simulation.tick(&commands)?;
         // What can no longer be run again needs no log.
         let oldest = self.history.oldest().unwrap_or(tick);
@@ -392,7 +488,12 @@ impl Game {
         if self.costs.len() == HISTORY {
             self.costs.pop_front();
         }
-        self.costs.push_back(std::mem::take(&mut self.spent));
+        let waited = match &mut self.neighbours {
+            Some(neighbours) => neighbours.take_waited(),
+            None => Duration::ZERO,
+        };
+        let spent = std::mem::take(&mut self.spent);
+        self.costs.push_back(spent.saturating_sub(waited));
     }
 
     /// Feed elapsed wall time once per frame. Keep up to three batches of four steps.
@@ -420,6 +521,9 @@ impl Game {
         mut before_tick: impl FnMut(&Simulation, &mut TickInputs),
         mut after_tick: impl FnMut(u64, &Simulation),
     ) -> Result<u32, SimError> {
+        if self.neighbours.is_some() {
+            return Err(SimError::AdvanceWithNeighbours);
+        }
         let count = self.clock.add(elapsed);
         self.settle(&mut before_tick, &mut after_tick)?;
         for _ in 0..count {
@@ -444,12 +548,15 @@ impl Game {
     /// Restore a tick boundary. Requeue recorded commands from this tick on.
     /// Wall time, timing history, speculative input and the rollback
     /// history do not survive: inputs for ticks before this one are refused.
+    /// With neighbours, restore every server to the same tick.
     pub fn restore(&mut self, snapshot: &Snapshot) -> Result<(), SimError> {
         self.simulation.restore(snapshot)?;
         self.clock = FrameClock::default();
         self.inputs.clear();
         self.spawns.clear();
         self.history.clear();
+        self.given.clear();
+        self.agreed = false;
         self.rerun_from = None;
         self.rollbacks = Rollbacks::default();
         self.spent = Duration::ZERO;
