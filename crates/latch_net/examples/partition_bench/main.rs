@@ -31,6 +31,7 @@ mod summary;
 mod tally;
 mod tiles;
 
+use check::Case;
 use latch_core::collision::{BoxWalls, RegionResolver, ResolverConfig, SleepParams, SphereParams};
 use latch_core::Fraction;
 use owners::Rule;
@@ -140,7 +141,16 @@ fn main() {
                             field: 0,
                             late: false,
                         };
-                        check::check(bodies, seed, tiles, margin, setup, from, ticks, budget);
+                        let case = Case {
+                            count: bodies,
+                            seed,
+                            tiles,
+                            margin,
+                            from,
+                            ticks,
+                            budget,
+                        };
+                        check::check(case, setup);
                     }
                 }
             }

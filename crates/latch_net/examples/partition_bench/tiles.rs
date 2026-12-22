@@ -80,7 +80,7 @@ impl Tiles {
         let width = (2 * far + 1) as usize;
         let mut around = vec![0u16; width * width];
         let mut seen: Vec<u16> = Vec::new();
-        for (index, spots) in bins.chunks_exact(SPOTS).enumerate() {
+        for (index, spots) in bins.as_chunks::<SPOTS>().0.iter().enumerate() {
             if spots.iter().all(|&n| n == 0) {
                 continue;
             }

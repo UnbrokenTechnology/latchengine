@@ -156,7 +156,7 @@ impl Owners {
             Rule::RingShed => self.pass_on(cells, loads.to_vec(), mean, budget),
             Rule::RangeNeighbours => {
                 // Every server talks to one neighbour per tick, in turns.
-                for border in (1..self.servers).filter(|b| (*b as u64 + tick) % 2 == 0) {
+                for border in (1..self.servers).filter(|b| (*b as u64 + tick).is_multiple_of(2)) {
                     let (left, right) = (loads[border - 1], loads[border]);
                     let gap = left.abs_diff(right);
                     if gap * 100 > mean * EVEN {

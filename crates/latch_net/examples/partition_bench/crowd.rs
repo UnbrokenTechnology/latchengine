@@ -59,7 +59,7 @@ pub fn spawn(count: u64, seed: u64) -> (Plan, Vec<Body>) {
     let body = |key: u64| {
         let place = |salt| edge + draw(seed, key, 0, salt, (WORLD - 2 * edge) as u64);
         let home = [place(3), place(4)];
-        let slot = (key % 5 != 0).then(|| {
+        let slot = (!key.is_multiple_of(5)).then(|| {
             let offset = |salt| i64::from(draw(seed, key, 0, salt, 2 * radius as u64 + 1)) - radius;
             (5u64..)
                 .step_by(2)

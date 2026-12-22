@@ -40,6 +40,9 @@ pub struct Scenario {
 /// What every setup did in one tick; copies only if asked for.
 pub type Watched = Vec<(Tick, Option<Copies>)>;
 
+/// Bodies that changed bin: from, to.
+type Moves = Vec<(Bin, Bin)>;
+
 const CHUNK: usize = 8_192;
 
 impl Scenario {
@@ -96,7 +99,7 @@ impl Scenario {
             })
             .collect();
         let phase = self.phase;
-        let parts: Vec<(u64, Vec<Vec<(Bin, Bin)>>)> = chunks
+        let parts: Vec<(u64, Vec<Moves>)> = chunks
             .into_par_iter()
             .map(|(bodies, mut bins)| {
                 let mut there = 0;

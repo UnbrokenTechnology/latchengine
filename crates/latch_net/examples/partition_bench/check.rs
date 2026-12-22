@@ -109,17 +109,29 @@ struct Seen {
     bytes: u64,
 }
 
-/// Compare `ticks` ticks from `from` (a tick, or the start of the stay).
-pub fn check(
-    count: u64,
-    seed: u64,
-    tiles: Tiles,
-    margin: i32,
-    setup: Setup,
-    from: Option<u64>,
-    ticks: u64,
-    budget: u64,
-) {
+/// What to compare: `ticks` ticks from `from` (a tick, or the start of the
+/// stay).
+#[derive(Clone, Copy)]
+pub struct Case {
+    pub count: u64,
+    pub seed: u64,
+    pub tiles: Tiles,
+    pub margin: i32,
+    pub from: Option<u64>,
+    pub ticks: u64,
+    pub budget: u64,
+}
+
+pub fn check(case: Case, setup: Setup) {
+    let Case {
+        count,
+        seed,
+        tiles,
+        margin,
+        from,
+        ticks,
+        budget,
+    } = case;
     let setup = Setup { field: 0, ..setup };
     let mut scenario = Scenario::new(count, seed, &[tiles], &[setup], budget);
     while match from {
