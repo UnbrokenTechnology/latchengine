@@ -1,7 +1,7 @@
 //! Spheres of different sizes and masses, and links between them.
 
 use super::sand_scene::{Pos, Sand, Vel};
-use latch_core::collision::{Alternates, Remainder, DistanceLink, RegionResolver, ResolverConfig, ResolverStats, SphereBody, SphereParams};
+use latch_core::collision::{DistanceLink, RegionResolver, ResolverConfig, ResolverStats, SphereBody, SphereParams};
 use latch_core::ecs::{Component, World};
 use latch_core::scheduler::Key;
 use latch_core::spawn;
@@ -66,29 +66,7 @@ impl MixedScene {
 }
 
 pub fn order_free(iterations: usize) -> ResolverConfig {
-    ResolverConfig { order_free: true, iterations, alternates: alternates(), ..ResolverConfig::default() }
-}
-
-/// The issue #63 alternates named in `ALT` (comma separated), so that every
-/// suite can be run with any of them: `sleep` or `sleep=UNITS`.
-pub fn alternates() -> Alternates {
-    let mut alt = Alternates::default();
-    let names = std::env::var("ALT").unwrap_or_default();
-    for name in names.split(',').filter(|n| !n.is_empty()) {
-        let (name, value) = name.split_once('=').unwrap_or((name, ""));
-        match name {
-            "sleep" => alt.sleepers_pass = value.parse().unwrap_or(2),
-            "keep" => alt.sleepers_keep = true,
-            "follow" => alt.estimate_follows = value.parse().unwrap_or(1),
-            "exact" => alt.estimate_exact = true,
-            "fullstep" => alt.estimate_full_step = true,
-            "rem" => alt.remainder = match value { "contact" => Remainder::InContact, "never" => Remainder::Never, _ => panic!("rem={value}") },
-            "cut" => alt.cut_off = value.parse().unwrap_or(2),
-            "cutall" => (alt.cut_off, alt.cut_off_in_contact) = (value.parse().unwrap_or(2), true),
-            _ => panic!("unknown alternate {name}"),
-        }
-    }
-    alt
+    ResolverConfig { order_free: true, iterations, ..ResolverConfig::default() }
 }
 
 /// One server running a mixed scene without the scheduler.

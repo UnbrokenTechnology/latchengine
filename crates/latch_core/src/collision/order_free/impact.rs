@@ -30,9 +30,7 @@ fn hit(a: &Body, b: &Body) -> Option<(f32, [f32; 3])> {
     first_touch(offset(a.motion.pos, b.motion.pos), relative, reach(a, b))
 }
 
-/// Each striking body, when it hits, and whether it is the rear of a load
-/// that already moves together.
-fn strikes(scene: Scene) -> Vec<(usize, f32, bool)> {
+fn strikes(scene: Scene) -> Vec<(usize, f32)> {
     let Scene {
         bodies,
         relations,
@@ -54,7 +52,6 @@ fn strikes(scene: Scene) -> Vec<(usize, f32, bool)> {
             }
             let mut time = f32::INFINITY;
             let mut pushed = false;
-            let mut together = false;
             for &j in relations.of(i) {
                 let b = &bodies[j as usize];
                 if b.immovable {
@@ -84,7 +81,6 @@ fn strikes(scene: Scene) -> Vec<(usize, f32, bool)> {
                         if approach < 0. {
                             if b.mass <= a.mass {
                                 time = time.min(t);
-                                together |= moving_together;
                             }
                         } else if t == 0. {
                             pushed = true;
@@ -94,10 +90,10 @@ fn strikes(scene: Scene) -> Vec<(usize, f32, bool)> {
             }
             // A wave of closing contacts starts at its rear. Making every
             // pushed body another source would split the wave into pairs.
-            (time.is_finite() && !pushed).then_some((i, time, together))
+            (time.is_finite() && !pushed).then_some((i, time))
         })
         .collect();
-    roots.sort_unstable_by_key(|&(i, ..)| bodies[i].key);
+    roots.sort_unstable_by_key(|&(i, _)| bodies[i].key);
     roots
 }
 
@@ -173,7 +169,7 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize) 
     let mut load = vec![0.; bodies.len()];
     let mut arrival = vec![0.; bodies.len()];
     let mut across_gap = vec![None; bodies.len()];
-    for (k, &(i, ..)) in roots.iter().enumerate() {
+    for (k, &(i, _)) in roots.iter().enumerate() {
         owner[i] = k;
         layer[i] = 0;
         groups.push(Vec::new());
@@ -193,7 +189,7 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize) 
                 if (owner[j] != usize::MAX && (owner[j] != k || layer[j] != depth + 1)) || bodies[j].immovable {
                     continue;
                 }
-                let (root, hit_time, _) = roots[k];
+                let (root, hit_time) = roots[k];
                 let Some((time, transmitted, bridge)) = advance(
                     scene,
                     &bodies[i],
@@ -234,7 +230,7 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize) 
     }
     let mut local = vec![usize::MAX; bodies.len()];
     for (k, mut group) in groups.into_iter().enumerate() {
-        let (root, time, together) = roots[k];
+        let (root, time) = roots[k];
         // One awake light body already solves both neighbours in light_body.
         // A sleeping one cannot do so until it knows it has been struck.
         // Require a local heavy neighbour too. The global allocation
@@ -254,12 +250,7 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize) 
             }
             heavy && peer
         };
-        let follows = match scene.alt.estimate_follows {
-            0 => false,
-            1 => group.len() > 2,
-            _ => group.len() > 2 && together,
-        };
-        if !follows && !group.iter().any(needs_help) {
+        if !group.iter().any(needs_help) {
             continue;
         }
         group.sort_unstable_by_key(|&i| bodies[i].key);
@@ -353,7 +344,7 @@ fn solve_group(
     // velocity and its remainder (`PassState::kept`), so the passes of this
     // tick work with the slower whole speeds and nothing is lost over ticks.
     let mut kept = vec![DVec3::ZERO; group.len()];
-    if gain > 0. && !scene.alt.estimate_exact {
+    if gain > 0. {
         for (v, k) in solved.iter_mut().zip(&mut kept) {
             *k = *v - v.trunc();
             *v = v.trunc();
@@ -363,8 +354,7 @@ fn solve_group(
     // tick for everyone. A stationary neighbour can move only half the
     // margin. Shortening only its path would crush it under the striker.
     let fastest = solved.iter().map(|v| v.length()).fold(0., f64::max);
-    let whole = 1. - f64::from(time);
-    let remaining = if scene.alt.estimate_full_step { whole } else { whole.min(0.5 * f64::from(params.contact_margin.max(0)) / fastest.max(1.)) };
+    let remaining = (1. - f64::from(time)).min(0.5 * f64::from(params.contact_margin.max(0)) / fastest.max(1.));
     for (l, &i) in group.iter().enumerate() {
         let off = to_fixed(solved[l].to_array().map(|x| x as f32));
         states[i].kept = to_fixed(kept[l].to_array().map(|x| x as f32));

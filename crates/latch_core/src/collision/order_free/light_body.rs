@@ -65,9 +65,6 @@ pub(crate) struct Heavier<'a> {
     pub body: &'a Body,
     pub state: &'a PassState,
     pub pair: PairState,
-    /// The other is asleep and not woken by this push, and takes only this
-    /// share of it (1: all, like a wall); the light body keeps the rest.
-    pub takes: f32,
 }
 
 /// The light body's side of it.
@@ -152,9 +149,7 @@ impl Light<'_> {
         let bound = room + along(normal, theirs);
         let index = planes.len();
         if pair.other.fixed {
-            // A sleeper that takes less stands back by what it leaves.
-            let into = (bound - along(normal, units(self.free))).max(0.0);
-            planes.push(Plane { normal, bound: bound - f64::from(1.0 - h.takes) * into, stiff: RIGID });
+            planes.push(Plane { normal, bound, stiff: RIGID });
             return Some(index);
         }
         // `n` contacts push the heavier one; each is given a part of its mass.

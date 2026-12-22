@@ -12,8 +12,7 @@ use crate::collision::region_solve::contact_model;
 use crate::collision::rest_state::next_rest;
 use crate::collision::sphere_kernel::ContactModel;
 use crate::collision::vec3::{self, dot};
-use crate::collision::Remainder;
-use crate::collision::{Alternates, GrainMotion, SphereParams};
+use crate::collision::{GrainMotion, SphereParams};
 use rayon::prelude::*;
 
 /// How many relations are assumed to push a body in the first pass, when
@@ -71,7 +70,6 @@ pub(crate) struct Scene<'a> {
     pub relations: &'a Relations,
     pub links: &'a LinkGroups,
     pub params: &'a SphereParams,
-    pub alt: Alternates,
 }
 
 /// Run `passes` passes. After pass `k` a body's state depends on the bodies
@@ -86,7 +84,7 @@ pub(crate) fn solve(scene: Scene, passes: usize, impact_reach: usize) -> Solved 
     // One entry per body and relation, if any pair is unequal enough.
     let unequal = |i: usize| scene.relations.of(i).iter().any(|&j| is_light_for(&bodies[i], &bodies[j as usize]));
     let entries = if (0..bodies.len()).into_par_iter().any(unequal) { scene.relations.first(bodies.len()) } else { 0 };
-    if (entries > 0 || scene.alt.estimate_follows > 0) && impact_reach > 0 {
+    if entries > 0 && impact_reach > 0 {
         super::impact::seed(scene, &mut before, impact_reach);
     }
     let mut presses_before = vec![Press::default(); entries];
@@ -179,7 +177,6 @@ fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactMode
     let mut struck = me.struck;
     let mut until = 1.0_f32;
     let sleeps = body.asleep && !me.struck;
-    let passes_on = scene.alt.sleepers_pass > 0;
     let (mut end, mut off, mut pressed) = (me.end, sub(me.off, me.pressed), Fixed3::default());
     let mut by_heavier = Fixed3::default();
     let (mut end_pushes, mut off_pushes, mut touched) = (0, 0, me.touched);
@@ -190,9 +187,7 @@ fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactMode
     for (k, &j) in related.iter().enumerate() {
         let (other, it) = (&bodies[j as usize], &before.states[j as usize]);
         let other_sleeps = other.asleep && !it.struck;
-        // Two bodies that stay put have nothing to settle, unless one of
-        // them was handed a push that it now passes on.
-        if sleeps && (other_sleeps || other.is_still()) && !(passes_on && (me.off != [0; 3] || it.off != [0; 3])) {
+        if sleeps && (other_sleeps || other.is_still()) {
             continue;
         }
         let mut pair = PairState {
@@ -205,30 +200,16 @@ fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactMode
         };
         // A sleeping body does not yield to what merely leans on it, but a
         // hit moves it at once: otherwise a pebble would stop a truck.
-        // A push too slow to wake a sleeper moves neither body's place, but
-        // with `sleepers_pass` its momentum is shared out as between any two.
-        let mut leans = false;
         if sleeps || other_sleeps {
             let strikes = pair.strikes(params.sleep.wake_speed as f32);
             if sleeps && !strikes {
-                if !passes_on {
-                    continue;
-                }
-                leans = true;
+                continue;
             }
             pair.me.fixed = false;
             pair.other.fixed = other.immovable || (other_sleeps && !strikes);
-            struck |= sleeps && strikes;
+            struck |= sleeps;
         }
-        let place = if leans { Default::default() } else { pair.places(model, pass.last) };
-        if passes_on {
-            pair.other.fixed = other.immovable;
-        }
-        // What a sleeper that stays asleep takes of this body's momentum.
-        let mut takes = 1.0;
-        if scene.alt.sleepers_keep && pair.other.fixed && !other.immovable {
-            takes = pair.normal_by_momentum().map_or(1.0, |n| pair.height(model, n).max(0.0));
-        }
+        let place = pair.places(model, pass.last);
         // A correction across the free path can run out of room in
         // the envelope. Shorten travel along the path until the normal
         // error fits well inside the margin. Later passes can then
@@ -252,7 +233,7 @@ fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactMode
             // The lighter one works out the push, the heavier one takes it a
             // pass later. (One that sleeps works out nothing.)
             if light {
-                heavier.push(Heavier { entry: k, body: other, state: it, pair, takes });
+                heavier.push(Heavier { entry: k, body: other, state: it, pair });
             } else {
                 let theirs = before.presses[relations.mirror(entry + k)];
                 pressed = add(pressed, theirs.push);
@@ -264,16 +245,12 @@ fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactMode
             }
             continue;
         }
-        let mut push = pair.momentum(model, pass.last);
-        if takes < 1.0 {
-            push.off = to_fixed(to_f32(push.off).map(|v| v * takes));
-            push.pushes &= takes > 0.0;
-        }
+        let push = pair.momentum(model, pass.last);
         off = add(off, push.off);
         off_pushes += u32::from(push.pushes);
         touched |= push.touches;
     }
-    if sleeps && !struck && !passes_on {
+    if sleeps && !struck {
         return me;
     }
     if !heavier.is_empty() {
@@ -289,11 +266,6 @@ fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactMode
         }
         off_pushes += u32::from(by_heavier != Fixed3::default());
         pressed = add(pressed, by_heavier);
-    }
-    if sleeps && !struck {
-        // Still asleep: only the momentum it was handed changes.
-        let pushed = PassState { off: add(off, pressed), pressed, by_heavier, off_pushes: off_pushes.max(me.off_pushes), ..me };
-        return confine(body, pushed, params, model);
     }
     if until < 1. {
         end = add(me.shift, to_fixed(vec3::scale(to_f32(sub(me.end, me.shift)), until)));
@@ -386,13 +358,6 @@ impl Solved {
         let Scene { bodies, params, .. } = scene;
         let (body, state) = (&bodies[i], &self.last[i]);
         if body.asleep && !state.struck {
-            // What it was handed without being struck wakes it if it is
-            // enough to move by; it starts moving next tick.
-            let wakes = i64::from(scene.alt.sleepers_pass) << 8;
-            if wakes > 0 && largest(state.off) >= wakes {
-                let stored = state.off.map(split);
-                return GrainMotion { pos: body.motion.pos, vel: stored.map(|s| s.0), rest: 0, frac: stored.map(|s| s.1) };
-            }
             let rest = woken.rest(body.motion.rest);
             return GrainMotion { pos: body.motion.pos, vel: [0; 3], rest, frac: [0; 3] };
         }
@@ -406,6 +371,11 @@ impl Solved {
         }
         // A strike resets this body's counter. It need not have
         // pulled a support out from under anything above it.
+        let rest = if state.struck { 0 } else { next_rest(body.motion.rest, self.is_at_rest(i, moved, scene), &params.sleep) };
+        // A linked group falls asleep as a whole (see `LinkGroups::build`).
+        if params.sleep.ticks > 0 && rest >= params.sleep.ticks && !state.struck && !body.linked {
+            return GrainMotion { pos, vel: [0; 3], rest, frac: [0; 3] };
+        }
         let damping = if state.touched { params.linear_damping } else { 1.0 };
         // Only contacts lift a body out of something it stands on.
         let shift = if state.lifted { to_f32(state.shift) } else { [0.0; 3] };
@@ -414,26 +384,10 @@ impl Solved {
         // set aside in this one are velocity like the rest: damped with it,
         // added before rounding, and the new left-over stored. Per body and
         // in whole 1/256 units, so no order or region split changes it.
-        let keeps = match scene.alt.remainder {
-            Remainder::Always => true,
-            Remainder::InContact => state.touched,
-            Remainder::Never => false,
-        };
-        let left = [0, 1, 2].map(|a| if keeps { remainder(body.motion.vel[a], body.motion.frac[a]) + state.kept[a] } else { 0 });
+        let left = [0, 1, 2].map(|a| remainder(body.motion.vel[a], body.motion.frac[a]) + state.kept[a]);
         let left = if damping == 1.0 { left } else { to_fixed(to_f32(left).map(|v| v * damping)) };
         let total = add(to_fixed(carried.map(|v| v * damping)), left);
-        let cut = i64::from(scene.alt.cut_off) << 8;
-        let stops = largest(total) < cut && (scene.alt.cut_off_in_contact || !state.touched);
-        let stored = total.map(|v| match (stops, keeps) {
-            (true, _) => (0, 0),
-            (false, true) => split(v),
-            (false, false) => (split(v).0, 0),
-        });
-        let rest = if state.struck { 0 } else { next_rest(body.motion.rest, self.is_at_rest(i, moved, scene), &params.sleep) };
-        // A linked group falls asleep as a whole (see `LinkGroups::build`).
-        if params.sleep.ticks > 0 && rest >= params.sleep.ticks && !state.struck && !body.linked {
-            return GrainMotion { pos, vel: [0; 3], rest, frac: [0; 3] };
-        }
+        let stored = total.map(split);
         GrainMotion { pos, vel: stored.map(|s| s.0), rest, frac: stored.map(|s| s.1) }
     }
 
@@ -537,7 +491,7 @@ mod tests {
         let bodies = [body(1, 0), body(2, 1_903)];
         let links = LinkGroups::default();
         let relations = Relations::find(&bodies, &links, 500);
-        let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params: &params, alt: Alternates::default() };
+        let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params: &params };
         let mut state = Solved { last: vec![PassState::default(); 2], before_last: vec![PassState::default(); 2] };
         // Three units to spare. Both see a stationary neighbour in the
         // previous pass. Rounding 1.5 units inward twice costs four.
@@ -553,7 +507,7 @@ mod tests {
         let bodies = [Body::new(1, motion, SphereBody { diameter: 2_000, mass: 1 }, false, params)];
         let links = LinkGroups::default();
         let relations = Relations::find(&bodies, &links, 500);
-        let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params, alt: Alternates::default() };
+        let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params };
         let last = PassState { end: to_fixed(off), off: to_fixed(off), kept: to_fixed(kept), touched: true, ..PassState::default() };
         Solved { last: vec![last], before_last: vec![PassState::default()] }.finish(0, scene, Wake::None)
     }
