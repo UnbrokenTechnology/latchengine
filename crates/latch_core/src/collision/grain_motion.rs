@@ -50,11 +50,16 @@ pub struct ImpactRecord {
     /// and high half of a `u64`) that `held` may give to the bodies ahead:
     /// what the bodies behind lost when they gave it up.
     pub budget: [u32; 2],
+    /// Ticks since the oldest part of `held` left the bodies' velocities.
+    /// At 64 (`HELD_TICKS`) the push is released: handed to the bodies
+    /// around as far as `budget` pays for, and the rest dropped. So no
+    /// momentum is out of the bodies for longer than that.
+    pub waited: u32,
 }
 
 impl ImpactRecord {
     /// No record.
-    pub const NONE: Self = Self { behind: 0, ahead: 0, held: [0; 3], budget: [0; 2] };
+    pub const NONE: Self = Self { behind: 0, ahead: 0, held: [0; 3], budget: [0; 2], waited: 0 };
 
     /// `budget` as one number.
     pub fn energy(&self) -> u64 {
@@ -70,5 +75,18 @@ impl GrainMotion {
             let left = if self.frac[a] == -128 && self.vel[a] < 0 { 128 } else { i32::from(self.frac[a]) };
             i32::from(self.vel[a]) * 256 + left
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Components are hashed and copied as bytes: the size is part of what
+    // servers exchange, and a record of 32 bytes has no padding.
+    #[test]
+    fn a_grain_is_fifty_six_bytes() {
+        assert_eq!(std::mem::size_of::<ImpactRecord>(), 32);
+        assert_eq!(std::mem::size_of::<GrainMotion>(), 56);
     }
 }

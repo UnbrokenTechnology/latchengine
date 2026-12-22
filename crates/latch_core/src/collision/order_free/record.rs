@@ -46,7 +46,20 @@ pub(crate) struct Mark {
     /// The speed of this body when what it holds was last written (1/256
     /// units, per axis, never negative): `seen` shows no more of it.
     pub pace: Fixed3,
+    /// `ImpactRecord::waited` in this tick: ticks since the oldest part of
+    /// `held` left the bodies. From `HELD_TICKS` on it is released.
+    pub age: u32,
 }
+
+/// The most ticks momentum may be held, out of every body's velocity. In
+/// the tick in which a record's `Mark::age` reaches this, the estimate
+/// hands what it holds to the bodies around (as far as the energy that
+/// came with it pays) and drops the rest, and `finish` stores nothing held
+/// for a body no estimate released. What an estimate holds anew takes the
+/// greatest age of what was handed into it, so no part of it is younger
+/// than it looks: momentum that left the bodies in tick `t` is back in
+/// them, or gone, by tick `t + HELD_TICKS`.
+pub(crate) const HELD_TICKS: u32 = 64;
 
 /// `behind` is one of the bodies that push `ahead`, by their records: both
 /// carry one, `behind`'s mass is the smaller, and they are within the
@@ -129,6 +142,7 @@ pub(crate) fn carried(i: usize, scene: Scene) -> Mark {
         ahead: ahead.unwrap_or(0).min(u64::from(u32::MAX)) as u32,
         front: ahead.unwrap_or(0),
         pace: body.off.map(i64::abs),
+        age: if held == [0; 3] { 0 } else { stored.waited.saturating_add(1) },
         held,
         budget,
     }

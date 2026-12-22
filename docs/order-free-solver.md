@@ -42,7 +42,7 @@ A pass solves two things side by side for every body: **where it ends** (nothing
 
 `SphereBody { diameter, mass }` is an optional component. Without it a sphere has `SphereParams::diameter` and mass 1. `SphereBody::IMMOVABLE` as mass: moves by its own velocity only, through walls, whatever it meets.
 
-Velocities are stored in whole units per tick (10 µm), so a body moves with a momentum known to half a unit times its mass (the rest waits in `GrainMotion::frac` until it makes a whole unit). That is the limit in the table below: 1:1,000 at 300 units/tick should give the heavy one 0.6, which is stored as 0 or 1.
+Velocities are stored in whole units per tick (10 µm) with the part below one unit in `GrainMotion::frac` (1/256 unit). A body moves by whole units, so the part below one waits until it makes a whole unit; the solver works with the exact velocity, both parts together, and stores it exactly. The table below was measured when only whole units were kept: 1:1,000 at 300 units/tick should give the heavy one 0.6, which was stored as 0 or 1.
 
 ## A light body among heavy ones
 
@@ -83,7 +83,7 @@ The first edge uses the swept contact at the time of the first hit. Each further
 
 A light body with a heavier neighbour and either a comparable neighbour or a sleeping state calls for a joint estimate. Other contacts keep their ordinary starting state. The estimate uses the same rule in piles, on the floor and in flight.
 
-For each such group, sort bodies and contact pairs by key. Minimize kinetic energy over nonnegative normal impulses using projected conjugate gradients in `f64`. A direction changes both velocities by opposite impulses divided by the true masses. Stop a step at the first impulse that would turn negative and restart there. Each step costs linear time in the bodies and contacts, with at most 128 steps. A touching wall has zero inverse mass. The solver gives each body its estimated velocity, wakes sleepers whose velocity changes and advances from first touch for a common time limited by half the search margin. If rounding the estimate to stored whole velocities would increase total kinetic energy, truncate the estimate toward zero first. This can cost momentum as a heavy body picks up successive neighbours. Round to 1/256 unit and run all the usual passes, including friction, links and sleep checks.
+For each such group, sort bodies and contact pairs by key. Minimize kinetic energy over nonnegative normal impulses using projected conjugate gradients in `f64`. A direction changes both velocities by opposite impulses divided by the true masses. Stop a step at the first impulse that would turn negative and restart there. Each step costs linear time in the bodies and contacts, with at most 128 steps. A touching wall has zero inverse mass. The solver gives each body its estimated velocity, wakes sleepers whose velocity changes and advances from first touch for a common time limited by half the search margin. Round to 1/256 unit. If that would leave the group more kinetic energy than it had (whole numbers, with the velocities below one unit), round toward zero instead, and if that is still more, leave the group as it was (see "What the record can and cannot make"). Then run all the usual passes, including friction, links and sleep checks.
 
 A later push can put two bodies on crossing paths, particularly on the tick after a bend. A correction across a path runs out of room at half the margin per body. When predicted penetration along the normal exceeds the combined margin, the placement solve shortens the path instead. For first touch at t and error e, keep t + (1 − t) × margin / (2e) of the travel. At equal fractions on both paths the remaining normal error is half a margin. Use the earliest such limit over all neighbours and repeat on subsequent passes, leaving the final one for ordinary correction and friction. The shortened segment stays inside the swept envelope. Different neighbours may set different limits, so this is not a guarantee against crossing. Momentum still gets the ordinary paired impulses.
 
@@ -118,96 +118,129 @@ Equal masses skip the estimate but still check the placement limit. Profiling 10
 
 An estimate reaches R bodies from a strike and starts anew every tick. A body at its far edge used to meet the rest of a long row as if it were alone, though a truck stood behind it. Beyond the reach a slow push crossed only by ordinary passes, about 0.03 units of speed per tick at the far end (#63).
 
-Every body therefore stores an `ImpactRecord` (40 bytes in `GrainMotion::record`, copied with the velocity; `GrainMotion` is 64 bytes, 40 before the push could be held):
+Every body therefore stores an `ImpactRecord` (32 bytes in `GrainMotion::record`, copied with the velocity; `GrainMotion` is 56 bytes, 40 without the record):
 
 - `behind` (`u32`): the mass of the bodies that push it, itself included. A strike's estimate sets it: sort the members by their whole-number position along the striker's motion and add up the masses from the striker on; members level with each other get the same value. A touching neighbour (within the contact margin) with a smaller nonzero value is one of the bodies that push this one.
-- `owed` (`[i32; 3]`, 1/256 units per tick): a change of velocity that its pushers have not taken yet. Used only with `impact_lends`.
 - `ahead` (`u32`): the mass of the bodies it pushes, itself left out, counted the same way from the far end.
-- `held` (`[i32; 3]`, mass × 1/256 units per tick) and `budget` (`u64` in two `u32`, mass × (1/256 unit)²): momentum that the bodies behind have given up for bodies ahead that no estimate has reached yet, and the energy that may be used with it.
+- `held` (`[i32; 3]`, mass × 1/256 units per tick) and `budget` (`u64` in two `u32`, mass × (1/256 unit)²): momentum that the bodies behind have given up for bodies ahead that no estimate has reached yet, and the energy that may be used with it. Held momentum is in no body's velocity.
+- `waited` (`u32`): ticks since the oldest part of `held` left the bodies.
 
 The next tick's estimate uses the records in three ways.
 
 1. Pushers join the group of the body they push while the reach lasts, with a contact that lets them come closer by the gap between them and no more. Rounding leaves gaps of up to 42 units inside a row that moves as one.
-2. A member whose pushers lie outside the group gets them as one extra body in the solve: their recorded mass and their velocity by mass, both whole-number sums. What the solve takes from that body is noted as `owed` on the member. Until it is paid, ordinary passes see those pushers as if they had taken it already.
-3. A body that owes starts an estimate of its own over its pushers, before any other strike in the same layer can claim them. Every body behind takes the change directly, and a member with pushers farther back passes it on to them as its own `owed`. If more mass is reached than was recorded, the change is smaller by that ratio. If less, the debt waits.
+2. A member that pushes bodies outside its group gets them as one extra body in the solve, with their recorded mass (`ahead` of the neighbours it pushes, as cut this tick). What the solve gives that body is taken from the members now and stored as `held` on that member.
+3. A body that holds starts next tick's estimate over the bodies it pushes (after real strikes, before strikes that are only rounding between bodies of one row) and hands them their part. The push moves R bodies per tick, and nobody has momentum that was not given up first.
 
 Placement shares also use the mass behind each side, still capped at 2:1.
 
-**When a record ends.** At the start of each tick it is cut to what still touches the body, from stored state of the body and its neighbours only. No pusher and nothing pushed within the margin: the record is cleared. `behind` is at most the body's own mass plus its pushers' as they are now, so a broken row forgets the far part one body per tick. `owed` survives only while a pusher touches. A body that is asleep, falls asleep, is immovable, or moves faster than the contact margin per tick has no record. Sleeping bodies count as mass the usual way: the strike wakes them and its estimate records them.
+**When a record ends.** At the start of each tick it is cut to what still touches the body, from stored state of the body and its neighbours only. No pusher and nothing pushed within the margin: the record is cleared. `behind` is at most the body's own mass plus its pushers' as they are now, so a broken row forgets the far part one body per tick. A body that is asleep, falls asleep, is immovable, or moves faster than the contact margin per tick has no record. Sleeping bodies count as mass the usual way: the strike wakes them and its estimate records them.
 
-**Two limits.** A group with any member faster than the margin per tick counts no pushers outside and keeps no records. The estimate holds its members to half the margin in the tick of a hit, and faster pushers outside would run through them (at hit speed 3,000 this added a third of the momentum). A strike along gravity (within 60 degrees) keeps no records either. That push is weight, which resting contacts carry already; with records of it a free-standing pyramid slumped from 13,735 to 4,260.
+**Two limits.** A group with any member faster than the margin per tick keeps no records. The estimate holds its members to half the margin in the tick of a hit, and a push handed on from outside would run through them. A strike along gravity (within 60 degrees) keeps no records either. That push is weight, which resting contacts carry already; with records of it a free-standing pyramid slumped from 13,735 to 4,260.
 
-**Who pays for the bodies beyond the reach.** Three accounts exist. Only the first is on by default.
+**The switch.** `ResolverConfig::impact_holds` is on by default. Off: no record is written or read, and the solver is the one before the records (the column "No records" below). Both make no momentum.
 
-- **Held** (`ResolverConfig::impact_holds`, default). The mirror of lending. A member that pushes bodies outside its group gets them as one extra body in the solve, with their recorded mass (`ahead` of the neighbours it pushes, as cut this tick). What the solve gives that body is taken from the members now and stored as `held` on that member. A body that holds starts next tick's estimate over the bodies it pushes (after real strikes, before strikes that are only rounding between bodies of one row) and hands them their part. The push moves R bodies per tick, and nobody has momentum that was not given up first.
-- **Lent** (`impact_lends`). Count the pushers outside the group in full; they pay later (`owed`). Not bounded, see below. Off.
-- **Capped** (both switches off; the default before). Lend only as far as the members' energy does not rise. Not bounded either.
+**Lending is removed.** The first two accounts of the record let the bodies of an estimate move at once on the account of the bodies behind its edge, which paid later (`impact_lends`, and a version capped by the row's energy, the default for a while). Neither is bounded: take the pusher out of the world, or let another strike stop it, and the row keeps what it was lent. Measured with 48 lights, 1,000:1, hit at 300, pusher removed after tick 2: it had given up 8,176, and the row ended with 145,165 more than that (32,101 with the cap), for good. A mode known to make momentum must not be selectable, so the code and its `owed` field (12 bytes per body) are gone; commit 09c0abf has them.
 
 ### What the record can and cannot make
 
-Steven's condition (2026-12-21): momentum above the start is acceptable only if it is proven to last only a few ticks.
+Steven's condition (2026-12-21): momentum above the start is acceptable only if it is proven to last only a few ticks. With the held push nothing is above the start at any tick, so there is no waiting period to prove. What follows says which parts of that are proven and which are only tested.
 
-**Lending cannot be proven bounded, and is not.** A lent push is a claim on bodies outside the group. Nothing ties it to what they still have: take the pusher out of the world, or let another strike stop it, and the row keeps what it was lent. Measured (`a_row_cannot_keep_the_push_of_a_body_that_is_gone`): 48 lights, 1,000:1, hit at 300, pusher removed after tick 2. It had given up 8,176; the row ends with 153,340. That is 145,165 of momentum from nothing, for good. The capped account makes 32,101 the same way. There is no K and no cap to state, so `impact_lends` stays off.
+**Proven by construction** (whole numbers of what is stored, 1/256 units; the code is `solve_group` in `impact.rs` unless said):
 
-**Held: what holds by construction.** For one estimate, in whole numbers of what is stored (1/256 units; `solve_group`, "The ledger of a held push"):
+1. *Momentum in an estimate.* Σ mass × velocity of the members + Σ `held` is the same after the estimate as before, exactly, on every axis on which no member touches a wall. Rounding leftovers are added to what is held or, below 1/256 of velocity per member, dropped.
+2. *Energy in every estimate*, with or without a held push. Σ mass × speed² of the members + Σ `budget` does not rise. Both sums are worked out in `u128`. With a held push: if the members would end with more than they had plus the budget that came with the momentum handed to them, the attempt is thrown away and repeated with 63/64 of what the budget covers, then without handing anything on. Without one: an estimate whose rounding to 1/256 would leave the members more than they had is rounded towards zero instead (each member loses less than 1/256 unit of speed per axis), and if that is still more, it changes nothing.
+3. *The velocities in these sums are exact.* The solver works with the stored velocity including the part below one unit (`GrainMotion::frac`). Before, that part rode along outside every sum and came back at the end of the tick: a body whose velocity an estimate changed by Δ gained 2 × mass × remainder × Δ that no check saw. That was the 4.3e-4 of the starting energy in one tick that the last report laid on the passes (measured again: 4.31e-4 of 4.10e-4 in the worst tick came from the estimate, the passes took energy out in that tick).
+4. *Speed.* No member is handed more than brings it to the speed of the body that held, plus 2.5 units.
+5. *A record only makes a push of the passes smaller.* In a pass, the push between a body that holds and one it holds for is the smaller of the push without the record and the push with the held part counted as received, along the same normal (`PairState::touch_by_momentum`, and the bound of the plane in `light_body`). It is never larger than without the record, never turned round and never started by it, and both sides find the same. So the passes with records are the passes without them with some pushes weakened; the record gives them nothing to make momentum or energy from. (Before, the record changed the relative velocity a pass saw in either direction; two pushes meeting head-on made a pass throw a body of mass 1 off at 13,920, strikers at 300.)
+6. *Time.* No momentum is out of the bodies for more than 64 ticks (`HELD_TICKS`). A record's `waited` counts the ticks since the oldest part of what it holds left the bodies; what an estimate holds anew takes the greatest age handed into it. In the tick the age reaches 64 the estimate hands it to all its members alike, as far as rules 2 and 4 allow, and drops the rest; what no estimate released is not stored. Ordinary rows hold a push for 4 ticks (96 lights) to 13 (192 lights).
 
-1. *Momentum.* Σ mass × velocity of the members + Σ `held` is the same after the estimate as before, exactly, on every axis on which no member touches a wall. Rounding leftovers are added to what is held or, below 1/256 of velocity per member, dropped.
-2. *Energy.* Σ mass × speed² of the members + Σ `budget` does not rise. The estimate computes both sums in `u128`; if the members would end with more than they had plus the budget that came with the momentum handed to them, the attempt is thrown away and repeated with 63/64 of what the budget covers, then without handing anything on (and the waiting budget is halved, so a push that cannot go on ends).
-3. *Speed.* No member is handed more than brings it to the speed of the body that held, plus 2.5 units; the passes see a held push as at most the holder's speed plus 2.5 units.
+Everything else that touches `held` only removes it: no energy left, a holder asleep, immovable, faster than the margin per tick, or gone from the world.
 
-Everything else that touches `held` only removes it: no body to push and no energy left, a holder asleep, immovable, faster than the margin per tick, or gone from the world. So the cap on momentum and energy that the *estimate* makes above the start is 0, and there is no waiting period K: nothing is above the start at any tick.
+**Not proven: the ordinary passes.** They are the same with and without records (rule 5) and are not exact: every push on a body is rounded to 1/256 unit of its velocity, each side on its own. For a body of mass 1,000 that is up to 1.95 units of momentum per push, and up to 2 × 1,000 × speed / 512 of energy. Measured after the changes above: the energy of bodies and budgets together rose in one tick by at most 1.85e-6 of the start in a free row of 48 lights, 8.9e-8 in an awake row on the floor, and not at all in the three other rows of `keeping_remainders_adds_no_energy_over_a_long_push` (limit there: 5e-6; it was 5e-4). This is tested, not proven.
 
-**What is not proven.**
+*Why there is no check that throws a pass away.* The estimate can be checked because one estimate is a closed set of bodies that every server holding them solves alike. A pass has no such set: its energy is a sum over all bodies in the world, and a server holds only its own and copies near the border. A check on that sum would give two servers different answers, which is the one thing this solver may not do. A check per pair or per body does not exist either: the energy of several pushes on one body is not the sum of the pairs' (the body would have to know how many pushes its partner takes in the same pass, one neighbour farther than a pass may read), and a body that refused its part alone would break the pair's momentum. What a proof would need is exact momentum per push (velocities finer than 1/256 for heavy bodies) and the true number of pushes on both bodies of a pair; neither is in this change.
 
-- *The passes.* They are outside the ledger and work with rounded whole velocities. Measured drift: up to 4.3e-4 of the starting energy in one tick (free row of 48), 1.04e-4 for a row that moves as one. Rule 3 bounds what a pass sees, not what it does. Before rule 3 existed, two pushes meeting head-on made a pass throw a body of mass 1 off at 13,920 (strikers at 300), 3.15 times the starting energy in one tick. The attack tests found it; they are the only evidence that nothing like it is left.
-- *Dropping is a loss only along the push.* When two pushes meet head-on, each is dropped in part, and the sum of the two is no longer zero: up to 82,608 of 300,000 a side with 96 lights (315,654 with the capped account). Energy stays below the start throughout, but a body of mass 1 reached 2,770 with 48 lights.
-- *How long a held push can wait* has no proven bound in ticks. Its budget halves on every tick it cannot move, so it ends within 64 such ticks; ticks in which it moves a little are not bounded.
+**Also outside the record:**
+
+- *Sleepers at the edge of an estimate* take part of a strike without moving. A row of 48 sleeping lights loses 808 of 300,000 in the first three ticks, in the passes (771 before these changes; 16 for the same row awake and free).
+- *Places.* Moving bodies out of overlaps lifts them. A struck pyramid gains up to 8.4% of its starting energy as height without records (20 wide, asleep, hit at 300) and up to 1.4% with them.
 - *Masses in the records can count a body twice* in piles (several pushers). The ledger does not depend on them being right; how well the push is shared does.
 
-**The attacks** (`order_free_push_bound.rs`; each asserts momentum with what is held never above what was brought, plus rounding of 0.5 units per unit of mass, and energy with budgets never above the start by more than 2e-4, unless said):
+#### Head-on
+
+Two heavy bodies hit a row from both ends at 300 (`head_on_table`, 2,000 ticks). The row has no momentum along its length at the start and should end at rest. It does not, with or without records:
+
+| Lights, row | With records: most / at the end | Without: most / at the end | Fastest body, with / without |
+|---|---|---|---|
+| 30, asleep or awake | 51,273 / 51,273 | 0 / 0 | 296 / 296 |
+| 48, asleep | 87,249 / 52,348 | 217,375 / 217,190 | 295 / 299 |
+| 48, awake | 150,816 / 0 | 201,346 / 200,925 | 384 / 563 |
+| 96, asleep | 97,813 / 837 | 1,895 / 1,895 | 295 / 1,921 |
+| 96, awake | 32,755 / 31,969 | 2,791 / 2,791 | 340 / 1,920 |
+| 97, asleep | 94,338 / 330 | 20,973 / 184 | 295 / 2,313 |
+| 97, awake | 84,598 / 26 | 1,703 / 1,699 | 295 / 2,014 |
+| 192, asleep | 285,576 / 112,630 | 25,978 / 25,978 | 295 / 493 |
+| 192, awake | 96,813 / 345 | 962 / 20 | 295 / 599 |
+
+(Momentum of 300,000 a side; "most" is the largest sum of bodies and records at any tick.)
+
+What happens: each strike's estimate reaches 16 bodies, so each end is solved as if the middle were free, and the two heavy bodies go on towards each other at about 293. The row between them jams. Each side then loses its push on its own: a heavy body whose place no longer moves falls asleep and its remaining momentum goes with it, and a push that is held and cannot be handed on is dropped when its energy or its 64 ticks run out. The two sides do not lose the same in the same tick, so the sum is not zero on the way, and it stays so if the row is still moving when the last push is dropped. It is a loss on each side: the sum never exceeds what one side brought (asserted), and the energy never rises (asserted; without records one row of 97 gains 6.1%).
+
+Not reduced: which side loses more is decided by key order and by the tick each body falls asleep, and it changes with any detail (with a limit of 16, 64 or 256 ticks the sums at the end are 102,663, 301,031 and 175,154 over the ten rows; ordinary rows are the same with all three). Reduced: the light body that the passes threw out along the row (2,770 with 48 lights before; 1,920 to 2,313 without records) is gone with rule 5: nothing is faster than 384 with records.
+
+A fix would have to stop two loads that meet beyond each other's reach in one estimate. That is the first item under "Not done yet", not the record.
+
+#### The attacks
+
+`order_free_push_bound.rs`; each asserts momentum with what is held never above what was brought, plus rounding of 0.5 units per unit of mass, and energy with budgets never above the start by more than 2e-4, unless said. Run any of them without records with `COMPARE=off`.
 
 | Attack | Result with the held push |
 |---|---|
-| Pusher removed after tick 1 to 80, 48 and 96 lights | nothing made (lent: 145,165; capped: 32,101) |
+| Pusher removed after tick 1 to 80, 48 and 96 lights | nothing made (lending made 145,165, capped 32,101) |
 | Rows of 48, 96, 192 lights at 120 to 450, on the floor asleep and free, 1,500 ticks | never above the start |
 | A motor sets the pusher back to 300 every tick, 3,000 ticks | only what the motor brings; nothing faster than 303; far end at 295 or more |
 | Row wedged against an immovable body, motor every third tick, 3,000 ticks | energy never above what the motor put in |
-| Strikes from both ends, 30 to 97 lights, 2,000 ticks | energy never above the start; momentum see above |
+| Strikes from both ends, 30 to 97 lights, asleep and awake, 2,000 ticks | energy never above the start; momentum see "Head-on" |
 | Closed rings of 40 to 200, one or more heavy, free and on the floor, 3,000 ticks | energy never rises by more than 3e-4 of the start |
-| Pyramids of 6, 12, 20 struck from the side at 120 to 3,000, awake and asleep | at most 0.58% above the start (0.71% with the capped account: the passes) |
+| Pyramids of 6, 12, 20 struck from the side at 120 to 3,000, awake and asleep | at most 1.4% above the start (8.4% without records) |
 | Holders removed every 7th tick; friction and damping until all sleep | energy only falls; ends at rest with nothing held |
+| Every body stopped while a push is on its way (96 and 192 lights) | nothing held 38 to 55 ticks later; the bodies got 0 to 19 of 1,437 to 4,722 |
+| Longest hold, rows, head-on and wedged, 2,000 ticks | 4, 13, 63, 63, 63 ticks |
 | Held push crossing a border between two servers, 96 and 192 lights, 7 places | same bits as one server |
 | 2,000 mixed bodies rammed from both sides, 1,500 ticks | most 0.9987 of the start |
-| 20,000 mixed bodies rammed from both sides, 10,000 ticks (ignored test) | peak energy 2.0130 of the start against 2.0106 with the capped account (the scene starts pressed together, and pushing it apart lifts it); fastest body 592 against 767; all asleep at the end |
+| 20,000 mixed bodies rammed from both sides, 10,000 ticks (ignored test) | not run again (the test now compares with no records, and the build machine was paused when it was due). Before the hardening: peak energy 2.0130 of the start against 2.0106 with capped lending (the scene starts pressed together, and pushing it apart lifts it); fastest body 592 against 767; all asleep at the end |
 
-Straight rows on the floor, 1,000:1, hit at 300, sleeping on (`slow_push_table`, `ACCOUNT=held|capped|lent`; common speed 146.5 for 48 lights and 143.1 for 96):
+#### The slow push
 
-| | Before | Sleeper fix only | Capped | Lent | **Held (default)** |
-|---|---|---|---|---|---|
-| 48 lights: lost of 300,000 at 300 / 1,000 ticks | 2,220 / 2,838 | 1,286 / 1,660 | 423 / 951 | 992 / 992 | −36 / −31 |
-| far end at 300 / 1,000 ticks | 7 / 26 | 8 / 27 | 84 / 108 | 146 / 146 | 146 / 146 |
-| far end at 95% of common speed | never | never | never | tick 4 | tick 7 |
-| overlap at 1,000 ticks | 17.75% | 17.95% | 1.15% | 0.00% | 0.05% |
-| energy above the start | never | never | never | 18.1%, 2 ticks | never |
-| momentum above the start, at most | 0 | 0 | 30,367 | 143,297 | 39 (rounding) |
-| momentum made if the pusher goes after tick 2 | 0 | 0 | 32,101 | 145,165 | 0 |
-| 96 lights: far end at 300 / 1,000 ticks | 0 / 6 | 0 / 6 | 22 / 50 | 142 / 142 | 143 / 143 |
-| 96 lights: far end at 95% | never | never | never | tick 9 | tick 26 |
-| 96 lights: overlap, peak / at 1,000 ticks | 41.60% / 39.75% | 41.45% / 39.75% | 61.25% / 2.80% | 4.45% / 0.00% | not measured / 0.00% |
-| 48 lights hit at 3,000: far end at 300 / 1,000, 95% | | | 855 / 1,465, tick 391 | same | same |
-| 96 lights hit at 3,000: far end at 300 / 1,000, 95% | | | 1,241 / 1,241, never | same | same |
+Straight rows on the floor, 1,000:1, hit at 300, sleeping on (`slow_push_table`; `ACCOUNT=off` for the column without records; common speed 146.5 for 48 lights and 143.1 for 96). "Lost" counts whole units of velocity, as the earlier columns did. With the part below one unit (from the traces of `trace_row`) the held push loses 808 with 48 lights and 1,651 with 96; before the hardening it lost 771 and 1,769.
 
-Cost of the held push: `GrainMotion` 64 bytes instead of 40, one more copy hop (61), and 49.9 ms per tick instead of 38.8 for 20,000 falling bodies (`mixed_cost`, four alternating runs each on the Windows machine, 49.3 to 50.5 against 38.6 to 39.0).
+| | Before #63 | No records (`impact_holds` off) | Capped lending (removed) | Lending (removed) | Held, before the hardening | **Held (default)** |
+|---|---|---|---|---|---|---|
+| 48 lights: lost of 300,000 at 300 / 1,000 ticks | 2,220 / 2,838 | 2,293 / 2,184 | 423 / 951 | 992 / 992 | −36 / −31 | 992 / 992 |
+| far end at 300 / 1,000 ticks | 7 / 26 | 8 / 27 | 84 / 108 | 146 / 146 | 146 / 146 | 146 / 146 |
+| far end at 95% of common speed | never | never | never | tick 4 | tick 7 | tick 9 |
+| overlap, peak / at 1,000 ticks | | 21.25% / 18.30% | / 1.15% | / 0.00% | / 0.05% | 3.75% / 0.00% |
+| energy above the start | never | never | never | 18.1%, 2 ticks | never | never |
+| energy up in one tick, at most (of the start) | | | | | 4.3e-4 | 1.85e-6 |
+| momentum above the start, at most | 0 | 0 | 30,367 | 143,297 | 39 (rounding) | 0 |
+| momentum made if the pusher goes after tick 2 | 0 | 0 | 32,101 | 145,165 | 0 | 0 |
+| 96 lights: lost at 300 / 1,000 ticks | | 2,934 / 2,082 | 1,301 / 1,475 | 2,368 | 1,346 / 1,346 | 1,357 / 1,357 |
+| 96 lights: far end at 300 / 1,000 ticks | 0 / 6 | 0 / 6 | 22 / 50 | 142 / 142 | 143 / 143 | 142 / 142 |
+| 96 lights: far end at 95% | never | never | never | tick 9 | tick 26 | tick 24 |
+| 96 lights: overlap, peak / at 1,000 ticks | 41.60% / 39.75% | 41.10% / 39.00% | 61.25% / 2.80% | 4.45% / 0.00% | not measured / 0.00% | 8.45% / 0.05% |
+| 48 lights hit at 3,000: far end at 300 / 1,000, 95% | | 1,464 / 1,464, tick 190 | 855 / 1,465, tick 391 | same | same | 872 / 1,169, never |
+| 96 lights hit at 3,000: far end at 300 / 1,000, 95% | | 1,369 / 1,369, tick 123 | 1,241 / 1,241, never | same | same | 1,410 / 1,410, tick 121 |
+| 48 lights, free (no floor): far end at 95% (the striker arrives at tick 183) | | never | never | tick 188 | tick 199 | tick 202 |
 
-The free row of 48 (no floor) reaches 95% on tick 199 with the held push (188 lent, never capped). The negative loss is rounding in the row's favour, below 0.5 units per unit of mass.
+The column without records was measured again with the exact velocities (its figures in the last version of this table were 1,286 / 1,660 lost and 17.95% overlap).
 
-With the capped account the 96-light row is squeezed harder on the way (peak 61% instead of 42%) before it relaxes: the near part gets going sooner than the far part can follow. The figures of the first four columns are the same bit for bit on an M1 Max and on a Windows x86-64 machine.
+Fast hits (3,000) get no record until the row has slowed below the margin per tick, and are pressed together completely on the way (peak overlap 100%) with or without records. Which of them then comes apart again is chance: with the exact velocities the row of 48 no longer does with records and now does without, and the row of 96 does in both.
+
+Cost: `GrainMotion` is 56 bytes (40 without records, 64 with the lending field), one more copy hop (61), and 53.6 ms per tick for 20,000 falling bodies against 56.4 for the head before the hardening and 41.3 without records (`mixed_cost`, medians of four alternating runs each on the Windows machine while another job built on it: 49.6 to 54.4 and one of 82.9; 54.9 to 57.1; 36.9 to 45.2 and one of 85.2). On the quiet machine the last measurement was 49.9 against 38.8.
 
 "Sleeper fix": a sleeper used to ignore a sleeper that the estimate struck in the same tick, while the struck one shared momentum with it. That momentum vanished. It was most of what the fast rows lost (20,656 of 3,000,000 before, 2,196 after) and is independent of the records.
 
-Fast hits (3,000) are unchanged by the records in the first ticks, because of the first limit, and are the same with every account. Once the row has slowed below the margin the records apply: 48 lights reach a common 1,465 at tick 391 with no overlap left (before: 1,722 and 1,190 with 83% overlap after 1,000 ticks). 96 lights stay apart at 1,598 and 1,241.
-
-Agreement: `a_recorded_push_across_a_border_agrees_with_one_server` cuts the 48-light row at four places, with the row awake or asleep and lending on or off (`a_held_push_across_a_border_agrees_with_one_server` does it for the held push in 96 and 192 lights), and compares positions, velocities, remainders and records with one server, and two body orders on one and four threads.
+Agreement: `a_recorded_push_across_a_border_agrees_with_one_server` cuts the 48-light row at four places, with the row awake or asleep and records on or off (`a_held_push_across_a_border_agrees_with_one_server` does it for the held push in 96 and 192 lights), and compares positions, velocities, remainders and records with one server, and two body orders on one and four threads. The slow-push table with and without records and the head-on table are the same line for line on an M1 Max and on a Windows x86-64 machine (62 lines), and the whole suite passes on both.
 
 ## Two servers
 
@@ -328,13 +361,13 @@ Momentum is kept because a body's velocity is its displacement without the movin
 ## Not done yet
 
 - **Transmission through light bodies remains local.** Two scenes can agree inside the copy distance and have different masses at the unseen end. Their exact common speeds differ. Competing strikes can also divide a load. At 1,000:1 and 3,000, 24 lights on the floor reached 1,480 at both ends on tick two (3.85% peak overlap). With 20 passes and the same reach, the ends still took two ticks. At 48 and 96 lights there were still crossings and 100% peak compression. At 300, the far end of both longer rows was stationary after 600 ticks and the 96-light row ended 41.70% compressed. With the combined wake rule, the fast 48- and 96-light rows flagged 39 and 388 crossings, up from 21 and 107 with the impact changes alone.
-- **The held push is proven only inside the estimate** (#63, see "What the record can and cannot make"). The passes are not in its ledger; two pushes meeting head-on lose momentum unevenly and can leave a light body at nine times the strikers' speed, with total energy below the start. A free row (no floor) still takes about 200 ticks. Fast hits get no record until the row has slowed below the margin per tick. `impact_lends` and its `owed` field (12 bytes per body) remain only for comparison and can be removed. The figures elsewhere in this document were measured before the remainder and the records.
+- **The ordinary passes are not proven to keep momentum and energy** (#63, see "What the record can and cannot make"): each push is rounded to 1/256 unit of velocity on each side, sleepers at the edge of an estimate take part of a strike, and no check can throw a pass away without breaking the agreement between servers. Measured rise of energy in one tick: at most 1.85e-6 of the start. Two loads that meet head-on beyond each other's reach jam and lose their momentum unevenly, with or without records. Fast hits get no record until the row has slowed below the margin per tick. The figures elsewhere in this document were measured before the solver worked with velocities below one unit.
 - **Closing gaps and sideways motion are estimates.** The projected constraint can move a body before the gap closes. Only gaps inside the search margin are forecast after the first hit. In the 12-light row with gaps of 400 at 300, both ends reached 145 instead of the ideal rounded 149. In a bend, lights can leave the row, so a straight row's common speed is only a reference.
 - **Sleep in arbitrary piles is unproven.** A moving support's final pass can differ from the penultimate one used to test withdrawal. The check uses one free step of gravity and does not solve for a static balance of forces across a group.
 - **A falling pile still has deep presses for a moment**, about 30% of the small sphere's width, as it does with spheres that are all alike.
 - **A chain that whips loses energy**: links that turn faster than 64 steps per tick can follow are held together at the expense of energy.
 - **Copies are chosen by the caller.** Nothing in `latch_net` sends them yet; the tests and the demos exchange them inside one process. Copying whole groups limits how much one chain may hold together: a net across a whole world would be copied to every server.
-- **No test compares two kinds of CPU.** The arithmetic should give the same bits on any IEEE 754 machine. The slow-push table was the same on ARM and x86-64 when run by hand.
+- **No test compares two kinds of CPU.** The arithmetic should give the same bits on any IEEE 754 machine. The slow-push and head-on tables were the same on ARM and x86-64 when run by hand.
 - **Not combined with locked sleeping.** A locked block moves as one body however wide it is, so it needs one owner or a copy of the whole block.
 - **Sleep**: one awake grain brings back the full neighbour search. Very deep piles (200 layers) still have a third awake after 1,500 ticks. A struck sleeping body moves in the same tick. A heavy body that drifts slower than `rest_speed` without gravity falls asleep and loses its momentum.
 - **Falling piles are braked** by `linear_damping` as in the default solver.

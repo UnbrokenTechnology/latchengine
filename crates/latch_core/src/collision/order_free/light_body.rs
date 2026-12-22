@@ -69,7 +69,8 @@ pub(crate) struct Heavier<'a> {
     pub entry: usize,
     pub body: &'a Body,
     pub state: &'a PassState,
-    /// Added to its momentum as the light body sees it (see `record::seen`).
+    /// What a record adds to its momentum as the light body sees it (see
+    /// `record::seen`); only ever lowers what is asked of the light body.
     pub seen: Fixed3,
     pub pair: PairState,
 }
@@ -142,7 +143,7 @@ impl Light<'_> {
     fn add_contact(&self, h: &Heavier, x: [f64; 3], model: &ContactModel, planes: &mut Vec<Plane>) -> Option<usize> {
         let (pair, old) = (&h.pair, &self.pressed[h.entry]);
         // The heavier one has not taken the last change yet, but will.
-        let its_off = add(add(h.state.off, h.seen), old.change);
+        let its_off = add(h.state.off, old.change);
         let theirs = units(its_off);
         let motion = [0, 1, 2].map(|k| (x[k] - theirs[k]) as f32);
         let normal = match first_touch(pair.start, motion, pair.reach) {
@@ -152,8 +153,11 @@ impl Light<'_> {
             None => return None,
         };
         // Standing still, the other leaves this room along the normal.
+        // A push that one of the two holds for the other (`h.seen`) counts
+        // as received where that asks less of this body, and never where it
+        // would ask more: a record only makes a push smaller.
         let room = f64::from(pair.target() - dot(pair.start, normal));
-        let bound = room + along(normal, theirs);
+        let bound = room + along(normal, theirs) + along(normal, units(h.seen)).min(0.0);
         let index = planes.len();
         if pair.other.fixed {
             planes.push(Plane { normal, bound, stiff: RIGID });

@@ -569,14 +569,13 @@ fn budgets(run: &MixedRun) -> f64 {
     run.states().values().map(|s| s.1.record.energy() as f64 / 65_536.).sum()
 }
 
-// The impact estimate rounds a group towards zero when storing it would
-// add energy, and the remainder gives back later what that took out.
-// Giving it back must not add energy either: over 1,000 ticks the energy
-// with remainders never rises (measured: by 0.0013% of the start once, in
-// the spaced row), and what is stored never exceeds the start. A push that
-// is held takes energy out of the bodies and gives part of it to the bodies
-// ahead later: the bodies' energy and what the records may still give,
-// together, never rise.
+// The solver works with the exact velocity, the part below one unit
+// included, and no estimate may leave its bodies more energy than they had
+// (whole numbers). Over 1,000 ticks the energy with remainders never rises
+// by more than the rounding of the passes, and what is stored in whole
+// units never exceeds the start. A push that is held takes energy out of
+// the bodies and gives part of it to the bodies ahead later: the bodies'
+// energy and what the records may still give, together, never rise.
 #[test]
 fn keeping_remainders_adds_no_energy_over_a_long_push() {
     let runs = [
@@ -588,18 +587,22 @@ fn keeping_remainders_adds_no_energy_over_a_long_push() {
     ];
     for (name, mut run) in runs {
         let (start, _) = energies(&run);
-        let mut low = start;
+        let (mut low, mut most) = (start, 0f64);
         for tick in 1..=1000 {
             run.tick();
             let (stored, exact) = energies(&run);
             let exact = exact + budgets(&run);
             assert!(stored <= start, "{name} tick {tick}: stored {stored} of {start}");
-            // 5e-4: the passes are not part of the ledger. Measured: 4.3e-4
-            // of the start in one tick (free row, tick 195), 1.04e-4 for
-            // a row that moves as one (asleep, tick 404).
-            assert!(exact - low <= 5e-4 * start, "{name} tick {tick}: {exact} after {low}");
+            // The estimate cannot raise this sum (whole numbers, checked
+            // in every estimate). The passes can, by the rounding of a
+            // push to 1/256 unit. It used to be 4.3e-4 of the start in one
+            // tick (free row), nearly all of it from the estimate, whose
+            // ledger left out the stored velocity below one unit.
+            most = most.max((exact - low) / start);
+            assert!(exact - low <= 5e-6 * start, "{name} tick {tick}: {exact} after {low}");
             low = low.min(exact);
         }
+        println!("RISE {name}: at most {most:.2e} of the start above an earlier low");
     }
 }
 
@@ -628,8 +631,10 @@ fn slow_push_table() {
         // Ticks with more momentum than at the start, by more than rounding
         // explains (half a unit for each body), and the last of them.
         let (mut ahead, mut last) = (0, 0);
+        let mut peak = 0f64;
         for tick in 1..=1000 {
             run.tick();
+            peak = peak.max(run.overlap().0);
             if run.momentum()[0] - initial > 0.5 * f64::from(2000 + lights) {
                 ahead += 1;
                 last = tick;
@@ -655,7 +660,7 @@ fn slow_push_table() {
             }
         }
         println!(
-            "PUSH {name}: far end at 95% on tick {reached} (0 = never), energy at the end {:.4} of the start, largest rise above an earlier low {:.4}%, above the start by at most {:.4}% on {above} ticks, momentum above the start by at most {most:.0}, by more than rounding on {ahead} ticks, the last {last}",
+            "PUSH {name}: far end at 95% on tick {reached} (0 = never), peak overlap {peak:.2}%, energy at the end {:.4} of the start, largest rise above an earlier low {:.4}%, above the start by at most {:.4}% on {above} ticks, momentum above the start by at most {most:.0}, by more than rounding on {ahead} ticks, the last {last}",
             energies(&run).0 / start,
             rise * 100.,
             over * 100.

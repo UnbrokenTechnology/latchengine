@@ -5,10 +5,9 @@
 //! record (see `record`).
 
 use super::body::Body;
-use super::fixed::{to_f32, to_fixed};
-use super::fixed::add;
+use super::fixed::{to_f32, to_fixed, Fixed3};
 use super::light_body::is_light;
-use super::record::{follows, is_calm, mass_of, pushed_by, seen, Mark};
+use super::record::{follows, is_calm, mass_of, pushed_by, seen, Mark, HELD_TICKS};
 use super::relations::reach;
 use super::solver::{PassState, Scene};
 use crate::collision::sweep_toi::first_touch;
@@ -540,6 +539,12 @@ fn solve_group(scene: Scene, states: &mut [PassState], marks: &mut [Mark], group
     let mut gift = vec![[0i128; 3]; members.len()];
     let mut hold = vec![[0i128; 3]; members.len()];
     let (mut held_in, mut budget_in) = ([0i128; 3], 0u128);
+    // What has been held for `HELD_TICKS` is released: handed to all
+    // members alike, held for nobody, and what cannot be handed is dropped
+    // (it never enters the ledger). `late`: those gifts, by member.
+    let mut late = vec![[0i128; 3]; members.len()];
+    // What is held after this estimate is as old as the oldest it took in.
+    let mut age = 0;
     for (a, &i) in members.iter().enumerate().filter(|_| active) {
         let held = marks[i].held.map(i128::from);
         if held == [0; 3] {
@@ -559,12 +564,18 @@ fn solve_group(scene: Scene, states: &mut [PassState], marks: &mut [Mark], group
             total += i128::from(mass_of(&bodies[members[l]])) + i128::from(ahead[l].mass);
             stack.extend(pushed(members[l]));
         }
-        for k in 0..3 {
-            held_in[k] += held[k];
+        let expired = marks[i].age >= HELD_TICKS;
+        if !expired {
+            age = age.max(marks[i].age);
+            for k in 0..3 {
+                held_in[k] += held[k];
+            }
         }
-        // Nobody ahead: to all members alike, itself included.
-        let around = total == 0;
+        // Nobody ahead, or held too long: to all members alike, itself
+        // included.
+        let around = total == 0 || expired;
         if around {
+            payers.clear();
             payers.extend(0..members.len());
             total = members.iter().map(|&i| i128::from(mass_of(&bodies[i]))).sum();
         }
@@ -584,20 +595,30 @@ fn solve_group(scene: Scene, states: &mut [PassState], marks: &mut [Mark], group
             let on = if around { 0 } else { i128::from(ahead[l].mass) };
             let part = ((top - along(members[l])).max(0) * total).min(size);
             for k in 0..3 {
-                gift[l][k] += change[k] * part / size;
-                hold[l][k] += change[k] * on * part / size;
+                if expired {
+                    late[l][k] += change[k] * part / size;
+                } else {
+                    gift[l][k] += change[k] * part / size;
+                    hold[l][k] += change[k] * on * part / size;
+                }
             }
         }
         let part = ((top - lead).max(0) * total).min(size);
-        for k in 0..3 {
+        for k in (0..3).filter(|_| !around) {
             hold[a][k] += change[k] * i128::from(ahead[a].mass) * part / size;
         }
     }
     for l in 0..members.len() {
         // What is not handed on stays in the ledger below: with a member
         // that holds for bodies outside the group, or else it is dropped.
+        // Of what is released only the part handed on enters the ledger.
         if let Attempt::Part(of, within) = attempt {
             gift[l] = gift[l].map(|v| v * of.min(within) as i128 / within as i128);
+            late[l] = late[l].map(|v| v * of.min(within) as i128 / within as i128);
+        }
+        for k in 0..3 {
+            held_in[k] += late[l][k] * i128::from(mass_of(&bodies[members[l]]));
+            gift[l][k] += late[l][k];
         }
         velocity[l] += DVec3::from_array(gift[l].map(|v| v as f64 / 256.));
         // The bodies ahead count as if they had what is held for them.
@@ -607,7 +628,7 @@ fn solve_group(scene: Scene, states: &mut [PassState], marks: &mut [Mark], group
     }
     // Bodies have key order. Give their contacts the same order
     // before doing any floating point reductions.
-    contacts.sort_by(|c, d| (c.a, c.b).cmp(&(d.a, d.b)));
+    contacts.sort_by_key(|c| (c.a, c.b));
     let mut solved = project(&contacts, &inverse_mass, &velocity);
     // The members may gain the energy that came with the momentum handed
     // to them and no more. If they would, count only as much of the mass
@@ -644,25 +665,26 @@ fn solve_group(scene: Scene, states: &mut [PassState], marks: &mut [Mark], group
         };
     }
     let exact = solved.clone();
-    // A heavy body picking up one neighbour per tick can keep rounding
-    // back to its original speed. If storing the estimate would create
-    // energy, round the changed velocities towards zero instead.
-    let gain: f64 = members
-        .iter()
-        .enumerate()
-        .map(|(l, &i)| {
-            let stored = solved[l].round();
-            f64::from(bodies[i].mass) * (stored.length_squared() - own[l].length_squared())
-        })
-        .sum();
-    // What that takes out is not dropped: `finish` adds it to the stored
-    // velocity and its remainder (`PassState::kept`), so the passes of this
-    // tick work with the slower whole speeds and nothing is lost over ticks.
-    let mut kept = vec![DVec3::ZERO; members.len()];
-    if gain > 0. {
-        for (v, k) in solved.iter_mut().zip(&mut kept) {
-            *k = *v - v.trunc();
-            *v = v.trunc();
+    // What will be stored, and the energy check of every estimate, in whole
+    // numbers (1/256 units; mass times squared speed in `u128`). The bodies'
+    // velocities here are exact: nothing of them is outside this sum. An
+    // estimate that would leave its members more energy than they had is
+    // rounded towards zero instead (each member loses less than 1/256 unit
+    // of speed per axis, and no member gains any), and if that is still
+    // more, it changes nothing. With a push that is held the ledger below
+    // decides: there the members may gain what came with the momentum.
+    let energy = |ends: &[Fixed3]| -> u128 {
+        let squared = |v: &Fixed3| v.iter().map(|c| i128::from(*c).pow(2) as u128).sum::<u128>();
+        members.iter().zip(ends).map(|(&i, end)| u128::from(mass_of(&bodies[i])) * squared(end)).sum()
+    };
+    let starts: Vec<Fixed3> = members.iter().map(|&i| bodies[i].off).collect();
+    let before = energy(&starts);
+    let mut ends: Vec<Fixed3> = solved[..members.len()].iter().map(|v| to_fixed(v.to_array().map(|x| x as f32))).collect();
+    if !active && energy(&ends) > before {
+        ends = solved[..members.len()].iter().map(|v| v.to_array().map(|x| (x * 256.).trunc() as i64)).collect();
+        if energy(&ends) > before {
+            ends = starts;
+            solved[..members.len()].copy_from_slice(&own);
         }
     }
     // The ledger of a held push, in whole numbers of what will be stored.
@@ -672,7 +694,6 @@ fn solve_group(scene: Scene, states: &mut [PassState], marks: &mut [Mark], group
     // momentum they were handed; what is left goes on with what they hold.
     let mut budget = vec![0u64; members.len()];
     if active {
-        let stored = |l: usize| add(to_fixed(solved[l].to_array().map(|x| x as f32)), to_fixed(kept[l].to_array().map(|x| x as f32)));
         for (l, front) in ahead.iter().enumerate() {
             if let Some(at) = front.at {
                 let taken = (exact[at] - velocity[at]) * share * front.mass as f64 * 256.;
@@ -681,10 +702,10 @@ fn solve_group(scene: Scene, states: &mut [PassState], marks: &mut [Mark], group
                 }
             }
         }
-        let (mut before, mut after, mut left) = (0u128, 0u128, held_in);
+        let mut left = held_in;
         let mut walled = [false; 3];
         for (l, &i) in members.iter().enumerate() {
-            let (body, end, mass) = (&bodies[i], stored(l), i128::from(mass_of(&bodies[i])));
+            let (body, end, mass) = (&bodies[i], ends[l], i128::from(mass_of(&bodies[i])));
             for k in 0..3 {
                 left[k] += mass * i128::from(body.off[k] - end[k]) - hold[l][k];
                 walled[k] |= body.motion.pos[k] == body.walls.min[k] || body.motion.pos[k] == body.walls.max[k];
@@ -709,13 +730,7 @@ fn solve_group(scene: Scene, states: &mut [PassState], marks: &mut [Mark], group
                 hold[l][k] += left[k];
             }
         }
-        for (l, &i) in members.iter().enumerate() {
-            let (body, end, mass) = (&bodies[i], stored(l), i128::from(mass_of(&bodies[i])));
-            for k in 0..3 {
-                before += (mass * i128::from(body.off[k]).pow(2)) as u128;
-                after += (mass * i128::from(end[k]).pow(2)) as u128;
-            }
-        }
+        let after = energy(&ends);
         if before + budget_in < after {
             return Err((budget_in, after - before));
         }
@@ -741,12 +756,12 @@ fn solve_group(scene: Scene, states: &mut [PassState], marks: &mut [Mark], group
         if active {
             mark.held = hold[l].map(|v| v.clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64);
             mark.budget = if mark.held == [0; 3] { 0 } else { budget[l] };
+            mark.age = if mark.held == [0; 3] { 0 } else { age };
             mark.front = ahead[l].mass;
-            mark.pace = to_fixed(solved[l].to_array().map(|x| x as f32)).map(i64::abs);
+            mark.pace = ends[l].map(i64::abs);
             mark.fresh = true;
         }
-        let off = to_fixed(solved[l].to_array().map(|x| x as f32));
-        states[i].kept = to_fixed(kept[l].to_array().map(|x| x as f32));
+        let off = ends[l];
         if off == states[i].off {
             continue;
         }

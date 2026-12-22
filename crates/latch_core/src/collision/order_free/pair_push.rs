@@ -40,6 +40,10 @@ pub(crate) struct PairState {
     pub end: [f32; 3],
     /// This body's momentum, as a displacement, minus the other's.
     pub off: [f32; 3],
+    /// What an impact record adds to the other's momentum as this body sees
+    /// it (`record::seen`): one of the two holds a push for the other. It
+    /// can only make the push between them smaller (`touch_by_momentum`).
+    pub held: [f32; 3],
 }
 
 /// Where one relation wants this body's place: `far` units along `normal`,
@@ -172,8 +176,18 @@ impl PairState {
         self.touch_by_momentum(model).map_or_else(Fixed3::default, |touch| to_fixed(touch.rub(self.off, model)))
     }
 
+    /// The contact by the true momentum of the two. A push that one holds
+    /// for the other (`held`) counts as received already, as far as that
+    /// leaves less to correct: the error is the smaller of the two, along
+    /// the same normal. So a record never makes a push larger than it is
+    /// without the record, never turns it round and never starts one, and
+    /// both sides find the same (`held` and the normal change sign together).
     fn touch_by_momentum(&self, model: &ContactModel) -> Option<Touch> {
-        self.touch(self.off, [self.other.mass, self.me.mass], (self.me.off_pushes, self.other.off_pushes), model)
+        let mut touch = self.touch(self.off, [self.other.mass, self.me.mass], (self.me.off_pushes, self.other.off_pushes), model)?;
+        if self.held != [0.0; 3] {
+            touch.error = touch.error.min(touch.error + dot(self.held, touch.normal));
+        }
+        Some(touch)
     }
 
     /// The contact of the two while they move by `motion` (this body's minus
@@ -290,6 +304,7 @@ mod tests {
             start: [1_990.0, 0.0, 0.0],
             end: [0.0; 3],
             off: [0.0; 3],
+            held: [0.0; 3],
         };
         for (motion, strikes) in [
             ([0.0, 150.0, 0.0], false),
@@ -338,6 +353,8 @@ mod tests {
                 start,
                 end: [next(4_000.0), next(4_000.0), next(4_000.0)],
                 off: [next(4_000.0), next(4_000.0), next(4_000.0)],
+                // Every other case with a push that one holds for the other.
+                held: if case % 2 == 1 { [next(600.0), next(600.0), next(600.0)] } else { [0.0; 3] },
             };
             let other = PairState {
                 me: me.other,
@@ -345,8 +362,16 @@ mod tests {
                 start: me.start.map(|v| -v),
                 end: me.end.map(|v| -v),
                 off: me.off.map(|v| -v),
+                held: me.held.map(|v| -v),
                 ..me
             };
+            // A record only ever makes the push smaller: never longer than
+            // without it, never against it (friction is not part of this).
+            let (with, without) = (me.momentum(&model, false), PairState { held: [0.0; 3], ..me }.momentum(&model, false));
+            let (w, o) = (with.off.map(|v| v as f64), without.off.map(|v| v as f64));
+            let (along, length) = ((0..3).map(|k| w[k] * o[k]).sum::<f64>(), (0..3).map(|k| o[k] * o[k]).sum::<f64>());
+            assert!(along >= 0.0 && along <= length + 3.0 * length.sqrt() + 3.0, "case {case}: {w:?} with the record, {o:?} without");
+            assert!(without.pushes || !with.pushes, "case {case}: a record started a push");
             let last = case % 2 == 0;
             let (a, b) = (me.momentum(&model, last), other.momentum(&model, last));
             assert_eq!((a.pushes, a.touches), (b.pushes, b.touches));
