@@ -158,3 +158,26 @@ Measured again on 22 Dec after the rebase onto #93 (whole-number solver); the fi
 - Files outside D's list, small changes only: `solver.rs` (the allocating lines at the top of `solve`; `Solved` borrows its two arrays), `impact.rs` (scratch arrays, if the breakdown shows they matter), `tick.rs` (passes the memory on), `profile.rs`. I do not touch `relations.rs`, `wake.rs` or the link files.
 - For item 3 (A and S): `gather_bodies` will still fill `bodies` in storage order, but on all threads and into a kept buffer. If you copy in cell order, keep the function's signature in mind and change the order only.
 - For item 2 (C): `tick.rs` gets one more parameter in `run`, `solve_bodies` and `solve_related`; nothing else moves there.
+
+### 2026-12-21, item 4 (D, tick memory), Karen job 9927: what the set-up share is made of
+
+Before any change: `fc34c77` plus `tools/setup-breakdown.patch` (extra timers and a `setup` mode; apply it to that commit to measure again), Kevin, 24 threads, 20,000 bodies, quiet ms:
+`cargo run --release -p latch_core --example physics_bench --features tick_profile -- setup --sizes 20000 --ticks 30 --repeats 3`. Raw lines, also for one thread: `data/2026-12-21-tick-memory/setup-before.log`.
+
+| Part | pile_awake | pile_asleep | sparse | strewn | slide | logs | mixed |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| whole tick | 15.55 | 7.45 | 5.77 | 6.22 | 26.67 | 66.20 | 33.73 |
+| two `Press` arrays: zero the first | – | – | – | – | 1.62 | – | 1.45 |
+| copy it into the second | – | – | – | – | 1.63 | – | 1.33 |
+| free both | – | – | – | – | 0.61 | – | 0.79 |
+| two `PassState` arrays: build the first | 0.41 | 0.54 | 0.58 | 0.59 | 0.47 | 0.48 | 0.55 |
+| copy it into the second | 0.60 | 0.65 | 0.42 | 0.44 | 0.41 | 0.38 | 0.71 |
+| `gather_bodies` into a new vector | 0.83 | 0.81 | 0.91 | 0.93 | 0.92 | 0.89 | 0.86 |
+| (the same into a vector used before) | 0.29 | 0.27 | 0.30 | 0.28 | 0.30 | 0.30 | 0.31 |
+| free everything at the end | 0.31 | 0.25 | 0.27 | 0.28 | 0.36 | 0.69 | 0.35 |
+| **set-up in all** (new minus used vector for gather) | 1.86 (12%) | 1.99 (27%) | 1.89 (33%) | 1.95 (31%) | 5.73 (21%) | 2.13 (3%) | 5.74 (17%) |
+
+- These steps run on one thread, so they take about as long with 1 thread (1.6 to 7.5 ms) and weigh most with 24.
+- `gather` costs three times as much into new memory as into memory used before: the difference is the system handing over fresh pages.
+- **The impact estimate** (7.79 ms in mixed, 3.06 in slide) is mostly not set-up. Its arrays per body cost 0.04 ms. Its steps: strikes 0.35, fronts 2.44, groups 4.02, of which 1.95 is solving. The fronts and groups steps make about 32,000 small allocations per tick; what those cost is not measured apart, only the before/after of the whole step can show it.
+- Not in this item: the vectors of `Relations` (item 3) and of the link groups (E), part of "free everything at the end".

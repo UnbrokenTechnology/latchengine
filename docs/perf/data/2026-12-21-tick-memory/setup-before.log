@@ -1,0 +1,276 @@
+kevin_build: sending 435 files (1.1 MB packed) to Kevin
+kevin_build: runs on Kevin (Windows x86-64): macOS-only and Metal code is not built or tested there; do a final local run when your change touches it.
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 3000 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2939 s
+kevin_build (Kevin): synced to D:\kevin-build\worktree-src\UnbrokenTechnology__latchengine\job-9927-base-e3b63fa2e6a467ce in 0.4 s; running in slot 0
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | repository = "https://github.com/yourusername/latchengine"
+   | ^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 1 warning
+    Updating crates.io index
+     Locking 332 packages to highest compatible versions
+      Adding cpal v0.15.3 (available: v0.18.2)
+      Adding glam v0.29.3 (available: v0.34.4)
+      Adding pollster v0.3.0 (available: v1.0.3)
+      Adding rquickjs v0.6.2 (available: v0.15.0)
+      Adding wasmi v0.51.5 (available: v2.0.6)
+      Adding wgpu v23.0.1 (available: v31.0.1)
+      Adding windows-sys v0.59.0 (available: v0.101.0)
+   Compiling proc-macro2 v1.0.107
+   Compiling crossbeam-utils v0.8.23
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling crossbeam-epoch v0.9.21
+   Compiling windows_x86_64_msvc v0.52.6
+   Compiling crossbeam-deque v0.8.8
+   Compiling rayon-core v1.13.0
+   Compiling thiserror v2.0.21
+   Compiling either v1.19.0
+   Compiling latch_metrics v0.1.0 (D:\kevin-build\worktree-src\UnbrokenTechnology__latchengine\job-9927-base-e3b63fa2e6a467ce\crates\latch_metrics)
+   Compiling once_cell v1.21.4
+   Compiling glam v0.29.3
+   Compiling windows-targets v0.52.6
+   Compiling windows-sys v0.59.0
+   Compiling syn v3.0.10
+   Compiling latch_env v0.1.0 (D:\kevin-build\worktree-src\UnbrokenTechnology__latchengine\job-9927-base-e3b63fa2e6a467ce\crates\latch_env)
+warning: unused import: `PROCESSOR_CACHE_TYPE`
+  --> crates\latch_env\src\memory.rs:39:9
+   |
+39 |         PROCESSOR_CACHE_TYPE, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+   |         ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `PROCESSOR_CACHE_TYPE`
+  --> crates\latch_env\src\memory.rs:77:9
+   |
+77 |         PROCESSOR_CACHE_TYPE, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+   |         ^^^^^^^^^^^^^^^^^^^^
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:55:43
+   |
+41 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+55 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+   |
+   = note: `#[warn(unused_unsafe)]` (part of `#[warn(unused)]`) on by default
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:64:43
+   |
+41 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+64 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:93:43
+   |
+79 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+93 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+
+warning: `latch_env` (lib) generated 5 warnings (run `cargo fix --lib -p latch_env` to apply 2 suggestions)
+   Compiling rayon v1.12.0
+   Compiling thiserror-impl v2.0.21
+   Compiling latch_core v0.1.0 (D:\kevin-build\worktree-src\UnbrokenTechnology__latchengine\job-9927-base-e3b63fa2e6a467ce\crates\latch_core)
+    Finished `release` profile [optimized] target(s) in 28.29s
+     Running `D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9927-base-e3b63fa2e6a467ce\release\examples\physics_bench.exe setup --sizes 20000 --ticks 30 --repeats 3`
+# physics_bench setup: 24 logical cores, windows x86_64, ticks 30 x repeats 3
+SETUP,scene,bodies,threads,part,quiet_ms,share_pct
+# pile 20000: built in 0 ms, warmed 279 ticks in 3260 ms
+SETUP,pile_asleep,20000,1,drop at the end,0.2011,0.7
+SETUP,pile_asleep,20000,1,gather: fresh vector,0.9978,3.6
+SETUP,pile_asleep,20000,1,gather: same vector again,0.2628,0.9
+SETUP,pile_asleep,20000,1,presses: copy,0.0000,0.0
+SETUP,pile_asleep,20000,1,presses: free,0.0000,0.0
+SETUP,pile_asleep,20000,1,presses: zero,0.0000,0.0
+SETUP,pile_asleep,20000,1,solve,7.0961,25.3
+SETUP,pile_asleep,20000,1,states: build,0.6829,2.4
+SETUP,pile_asleep,20000,1,states: copy,0.6314,2.3
+SETUP,pile_asleep,20000,1,tick,28.0006,100.0
+SETUP,pile_asleep,20000,1,unequal masses?,0.1739,0.6
+SETUP,pile_asleep,20000,24,drop at the end,0.2483,3.3
+SETUP,pile_asleep,20000,24,gather: fresh vector,0.8136,10.9
+SETUP,pile_asleep,20000,24,gather: same vector again,0.2668,3.6
+SETUP,pile_asleep,20000,24,presses: copy,0.0000,0.0
+SETUP,pile_asleep,20000,24,presses: free,0.0000,0.0
+SETUP,pile_asleep,20000,24,presses: zero,0.0000,0.0
+SETUP,pile_asleep,20000,24,solve,2.0437,27.4
+SETUP,pile_asleep,20000,24,states: build,0.5406,7.3
+SETUP,pile_asleep,20000,24,states: copy,0.6535,8.8
+SETUP,pile_asleep,20000,24,tick,7.4512,100.0
+SETUP,pile_asleep,20000,24,unequal masses?,0.1110,1.5
+SETUP,pile_awake,20000,1,drop at the end,0.2112,0.1
+SETUP,pile_awake,20000,1,gather: fresh vector,1.0781,0.7
+SETUP,pile_awake,20000,1,gather: same vector again,0.2792,0.2
+SETUP,pile_awake,20000,1,presses: copy,0.0000,0.0
+SETUP,pile_awake,20000,1,presses: free,0.0000,0.0
+SETUP,pile_awake,20000,1,presses: zero,0.0000,0.0
+SETUP,pile_awake,20000,1,solve,131.2232,83.4
+SETUP,pile_awake,20000,1,states: build,0.6833,0.4
+SETUP,pile_awake,20000,1,states: copy,0.6205,0.4
+SETUP,pile_awake,20000,1,tick,157.3882,100.0
+SETUP,pile_awake,20000,1,unequal masses?,0.1893,0.1
+SETUP,pile_awake,20000,24,drop at the end,0.3062,2.0
+SETUP,pile_awake,20000,24,gather: fresh vector,0.8285,5.3
+SETUP,pile_awake,20000,24,gather: same vector again,0.2899,1.9
+SETUP,pile_awake,20000,24,presses: copy,0.0000,0.0
+SETUP,pile_awake,20000,24,presses: free,0.0000,0.0
+SETUP,pile_awake,20000,24,presses: zero,0.0000,0.0
+SETUP,pile_awake,20000,24,solve,10.2271,65.8
+SETUP,pile_awake,20000,24,states: build,0.4147,2.7
+SETUP,pile_awake,20000,24,states: copy,0.5976,3.8
+SETUP,pile_awake,20000,24,tick,15.5508,100.0
+SETUP,pile_awake,20000,24,unequal masses?,0.1113,0.7
+# mixed 20000: built in 21 ms, warmed 150 ticks in 5402 ms
+SETUP,mixed,20000,1,drop at the end,0.1905,0.1
+SETUP,mixed,20000,1,estimate: all,9.2544,3.5
+SETUP,mixed,20000,1,estimate: arrays,0.0314,0.0
+SETUP,mixed,20000,1,estimate: fronts,1.9059,0.7
+SETUP,mixed,20000,1,estimate: groups,3.3767,1.3
+SETUP,mixed,20000,1,estimate: groups, solving,1.5953,0.6
+SETUP,mixed,20000,1,estimate: strikes,3.2770,1.2
+SETUP,mixed,20000,1,gather: fresh vector,1.0254,0.4
+SETUP,mixed,20000,1,gather: same vector again,0.2813,0.1
+SETUP,mixed,20000,1,presses: copy,2.7728,1.0
+SETUP,mixed,20000,1,presses: free,0.5986,0.2
+SETUP,mixed,20000,1,presses: zero,1.9252,0.7
+SETUP,mixed,20000,1,solve,242.8607,91.9
+SETUP,mixed,20000,1,states: build,0.6684,0.3
+SETUP,mixed,20000,1,states: copy,0.6150,0.2
+SETUP,mixed,20000,1,tick,264.2288,100.0
+SETUP,mixed,20000,1,unequal masses?,0.0006,0.0
+SETUP,mixed,20000,24,drop at the end,0.3535,1.0
+SETUP,mixed,20000,24,estimate: all,7.7916,23.1
+SETUP,mixed,20000,24,estimate: arrays,0.0448,0.1
+SETUP,mixed,20000,24,estimate: fronts,2.4445,7.2
+SETUP,mixed,20000,24,estimate: groups,4.0237,11.9
+SETUP,mixed,20000,24,estimate: groups, solving,1.9473,5.8
+SETUP,mixed,20000,24,estimate: strikes,0.3534,1.0
+SETUP,mixed,20000,24,gather: fresh vector,0.8647,2.6
+SETUP,mixed,20000,24,gather: same vector again,0.3055,0.9
+SETUP,mixed,20000,24,presses: copy,1.3304,3.9
+SETUP,mixed,20000,24,presses: free,0.7881,2.3
+SETUP,mixed,20000,24,presses: zero,1.4466,4.3
+SETUP,mixed,20000,24,solve,27.7725,82.3
+SETUP,mixed,20000,24,states: build,0.5460,1.6
+SETUP,mixed,20000,24,states: copy,0.7116,2.1
+SETUP,mixed,20000,24,tick,33.7314,100.0
+SETUP,mixed,20000,24,unequal masses?,0.0317,0.1
+# slide 20000: built in 23 ms, warmed 100 ticks in 3862 ms
+SETUP,slide,20000,1,drop at the end,0.1984,0.1
+SETUP,slide,20000,1,estimate: all,5.0250,2.2
+SETUP,slide,20000,1,estimate: arrays,0.0301,0.0
+SETUP,slide,20000,1,estimate: fronts,1.0740,0.5
+SETUP,slide,20000,1,estimate: groups,0.8796,0.4
+SETUP,slide,20000,1,estimate: groups, solving,0.4632,0.2
+SETUP,slide,20000,1,estimate: strikes,2.7922,1.2
+SETUP,slide,20000,1,gather: fresh vector,0.9329,0.4
+SETUP,slide,20000,1,gather: same vector again,0.2822,0.1
+SETUP,slide,20000,1,presses: copy,1.6979,0.8
+SETUP,slide,20000,1,presses: free,0.5647,0.2
+SETUP,slide,20000,1,presses: zero,1.7913,0.8
+SETUP,slide,20000,1,solve,205.4449,90.8
+SETUP,slide,20000,1,states: build,0.4874,0.2
+SETUP,slide,20000,1,states: copy,0.4171,0.2
+SETUP,slide,20000,1,tick,226.2401,100.0
+SETUP,slide,20000,1,unequal masses?,0.0007,0.0
+SETUP,slide,20000,24,drop at the end,0.3626,1.4
+SETUP,slide,20000,24,estimate: all,3.0582,11.5
+SETUP,slide,20000,24,estimate: arrays,0.0416,0.2
+SETUP,slide,20000,24,estimate: fronts,1.3400,5.0
+SETUP,slide,20000,24,estimate: groups,1.0553,4.0
+SETUP,slide,20000,24,estimate: groups, solving,0.5508,2.1
+SETUP,slide,20000,24,estimate: strikes,0.2562,1.0
+SETUP,slide,20000,24,gather: fresh vector,0.9202,3.4
+SETUP,slide,20000,24,gather: same vector again,0.3030,1.1
+SETUP,slide,20000,24,presses: copy,1.6330,6.1
+SETUP,slide,20000,24,presses: free,0.6137,2.3
+SETUP,slide,20000,24,presses: zero,1.6195,6.1
+SETUP,slide,20000,24,solve,20.2427,75.9
+SETUP,slide,20000,24,states: build,0.4678,1.8
+SETUP,slide,20000,24,states: copy,0.4119,1.5
+SETUP,slide,20000,24,tick,26.6738,100.0
+SETUP,slide,20000,24,unequal masses?,0.0475,0.2
+# logs 20000: built in 1 ms, warmed 60 ticks in 3925 ms
+SETUP,logs,20000,1,drop at the end,0.5289,0.5
+SETUP,logs,20000,1,gather: fresh vector,0.8318,0.7
+SETUP,logs,20000,1,gather: same vector again,0.2995,0.3
+SETUP,logs,20000,1,presses: copy,0.0000,0.0
+SETUP,logs,20000,1,presses: free,0.0000,0.0
+SETUP,logs,20000,1,presses: zero,0.0000,0.0
+SETUP,logs,20000,1,solve,88.0737,77.6
+SETUP,logs,20000,1,states: build,0.4278,0.4
+SETUP,logs,20000,1,states: copy,0.3693,0.3
+SETUP,logs,20000,1,tick,113.4880,100.0
+SETUP,logs,20000,1,unequal masses?,0.1273,0.1
+SETUP,logs,20000,24,drop at the end,0.6873,1.0
+SETUP,logs,20000,24,gather: fresh vector,0.8871,1.3
+SETUP,logs,20000,24,gather: same vector again,0.3019,0.5
+SETUP,logs,20000,24,presses: copy,0.0000,0.0
+SETUP,logs,20000,24,presses: free,0.0000,0.0
+SETUP,logs,20000,24,presses: zero,0.0000,0.0
+SETUP,logs,20000,24,solve,51.3098,77.5
+SETUP,logs,20000,24,states: build,0.4780,0.7
+SETUP,logs,20000,24,states: copy,0.3835,0.6
+SETUP,logs,20000,24,tick,66.2002,100.0
+SETUP,logs,20000,24,unequal masses?,0.1460,0.2
+# sparse 20000: built in 0 ms, warmed 10 ticks in 74 ms
+SETUP,sparse,20000,1,drop at the end,0.1556,1.4
+SETUP,sparse,20000,1,gather: fresh vector,0.8964,8.1
+SETUP,sparse,20000,1,gather: same vector again,0.2905,2.6
+SETUP,sparse,20000,1,presses: copy,0.0000,0.0
+SETUP,sparse,20000,1,presses: free,0.0000,0.0
+SETUP,sparse,20000,1,presses: zero,0.0000,0.0
+SETUP,sparse,20000,1,solve,3.9993,36.0
+SETUP,sparse,20000,1,states: build,0.4532,4.1
+SETUP,sparse,20000,1,states: copy,0.4231,3.8
+SETUP,sparse,20000,1,tick,11.1174,100.0
+SETUP,sparse,20000,1,unequal masses?,0.0109,0.1
+SETUP,sparse,20000,24,drop at the end,0.2690,4.7
+SETUP,sparse,20000,24,gather: fresh vector,0.9091,15.8
+SETUP,sparse,20000,24,gather: same vector again,0.2956,5.1
+SETUP,sparse,20000,24,presses: copy,0.0000,0.0
+SETUP,sparse,20000,24,presses: free,0.0000,0.0
+SETUP,sparse,20000,24,presses: zero,0.0000,0.0
+SETUP,sparse,20000,24,solve,1.7540,30.4
+SETUP,sparse,20000,24,states: build,0.5812,10.1
+SETUP,sparse,20000,24,states: copy,0.4220,7.3
+SETUP,sparse,20000,24,tick,5.7664,100.0
+SETUP,sparse,20000,24,unequal masses?,0.1289,2.2
+# strewn 20000: built in 0 ms, warmed 5 ticks in 59 ms
+SETUP,strewn,20000,1,drop at the end,0.1908,1.4
+SETUP,strewn,20000,1,gather: fresh vector,0.8594,6.5
+SETUP,strewn,20000,1,gather: same vector again,0.2785,2.1
+SETUP,strewn,20000,1,presses: copy,0.0000,0.0
+SETUP,strewn,20000,1,presses: free,0.0000,0.0
+SETUP,strewn,20000,1,presses: zero,0.0000,0.0
+SETUP,strewn,20000,1,solve,4.4968,33.9
+SETUP,strewn,20000,1,states: build,0.4434,3.3
+SETUP,strewn,20000,1,states: copy,0.4181,3.2
+SETUP,strewn,20000,1,tick,13.2632,100.0
+SETUP,strewn,20000,1,unequal masses?,0.0201,0.2
+SETUP,strewn,20000,24,drop at the end,0.2750,4.4
+SETUP,strewn,20000,24,gather: fresh vector,0.9297,15.0
+SETUP,strewn,20000,24,gather: same vector again,0.2803,4.5
+SETUP,strewn,20000,24,presses: copy,0.0000,0.0
+SETUP,strewn,20000,24,presses: free,0.0000,0.0
+SETUP,strewn,20000,24,presses: zero,0.0000,0.0
+SETUP,strewn,20000,24,solve,1.8459,29.7
+SETUP,strewn,20000,24,states: build,0.5878,9.5
+SETUP,strewn,20000,24,states: copy,0.4415,7.1
+SETUP,strewn,20000,24,tick,6.2168,100.0
+SETUP,strewn,20000,24,unequal masses?,0.1247,2.0
+kevin_build: exit 0 after 242 s

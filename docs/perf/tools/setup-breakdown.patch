@@ -1,0 +1,238 @@
+diff --git a/crates/latch_core/examples/physics_bench/main.rs b/crates/latch_core/examples/physics_bench/main.rs
+index 3c89cf1..71210e3 100644
+--- a/crates/latch_core/examples/physics_bench/main.rs
++++ b/crates/latch_core/examples/physics_bench/main.rs
+@@ -406,6 +406,48 @@ fn profile(o: &Options) {
+     });
+ }
+ 
++/// The named parts of set-up, copying and the estimate, per tick.
++fn setup(o: &Options) {
++    use latch_core::collision::{tick_parts, tick_profile as tp};
++    use std::collections::BTreeMap;
++    println!("SETUP,scene,bodies,threads,part,quiet_ms,share_pct");
++    let pools: Vec<rayon::ThreadPool> = o.threads.iter().map(|&t| pool(t)).collect();
++    for_each_case(o, |label, n, case| {
++        let config = config("order_free", o);
++        for pool in &pools {
++            // Per part: per tick, the fastest repeat.
++            let mut parts: BTreeMap<&'static str, Vec<f64>> = BTreeMap::new();
++            for _ in 0..o.repeats {
++                pool.install(|| {
++                    let mut world = case.world(o.order);
++                    for tick in 0..SKIP + o.ticks {
++                        tick_parts::take();
++                        let (_, p) = tp::profiled_tick::<Sand>(&mut world, &case.params, &config, false).unwrap();
++                        world.swap_buffers();
++                        if tick < SKIP {
++                            continue;
++                        }
++                        let mut found = tick_parts::take();
++                        found.push(("tick", p.total_ns()));
++                        found.push(("drop at the end", p.drop_ns));
++                        found.push(("solve", p.solve_ns));
++                        for (name, ns) in found {
++                            let all = parts.entry(name).or_insert_with(|| vec![f64::INFINITY; o.ticks]);
++                            all[tick - SKIP] = all[tick - SKIP].min(ns as f64 / 1e6);
++                        }
++                    }
++                });
++            }
++            let middle = |v: &Vec<f64>| median(v.iter().map(|&x| if x.is_finite() { x } else { 0.0 }).collect());
++            let tick = middle(&parts["tick"]);
++            for (name, all) in &parts {
++                let part = middle(all);
++                println!("SETUP,{label},{n},{},{name},{part:.4},{:.1}", pool.current_num_threads(), 100.0 * part / tick);
++            }
++        }
++    });
++}
++
+ fn schedule(case: &Scene, config: ResolverConfig) -> Schedule {
+     let mut resolver = RegionResolver::new(case.params, config);
+     Schedule::build(vec![System::new("collision")
+@@ -553,6 +595,7 @@ fn main() {
+         "curve" => curve(&o),
+         "profile" => profile(&o),
+         "rollback" => rollback(&o),
++        "setup" => setup(&o),
+         other => panic!("unknown mode {other}: curve, profile or rollback"),
+     }
+ }
+diff --git a/crates/latch_core/src/collision/mod.rs b/crates/latch_core/src/collision/mod.rs
+index d1db904..1bca24d 100644
+--- a/crates/latch_core/src/collision/mod.rs
++++ b/crates/latch_core/src/collision/mod.rs
+@@ -73,6 +73,7 @@ pub use grain_motion::GrainMotion;
+ pub use locked_cluster::LockedCluster;
+ #[cfg(feature = "tick_profile")]
+ pub use order_free::profile as tick_profile;
++pub use order_free::parts as tick_parts;
+ pub use penetration::measure_penetration;
+ pub use penetration_report::PenetrationReport;
+ pub use region_resolver::RegionResolver;
+diff --git a/crates/latch_core/src/collision/order_free/impact.rs b/crates/latch_core/src/collision/order_free/impact.rs
+index be617dd..6625f14 100644
+--- a/crates/latch_core/src/collision/order_free/impact.rs
++++ b/crates/latch_core/src/collision/order_free/impact.rs
+@@ -5,6 +5,7 @@
+ use super::body::Body;
+ use super::fixed::{to_f32, to_fixed};
+ use super::light_body::is_light_for;
++use super::parts::timed;
+ use super::relations::reach;
+ use super::solver::{PassState, Scene};
+ use crate::collision::sweep_toi::first_touch;
+@@ -155,13 +156,14 @@ fn advance(
+ }
+ 
+ pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize) {
+-    let roots = strikes(scene);
++    let roots = timed("estimate: strikes", || strikes(scene));
+     if roots.is_empty() {
+         return;
+     }
+     // Breadth first, in key order within each layer. All members of one
+     // front precede those of the next, regardless of neighbour list order.
+     let Scene { bodies, relations, .. } = scene;
++    let clock = std::time::Instant::now();
+     let mut owner = vec![usize::MAX; bodies.len()];
+     let mut groups = Vec::new();
+     let mut front = Vec::new();
+@@ -169,6 +171,8 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize)
+     let mut load = vec![0.; bodies.len()];
+     let mut arrival = vec![0.; bodies.len()];
+     let mut across_gap = vec![None; bodies.len()];
++    super::parts::add("estimate: arrays", clock.elapsed().as_nanos() as u64);
++    let clock = std::time::Instant::now();
+     for (k, &(i, _)) in roots.iter().enumerate() {
+         owner[i] = k;
+         layer[i] = 0;
+@@ -228,6 +232,7 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize)
+         }
+         front = next;
+     }
++    super::parts::add("estimate: fronts", clock.elapsed().as_nanos() as u64);
+     let mut local = vec![usize::MAX; bodies.len()];
+     for (k, mut group) in groups.into_iter().enumerate() {
+         let (root, time) = roots[k];
+@@ -257,7 +262,7 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize)
+         for (l, &i) in group.iter().enumerate() {
+             local[i] = l;
+         }
+-        solve_group(scene, states, &group, &local, &across_gap, (root, time));
++        timed("estimate: groups", || solve_group(scene, states, &group, &local, &across_gap, (root, time)));
+         for i in group {
+             local[i] = usize::MAX;
+         }
+@@ -328,7 +333,7 @@ fn solve_group(
+     // Bodies have key order. Give their contacts the same order
+     // before doing any floating point reductions.
+     contacts.sort_by_key(|c| (c.a, c.b));
+-    let mut solved = project(&contacts, &inverse_mass, &velocity);
++    let mut solved = timed("estimate: groups, solving", || project(&contacts, &inverse_mass, &velocity));
+     // A heavy body picking up one neighbour per tick can keep rounding
+     // back to its original speed. If storing the estimate would create
+     // energy, round the changed velocities towards zero instead.
+diff --git a/crates/latch_core/src/collision/order_free/mod.rs b/crates/latch_core/src/collision/order_free/mod.rs
+index d3b4f31..0a916c3 100644
+--- a/crates/latch_core/src/collision/order_free/mod.rs
++++ b/crates/latch_core/src/collision/order_free/mod.rs
+@@ -23,6 +23,7 @@ mod light_body;
+ mod link_groups;
+ mod link_solve;
+ mod pair_push;
++pub mod parts;
+ #[cfg(feature = "tick_profile")]
+ pub mod profile;
+ mod relations;
+diff --git a/crates/latch_core/src/collision/order_free/parts.rs b/crates/latch_core/src/collision/order_free/parts.rs
+new file mode 100644
+index 0000000..402be3a
+--- /dev/null
++++ b/crates/latch_core/src/collision/order_free/parts.rs
+@@ -0,0 +1,25 @@
++//! Named stopwatches inside a tick, for the set-up breakdown only.
++use std::sync::Mutex;
++use std::time::Instant;
++
++static PARTS: Mutex<Vec<(&'static str, u64)>> = Mutex::new(Vec::new());
++
++pub(crate) fn timed<T>(name: &'static str, work: impl FnOnce() -> T) -> T {
++    let start = Instant::now();
++    let out = work();
++    add(name, start.elapsed().as_nanos() as u64);
++    out
++}
++
++pub(crate) fn add(name: &'static str, spent: u64) {
++    let mut parts = PARTS.lock().unwrap();
++    match parts.iter_mut().find(|p| p.0 == name) {
++        Some(p) => p.1 += spent,
++        None => parts.push((name, spent)),
++    }
++}
++
++/// What was timed since the last call.
++pub fn take() -> Vec<(&'static str, u64)> {
++    std::mem::take(&mut *PARTS.lock().unwrap())
++}
+diff --git a/crates/latch_core/src/collision/order_free/profile.rs b/crates/latch_core/src/collision/order_free/profile.rs
+index 602f310..23231ee 100644
+--- a/crates/latch_core/src/collision/order_free/profile.rs
++++ b/crates/latch_core/src/collision/order_free/profile.rs
+@@ -111,7 +111,9 @@ pub fn profiled_tick<G: GrainComponents>(
+     let mut clock = Instant::now();
+ 
+     let mut bodies = Vec::new();
+-    let archetypes = gather_bodies::<G>(world, params, &[], &mut bodies)?;
++    let archetypes = super::parts::timed("gather: fresh vector", || gather_bodies::<G>(world, params, &[], &mut bodies))?;
++    bodies.clear();
++    super::parts::timed("gather: same vector again", || gather_bodies::<G>(world, params, &[], &mut bodies))?;
+     let owned = bodies.len();
+     profile.gather_ns = lap(&mut clock);
+ 
+diff --git a/crates/latch_core/src/collision/order_free/solver.rs b/crates/latch_core/src/collision/order_free/solver.rs
+index 2f49bf2..e1d06fb 100644
+--- a/crates/latch_core/src/collision/order_free/solver.rs
++++ b/crates/latch_core/src/collision/order_free/solver.rs
+@@ -6,6 +6,7 @@ use super::light_body::{is_light_for, Heavier, Light, Press};
+ use super::link_groups::LinkGroups;
+ use super::pair_push::{together, PairState, Side, Wish};
+ use super::relations::{reach, Relations};
++use super::parts::timed;
+ use super::wake::Wake;
+ use crate::collision::grain_envelope::keep_in_envelope;
+ use crate::collision::region_solve::contact_model;
+@@ -76,16 +77,17 @@ pub(crate) fn solve(scene: Scene, passes: usize, impact_reach: usize) -> Solved
+     let Scene { bodies, links, params, .. } = scene;
+     let model = contact_model(params);
+     let mut before: Vec<PassState> =
+-        bodies.par_iter().map(|b| PassState { end: from_units(b.disp), off: b.off, ..PassState::default() }).collect();
+-    let mut after = before.clone();
++        timed("states: build", || bodies.par_iter().map(|b| PassState { end: from_units(b.disp), off: b.off, ..PassState::default() }).collect());
++    let mut after = timed("states: copy", || before.clone());
+     // One entry per body and relation, if any pair is unequal enough.
+     let unequal = |i: usize| scene.relations.of(i).iter().any(|&j| is_light_for(&bodies[i], &bodies[j as usize]));
+-    let entries = if (0..bodies.len()).into_par_iter().any(unequal) { scene.relations.first(bodies.len()) } else { 0 };
++    let any = timed("unequal masses?", || (0..bodies.len()).into_par_iter().any(unequal));
++    let entries = if any { scene.relations.first(bodies.len()) } else { 0 };
+     if entries > 0 && impact_reach > 0 {
+-        super::impact::seed(scene, &mut before, impact_reach);
++        timed("estimate: all", || super::impact::seed(scene, &mut before, impact_reach));
+     }
+-    let mut presses_before = vec![Press::default(); entries];
+-    let mut presses = presses_before.clone();
++    let mut presses_before = timed("presses: zero", || vec![Press::default(); entries]);
++    let mut presses = timed("presses: copy", || presses_before.clone());
+     for pass in 0..passes {
+         let which = Pass { first: pass == 0, last: pass + 1 == passes };
+         let read = Before { states: &before, presses: &presses_before };
+@@ -117,6 +119,7 @@ pub(crate) fn solve(scene: Scene, passes: usize, impact_reach: usize) -> Solved
+         }
+         std::mem::swap(&mut before, &mut after);
+     }
++    timed("presses: free", || drop((presses, presses_before)));
+     Solved { last: before, before_last: after }
+ }
+ 
