@@ -241,17 +241,39 @@ impl<'a> Active<'a> {
 
 /// The paths of `q` and the still body `s` may come within contact
 /// distance: the pair search's test (`relations::paths_come_close`) with
-/// room for its rounding, so this holds whenever that does.
+/// room for its rounding, so this holds whenever that does. In whole
+/// numbers: the distance of `s` from the path of `q`, with the little a
+/// still body may move (a linked sleeper) added to the room.
 fn near(q: &Body, s: &Body, margin: i64) -> bool {
-    let to = [0, 1, 2].map(|a| (i64::from(s.motion.pos[a]) - i64::from(q.motion.pos[a])) as f64);
-    let path = q.disp.map(f64::from);
-    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let length_sq = dot(path, path);
-    let along = if length_sq > 0.0 { (dot(to, path) / length_sq).clamp(0.0, 1.0) } else { 0.0 };
-    let apart = [0, 1, 2].map(|a| to[a] - along * path[a]);
-    let limit = (f64::from(q.diameter) + f64::from(s.diameter)) * 0.5 + margin as f64;
-    let limit = limit * (1.0 + 1.0 / 1_024.0) + 2.0;
-    dot(apart, apart) <= limit * limit
+    let to = [0, 1, 2].map(|a| i64::from(s.motion.pos[a]) - i64::from(q.motion.pos[a]));
+    let path = q.disp.map(i64::from);
+    let reach = (i64::from(q.diameter) + i64::from(s.diameter) + 1) / 2 + margin;
+    let limit = reach + reach / 1_024 + 3 + drift(s);
+    if (0..3).any(|a| to[a] < path[a].min(0) - limit || to[a] > path[a].max(0) + limit) {
+        return false;
+    }
+    let dot = |a: [i64; 3], b: [i64; 3]| (0..3).map(|k| i128::from(a[k]) * i128::from(b[k])).sum::<i128>();
+    let limit_sq = i128::from(limit) * i128::from(limit);
+    let (along, length) = (dot(to, path), dot(path, path));
+    if along <= 0 {
+        return dot(to, to) <= limit_sq;
+    }
+    if along >= length {
+        let rest = [0, 1, 2].map(|a| to[a] - path[a]);
+        return dot(rest, rest) <= limit_sq;
+    }
+    // Beside the path: distance² = |to|² - along² / length. Numbers too
+    // large to multiply count as near.
+    match ((dot(to, to) - limit_sq).checked_mul(length), along.checked_mul(along)) {
+        (Some(left), Some(right)) => left <= right,
+        _ => true,
+    }
+}
+
+/// How far a still body may be from where it began: nothing, but for a
+/// sleeper that its links pull.
+fn drift(still: &Body) -> i64 {
+    still.disp.iter().map(|&d| i64::from(d).abs()).sum()
 }
 
 /// Half a diameter with the room `near` adds, rounded up.
@@ -267,6 +289,8 @@ struct Grid {
     cells: [i64; 3],
     /// Largest diameter of the bodies entered by their centre.
     usual: i64,
+    /// Largest [`drift`] of a body entered.
+    drift: i64,
     starts: Vec<u32>,
     entries: Vec<u32>,
 }
@@ -285,7 +309,7 @@ impl Grid {
             }
         }
         if count == 0 {
-            return Self { min: [0; 3], cell: 1, cells: [1; 3], usual: 0, starts: vec![0, 0], entries: Vec::new() };
+            return Self { min: [0; 3], cell: 1, cells: [1; 3], usual: 0, drift: 0, starts: vec![0, 0], entries: Vec::new() };
         }
         let usual = (total + count - 1) / count;
         let mut cell = usual + margin + usual / 1_024 + 8;
@@ -294,7 +318,7 @@ impl Grid {
         while cells_at(cell).iter().map(|&c| c as i128).product::<i128>() > most {
             cell *= 2;
         }
-        let mut grid = Self { min, cell, cells: cells_at(cell), usual: 0, starts: Vec::new(), entries: Vec::new() };
+        let mut grid = Self { min, cell, cells: cells_at(cell), usual: 0, drift: 0, starts: Vec::new(), entries: Vec::new() };
         let total_cells = grid.cells.iter().product::<i64>() as usize;
         let mut starts = vec![0u32; total_cells + 1];
         for (_, body) in still() {
@@ -302,6 +326,7 @@ impl Grid {
             if i64::from(body.diameter) <= usual {
                 grid.usual = grid.usual.max(i64::from(body.diameter));
             }
+            grid.drift = grid.drift.max(drift(body));
         }
         for c in 0..total_cells {
             starts[c + 1] += starts[c];
@@ -348,7 +373,7 @@ impl Grid {
     /// them more than once.
     fn near(&self, bodies: &[Body], i: u32, margin: i64, mut f: impl FnMut(u32)) {
         let body = &bodies[i as usize];
-        let around = half(i64::from(body.diameter)) + half(self.usual) + margin + margin / 1_024 + 2;
+        let around = half(i64::from(body.diameter)) + half(self.usual) + margin + margin / 1_024 + 4 + self.drift;
         let end = |a: usize| i64::from(body.motion.pos[a]) + i64::from(body.disp[a]);
         let lo = [0, 1, 2].map(|a| i64::from(body.motion.pos[a]).min(end(a)) - around);
         let hi = [0, 1, 2].map(|a| i64::from(body.motion.pos[a]).max(end(a)) + around);
