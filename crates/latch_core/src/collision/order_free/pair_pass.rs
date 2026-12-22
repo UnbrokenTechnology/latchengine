@@ -14,10 +14,12 @@
 //! Memory: a pass reads and writes these records once per pair, so they are
 //! kept small, and what a pair that does nothing needs (its bodies, its
 //! flags) lies apart from the rest: a pile asleep touches 12 bytes per pair
-//! of the table and writes 2.
+//! of the table and writes 2. The vectors are kept from tick to tick
+//! ([`PassMemory`]): fresh memory for them every tick cost more than the
+//! passes of a pile asleep.
 
 use super::body::Body;
-use super::light_body::is_light_for;
+use super::light_body::{is_light_for, Press};
 use super::pair_push::{capped, first_pushes, height, Wish, END_STEP, PUSH, PUSH_BITS, SPLIT_BITS};
 use super::relations::reach;
 use super::solver::{PassState, Scene};
@@ -27,6 +29,7 @@ use crate::collision::sweep_toi::first_touch;
 use crate::fixed::{add, along, along_by, dot, length_and_unit, offset, part, ratio, scale, sub, unit, Fixed3, UNIT, UNIT_BITS};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 /// Pairs per parallel task (only scheduling, never the result).
 const TASK: usize = 1024;
@@ -43,6 +46,9 @@ const STILL: u16 = 1 << 2;
 const HELD: u16 = 1 << 3;
 /// Much lighter than the other: it works out the push (see `light_body`).
 const LIGHT: u16 = 1 << 4;
+/// Both begin the tick asleep: the pair acts only if one is struck, and its
+/// numbers are worked out then, not kept in the table.
+const BOTH_ASLEEP: u16 = ASLEEP | ASLEEP << 8;
 
 /// A relation: its two bodies, and what no pass changes about them. The
 /// first body is the one whose list has the pair first.
@@ -56,7 +62,7 @@ struct Head {
 ///
 /// Range of the 32-bit fields: a share is a `ratio`, from 0 to `UNIT`
 /// (2^30); a first guess is `first_pushes`, at most 2^29 (see there).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Shape {
     /// Centre distance at which the two touch.
     reach: i64,
@@ -124,8 +130,83 @@ pub(crate) struct Found {
     rubs: Vec<Rubs>,
 }
 
+impl Found {
+    /// Room for `pairs` records. What they hold from an earlier tick is
+    /// never read: every pass writes all flags, and the rest of every pair
+    /// that acts.
+    fn resize(&mut self, pairs: usize) {
+        self.flags.resize(pairs, 0);
+        self.outs.resize(pairs, PairOut::default());
+        self.rubs.resize(pairs, Rubs::default());
+    }
+}
+
 /// Friction on the two bodies' places, in the last pass.
 pub(crate) type Rubs = [Fixed3; 2];
+
+/// The vectors the passes of one tick work in. They hold nothing from one
+/// tick to the next but their memory.
+#[derive(Default)]
+pub(crate) struct PassMemory {
+    pub pairs: PairTable,
+    pub found: Found,
+    /// What light bodies leave their heavier neighbours, by entry of
+    /// `Relations`, before and after the pass.
+    pub presses: [Vec<Press>; 2],
+}
+
+/// Memories not in use. A tick takes one and gives it back, so that a
+/// world's ticks do not ask for fresh memory every time (which also has to
+/// be cleared and mapped in, on one thread).
+static SPARE: Mutex<Vec<PassMemory>> = Mutex::new(Vec::new());
+
+/// Not more than this many are kept (worlds solved at the same time).
+const MOST_SPARE: usize = 4;
+
+impl PassMemory {
+    pub fn take() -> Self {
+        SPARE.lock().unwrap_or_else(PoisonError::into_inner).pop().unwrap_or_default()
+    }
+
+    pub fn give_back(self) {
+        let mut spare = SPARE.lock().unwrap_or_else(PoisonError::into_inner);
+        if spare.len() < MOST_SPARE {
+            spare.push(self);
+        }
+    }
+}
+
+#[cfg(test)]
+impl PassMemory {
+    /// Memory for `pairs` pairs and `entries` entries, full of what no tick
+    /// could leave there.
+    pub fn garbage(pairs: usize, entries: usize) -> Self {
+        let out = PairOut { until: -5, start: [i32::MAX; 3], end: [i32::MIN; 3], start_far: [i64::MAX / 4; 2], end_far: [-77_777_777; 2], off: [[1 << 50; 3]; 2] };
+        let shape = Shape { reach: -1, apart: [i64::MAX / 4; 3], placing: [i32::MAX; 2], momentum: [-1; 2], first_pushes: [0; 2] };
+        Self {
+            pairs: PairTable {
+                owners: vec![u32::MAX; pairs],
+                heads: vec![Head { bodies: [u32::MAX; 2], flags: u16::MAX }; pairs],
+                shapes: vec![shape; pairs],
+                refs: (0..entries).map(|_| AtomicU32::new(u32::MAX)).collect(),
+                small: true,
+            },
+            found: Found { flags: vec![u16::MAX; pairs], outs: vec![out; pairs], rubs: vec![[[1 << 40; 3]; 2]; pairs] },
+            presses: [vec![Press::GARBAGE; entries], vec![Press::GARBAGE; entries]],
+        }
+    }
+}
+
+/// The press arrays for `entries` entries: the first all empty, the second
+/// with whatever it held (a pass writes all of it before it is read).
+pub(crate) fn empty_presses(presses: &mut [Vec<Press>; 2], entries: usize) -> (&mut Vec<Press>, &mut Vec<Press>) {
+    let [before, after] = presses;
+    before.truncate(entries);
+    before.par_iter_mut().with_min_len(4 * TASK).for_each(|press| *press = Press::default());
+    before.resize(entries, Press::default());
+    after.resize(entries, Press::default());
+    (before, after)
+}
 
 /// What a relation leaves one of its bodies.
 #[derive(Clone, Copy)]
@@ -228,33 +309,80 @@ pub(crate) struct PassContext<'a> {
     pub margin: i64,
     pub first: bool,
     pub last: bool,
+    /// Some body is struck. While none is, two sleepers do nothing to each
+    /// other and their pair is not looked at.
+    pub any_struck: bool,
 }
 
 /// Every relation of the tick once, and where each body's list finds it.
 #[derive(Default)]
 pub(crate) struct PairTable {
+    /// The entries that own a pair, in order: the pair's first body lists
+    /// it there.
+    owners: Vec<u32>,
     heads: Vec<Head>,
     shapes: Vec<Shape>,
     /// By entry of `Relations`: the pair, with [`SECOND`]. (Written once
     /// each, from all threads, when the table is built.)
     refs: Vec<AtomicU32>,
+    /// So little to do that waking other threads would cost more than the
+    /// passes (only scheduling, never the result).
+    small: bool,
 }
 
+/// A tick with at most this much to do stays on the calling thread: pairs
+/// that can act, plus a sixteenth of the bodies and of the pairs of sleepers.
+const SMALL: usize = 2 * TASK;
+
+
 impl PairTable {
-    pub fn new(scene: Scene) -> Self {
+    /// The table of `scene`'s relations, in the memory of an earlier one.
+    pub fn build(&mut self, scene: Scene) {
         let Scene { bodies, relations, .. } = scene;
         let entries = relations.first(bodies.len());
+        let Self { owners, heads, shapes, refs, small } = self;
         // An entry owns its pair if the other body's entry comes later.
-        let owners: Vec<u32> = (0..entries as u32).into_par_iter().filter(|&e| (e as usize) < relations.mirror(e as usize)).collect();
+        let owns = |e: &u32| (*e as usize) < relations.mirror(*e as usize);
         let ends = |e: u32| [relations.other(relations.mirror(e as usize)), relations.other(e as usize)];
-        let heads = owners.par_iter().map(|&e| Head::new(ends(e), bodies)).collect();
-        let shapes = owners.par_iter().map(|&e| Shape::new(ends(e), bodies)).collect();
-        let refs: Vec<AtomicU32> = (0..entries).into_par_iter().map(|_| AtomicU32::new(0)).collect();
-        owners.par_iter().enumerate().for_each(|(pair, &e)| {
+        let head = |&e: &u32| Head::new(ends(e), bodies);
+        let shape = |head: &Head| if head.flags & BOTH_ASLEEP == BOTH_ASLEEP { Shape::default() } else { Shape::new(head.bodies, bodies) };
+        refs.resize_with(entries, AtomicU32::default);
+        let refs = &*refs;
+        let refer = |(pair, &e): (usize, &u32)| {
             refs[e as usize].store(pair as u32, Ordering::Relaxed);
             refs[relations.mirror(e as usize)].store(pair as u32 | SECOND, Ordering::Relaxed);
-        });
-        Self { heads, shapes, refs }
+        };
+        owners.clear();
+        heads.clear();
+        shapes.clear();
+        // Half the entries own a pair: few entries, little to do.
+        if entries / 2 + bodies.len() / 16 <= SMALL {
+            owners.extend((0..entries as u32).filter(owns));
+            heads.extend(owners.iter().map(head));
+            shapes.extend(heads.iter().map(shape));
+            owners.iter().enumerate().for_each(refer);
+        } else {
+            owners.par_extend((0..entries as u32).into_par_iter().filter(owns));
+            owners.par_iter().with_min_len(TASK).map(head).collect_into_vec(heads);
+            heads.par_iter().with_min_len(TASK).map(shape).collect_into_vec(shapes);
+            owners.par_iter().with_min_len(TASK).enumerate().for_each(refer);
+        }
+        let asleep = heads.iter().filter(|head| head.flags & BOTH_ASLEEP == BOTH_ASLEEP).count();
+        *small = heads.len() - asleep + (asleep + bodies.len()) / 16 <= SMALL;
+    }
+
+    /// Whether the passes should stay on the calling thread.
+    pub fn is_small(&self) -> bool {
+        self.small
+    }
+
+    /// A table without pairs.
+    pub fn clear(&mut self) {
+        self.owners.clear();
+        self.heads.clear();
+        self.shapes.clear();
+        self.refs.clear();
+        self.small = false;
     }
 
     pub fn len(&self) -> usize {
@@ -263,32 +391,13 @@ impl PairTable {
 
     /// Visit every pair, from the bodies' `states` before the pass.
     pub fn visit_all(&self, states: &[PassState], cx: &PassContext, found: &mut Found) {
-        let visit = |head: &Head, shape: &Shape| {
-            let [a, b] = head.bodies.map(|i| &states[i as usize]);
-            head.visit(shape, a, b, cx)
-        };
+        found.resize(self.len());
         let Found { flags, outs, rubs } = found;
-        let alone = self.len() <= TASK;
-        if flags.len() != self.len() {
-            // The first pass of the tick makes the records. (Zeroed memory
-            // costs nothing until a thread writes to it.)
-            *rubs = vec![Rubs::default(); self.len()];
-            let all = |((rub, head), shape): ((&mut Rubs, &Head), &Shape)| {
-                let (flags, out, rubbed) = visit(head, shape);
-                *rub = rubbed;
-                (flags, out)
-            };
-            if alone {
-                (*flags, *outs) = rubs.iter_mut().zip(&self.heads).zip(&self.shapes).map(all).unzip();
-            } else {
-                rubs.par_iter_mut().zip(&self.heads).zip(&self.shapes).with_min_len(TASK).map(all).unzip_into_vecs(flags, outs);
-            }
-            return;
-        }
         let task = |(task, ((flags, outs), rubs)): (usize, ((&mut [u16], &mut [PairOut]), &mut [Rubs]))| {
             let pairs = self.heads[task * TASK..].iter().zip(&self.shapes[task * TASK..]);
             for (((head, shape), flags), (out, rub)) in pairs.zip(flags).zip(outs.iter_mut().zip(rubs)) {
-                let (found, left, rubbed) = visit(head, shape);
+                let [a, b] = head.bodies.map(|i| &states[i as usize]);
+                let (found, left, rubbed) = head.visit(shape, a, b, cx);
                 *flags = found;
                 if found != 0 {
                     *out = left;
@@ -298,9 +407,8 @@ impl PairTable {
                 }
             }
         };
-        // One task stays on this thread: waking others costs more.
-        if alone {
-            task((0, ((&mut flags[..], &mut outs[..]), &mut rubs[..])));
+        if self.small || self.len() <= TASK {
+            flags.chunks_mut(TASK).zip(outs.chunks_mut(TASK)).zip(rubs.chunks_mut(TASK)).enumerate().for_each(task);
         } else {
             flags.par_chunks_mut(TASK).zip(outs.par_chunks_mut(TASK)).zip(rubs.par_chunks_mut(TASK)).enumerate().for_each(task);
         }
@@ -318,19 +426,29 @@ impl PairTable {
 impl Shape {
     fn new(ends: [u32; 2], bodies: &[Body]) -> Self {
         let [first, second] = ends.map(|i| &bodies[i as usize]);
-        // The same quotients `PairState::shares` took in every pass.
-        let own = |weights: [i64; 2]| {
-            let both = weights[0] + weights[1];
-            weights.map(|weight| if both > 0 { ratio(weight, both) as i32 } else { 0 })
-        };
         Self {
             reach: reach(first, second),
             apart: offset(first.motion.pos, second.motion.pos),
-            placing: own([capped(second.mass, first.mass), capped(first.mass, second.mass)]),
-            momentum: own([second.mass, first.mass]),
+            placing: own_shares([capped(second.mass, first.mass), capped(first.mass, second.mass)]),
+            momentum: own_shares([second.mass, first.mass]),
             first_pushes: [first_pushes(first, second) as i32, first_pushes(second, first) as i32],
         }
     }
+}
+
+/// Each body's share by its weight: the quotients `PairState::shares` took
+/// in every pass.
+///
+/// Two equal weights below 2^30 give exactly half each without a division:
+/// `ratio(w, 2w)` shifts nothing away below 2^31 and is `(w << 30) / 2w`
+/// (`equal_weights_share_in_halves`).
+#[inline]
+fn own_shares(weights: [i64; 2]) -> [i32; 2] {
+    if weights[0] == weights[1] && (1..1 << 30).contains(&weights[0]) {
+        return [(UNIT / 2) as i32; 2];
+    }
+    let both = weights[0] + weights[1];
+    weights.map(|weight| if both > 0 { ratio(weight, both) as i32 } else { 0 })
 }
 
 impl Head {
@@ -360,6 +478,11 @@ impl Head {
         let mut out = PairOut { until: UNIT as i32, ..PairOut::default() };
         let mut rubs = Rubs::default();
         let mut flags = 0;
+        // Two sleepers of which none is struck: nothing, without a look at
+        // their states.
+        if self.flags & BOTH_ASLEEP == BOTH_ASLEEP && !cx.any_struck {
+            return (0, out, rubs);
+        }
         let sleeps = [self.has(0, ASLEEP) && !a.struck, self.has(1, ASLEEP) && !b.struck];
         // An immovable body takes nothing; a sleeper nothing from what is
         // still itself.
@@ -367,6 +490,14 @@ impl Head {
         if !(takes_part[0] || takes_part[1]) {
             return (0, out, rubs);
         }
+        // The table has no numbers for two sleepers: one was struck.
+        let made;
+        let shape = if self.flags & BOTH_ASLEEP == BOTH_ASLEEP {
+            made = Shape::new(self.bodies, cx.bodies);
+            &made
+        } else {
+            shape
+        };
         let start = sub(add(shape.apart, a.shift), b.shift);
         let off = sub(a.off, b.off);
         let mut fixed = [0, 1].map(|s| self.has(s, IMMOVABLE) || sleeps[s]);
@@ -407,13 +538,13 @@ impl Head {
         let overlap = reach * reach - dot(start, start);
         let (target, at_start) = if overlap >= 0 {
             let (length, normal) = length_and_unit(start).unwrap_or_else(|| (0, self.fallback(cx)));
-            (length, Some(normal))
+            (length, Some(Touch { time: 0, normal, up: height(model, normal) }))
         } else {
             (reach, None)
         };
         if overlap > 0 {
-            let normal = at_start.unwrap_or_default();
-            let mine = sides.shares(placing, height(model, normal));
+            let Touch { normal, up, .. } = at_start.unwrap_or_default();
+            let mine = sides.shares(placing, up);
             flags |= START;
             out.start = narrow(normal);
             out.start_far = mine.map(|mine| part(reach - target, mine));
@@ -422,9 +553,15 @@ impl Head {
         // solved side by side from the same relation (see `PairState`).
         let end = sub(sub(a.end, a.shift), sub(b.end, b.shift));
         let end_touch = self.touch(start, end, reach, at_start, cx);
-        if let Some((time, normal)) = end_touch {
-            let mine = sides.shares(placing, sides.resting_height(end, normal, model));
+        // How much closer than touching they would end along the normal,
+        // and the height of the first above the second if one rests on the
+        // other.
+        let mut end_contact = (0, 0);
+        if let Some(Touch { time, normal, up }) = end_touch {
+            let resting = sides.resting_height(end, up, model);
+            let mine = sides.shares(placing, resting);
             let error = target - along(add(start, end), normal);
+            end_contact = (error, resting);
             flags |= END_TOUCH;
             // A correction across the free path can run out of room in
             // the envelope. Shorten travel along the path until the normal
@@ -449,12 +586,14 @@ impl Head {
         if !(cx.last || pushed[0] || pushed[1]) {
             return (flags, out, rubs);
         }
-        // The same motion touches at the same moment and place.
-        let off_touch = if at_start.is_none() && off == end { end_touch } else { self.touch(start, off, reach, at_start, cx) };
-        if let Some((_, normal)) = off_touch {
-            let mine = sides.shares(momentum, sides.resting_height(off, normal, model));
+        // The same motion touches at the same moment and place, as deep
+        // and as much at rest: nothing of it is worked out again.
+        let same = off == end;
+        let off_touch = if same { end_touch } else { self.touch(start, off, reach, at_start, cx) };
+        if let Some(Touch { normal, up, .. }) = off_touch {
+            let (error, resting) = if same { end_contact } else { (target - along(add(start, off), normal), sides.resting_height(off, up, model)) };
+            let mine = sides.shares(momentum, resting);
             let split = split(mine, pushes([a.off_pushes, b.off_pushes]));
-            let error = target - along(add(start, off), normal);
             flags |= OFF_TOUCH | u16::from(error > 0) * OFF_PUSH;
             // A body pushed by `n` relations at once would overshoot if each
             // acted alone, so each relation corrects `1 / (w·n + w'·n')` of
@@ -477,15 +616,16 @@ impl Head {
         (flags, out, rubs)
     }
 
-    /// When and along which normal the two touch while the first moves by
-    /// `motion` more than the second.
+    /// How the two touch while the first moves by `motion` more than the
+    /// second. `at_start`: they touch from the start.
     #[inline(always)]
-    fn touch(&self, start: Fixed3, motion: Fixed3, reach: i64, at_start: Option<Fixed3>, cx: &PassContext) -> Option<(i64, Fixed3)> {
-        if let Some(normal) = at_start {
-            return Some((0, normal));
+    fn touch(&self, start: Fixed3, motion: Fixed3, reach: i64, at_start: Option<Touch>, cx: &PassContext) -> Option<Touch> {
+        if at_start.is_some() {
+            return at_start;
         }
         let (time, at) = first_touch(start, motion, reach)?;
-        Some((time, self.unit(at, cx)))
+        let normal = self.unit(at, cx);
+        Some(Touch { time, normal, up: height(cx.model, normal) })
     }
 
     /// The two meet during the tick with a closing normal speed above the
@@ -509,6 +649,16 @@ impl Head {
     }
 }
 
+/// When two bodies first touch, and how.
+#[derive(Clone, Copy, Default)]
+struct Touch {
+    time: i64,
+    /// From the second body to the first.
+    normal: Fixed3,
+    /// How much the first is above the second along the normal (`height`).
+    up: i64,
+}
+
 /// What a pass needs to know of the two bodies besides their motion.
 struct Sides {
     fixed: [bool; 2],
@@ -519,11 +669,10 @@ struct Sides {
 }
 
 impl Sides {
-    /// Height of the first body above the second (see `shares`) if one of
-    /// them rests on the other, else 0.
+    /// Height `up` of the first body above the second (see `shares`) if one
+    /// of them rests on the other, else 0.
     #[inline]
-    fn resting_height(&self, motion: Fixed3, normal: Fixed3, model: &ContactModel) -> i64 {
-        let up = height(model, normal);
+    fn resting_height(&self, motion: Fixed3, up: i64, model: &ContactModel) -> i64 {
         let (below, above) = if up > 0 { (1, 0) } else { (0, 1) };
         let resting = self.held[below] && (self.stopped[above] || dot(motion, motion) <= model.resting_sq);
         if resting { up } else { 0 }
@@ -560,4 +709,74 @@ fn rub(motion: Fixed3, normal: Fixed3, mine: [i64; 2], split: i64, model: &Conta
     let most = (UNIT << SPLIT_BITS) / split.max(1);
     let friction = model.friction.min(most);
     [scale(tangent, -part(mine[0], friction)), scale(tangent, part(mine[1], friction))]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collision::{BoxWalls, GrainMotion, SleepParams, SphereBody, SphereParams};
+
+    /// The short way for equal weights gives what the division gives, up to
+    /// its bound; beyond it, and for unequal weights, the division is taken.
+    #[test]
+    fn equal_weights_share_in_halves() {
+        for weight in [1, 2, 3, 999, 1 << 20, (1 << 30) - 2, (1 << 30) - 1] {
+            assert_eq!(ratio(weight, 2 * weight), UNIT / 2, "{weight}");
+            assert_eq!(own_shares([weight; 2]), [(UNIT / 2) as i32; 2]);
+        }
+        for weight in [1 << 30, (1 << 30) + 1, i64::from(u32::MAX) - 1, i64::from(u32::MAX), 2 * i64::from(u32::MAX)] {
+            assert_eq!(own_shares([weight; 2]), [ratio(weight, 2 * weight) as i32; 2], "{weight}");
+        }
+        assert_eq!(own_shares([1, 3]), [ratio(1, 4) as i32, ratio(3, 4) as i32]);
+        assert_eq!(own_shares([0, 0]), [0, 0]);
+    }
+
+    /// What is stored in 32 bits fits them for the smallest and the biggest
+    /// spheres and the least and greatest masses, and the records keep
+    /// their sizes.
+    #[test]
+    fn narrow_fields_hold_the_extremes() {
+        assert_eq!((size_of::<Head>(), size_of::<Shape>(), size_of::<PairOut>()), (12, 56, 112));
+        let params = SphereParams {
+            diameter: 2_000,
+            walls: BoxWalls::OPEN,
+            gravity: [0, -50, 0],
+            contact_margin: 0,
+            linear_damping: crate::Fraction::new(0.9),
+            tangent_friction: crate::Fraction::new(0.2),
+            sleep: SleepParams::OFF,
+        };
+        let sizes = [1, 2, 1_999, SphereParams::LARGEST];
+        let masses = [1, 2, 1_000_000, u32::MAX - 1, SphereBody::IMMOVABLE];
+        let mut bodies = Vec::new();
+        for (d, &diameter) in sizes.iter().enumerate() {
+            for (m, &mass) in masses.iter().enumerate() {
+                let motion = GrainMotion { pos: [i32::MIN + d as i32, 0, i32::MAX - m as i32], vel: [0; 3], rest: 0 };
+                bodies.push(Body::new(bodies.len() as u64, motion, SphereBody { diameter, mass }, false, &params));
+            }
+        }
+        for a in 0..bodies.len() as u32 {
+            for b in 0..bodies.len() as u32 {
+                let shape = Shape::new([a, b], &bodies);
+                let [first, second] = [a, b].map(|i| &bodies[i as usize]);
+                // The wide numbers the narrow ones were cut from.
+                let pushes = [first_pushes(first, second), first_pushes(second, first)];
+                assert!(pushes.iter().all(|&p| (PUSH..=1 << 29).contains(&p)), "{pushes:?}");
+                assert_eq!(shape.first_pushes.map(i64::from), pushes);
+                let weights = [capped(second.mass, first.mass), capped(first.mass, second.mass)];
+                let both = weights[0] + weights[1];
+                assert_eq!(shape.placing.map(i64::from), weights.map(|w| ratio(w, both)));
+                let both = first.mass + second.mass;
+                assert_eq!(shape.momentum.map(i64::from), [ratio(second.mass, both), ratio(first.mass, both)]);
+                assert!(shape.placing.iter().chain(&shape.momentum).all(|&share| (0..=UNIT).contains(&i64::from(share))));
+            }
+        }
+        // A unit vector along any direction, also from the fallback.
+        for v in [[1, 0, 0], [-1, 0, 0], [1, 1, 1], [-3, 4, 0], [(1 << 30) - 1; 3], [1, -(1 << 30) + 1, 1 << 29]] {
+            let n = unit(v).unwrap();
+            assert_eq!(narrow(n).map(i64::from), n);
+        }
+        let n = fallback_normal(3, u64::MAX);
+        assert_eq!(narrow(n).map(i64::from), n);
+    }
 }

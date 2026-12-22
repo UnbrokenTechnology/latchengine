@@ -51,6 +51,10 @@ pub(crate) struct Press {
 }
 
 impl Press {
+    /// What a tick could never leave behind: read by mistake, it shows.
+    #[cfg(test)]
+    pub const GARBAGE: Self = Self { normal: [9_999; 3], far: 123_456_789, push: [-55_555; 3], change: [77_777; 3] };
+
     pub fn pushes(&self) -> bool {
         self.far > 0
     }

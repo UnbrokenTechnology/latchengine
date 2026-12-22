@@ -3,7 +3,7 @@
 use super::body::Body;
 use super::light_body::{is_light_for, Heavier, Light, Press};
 use super::link_groups::LinkGroups;
-use super::pair_pass::{Found, PairTable, PassContext};
+use super::pair_pass::{empty_presses, Found, PairTable, PassContext, PassMemory};
 use super::pair_push::{first_pushes, together, PairState, Side, Wish, PUSH};
 use super::relations::{reach, Relations};
 use super::wake::Wake;
@@ -84,6 +84,15 @@ enum Visits {
 }
 
 fn solve_by(scene: Scene, passes: usize, impact_reach: usize, visits: Visits) -> Solved {
+    // The passes work in the memory of an earlier tick.
+    let mut memory = PassMemory::take();
+    let solved = solve_in(scene, passes, impact_reach, visits, &mut memory);
+    memory.give_back();
+    solved
+}
+
+/// The solve in `memory`, whatever an earlier tick left there.
+fn solve_in(scene: Scene, passes: usize, impact_reach: usize, visits: Visits, memory: &mut PassMemory) -> Solved {
     let Scene { bodies, links, params, .. } = scene;
     let model = contact_model(params);
     let mut before: Vec<PassState> =
@@ -95,12 +104,15 @@ fn solve_by(scene: Scene, passes: usize, impact_reach: usize, visits: Visits) ->
     if entries > 0 && impact_reach > 0 {
         super::impact::seed(scene, &mut before, impact_reach);
     }
-    // Filled on all threads: at 80 bytes per entry one thread takes longer
-    // over it than all of them over a pass.
-    let no_presses = || (0..entries).into_par_iter().with_min_len(4 * TASK).map(|_| Press::default()).collect::<Vec<_>>();
-    let (mut presses_before, mut presses) = (no_presses(), no_presses());
-    let pairs = if passes > 0 && visits == Visits::Once { PairTable::new(scene) } else { PairTable::default() };
-    let mut found = Found::default();
+    let PassMemory { pairs, found, presses } = memory;
+    if passes > 0 && visits == Visits::Once {
+        pairs.build(scene);
+    } else {
+        pairs.clear();
+    }
+    let (pairs, found): (&PairTable, &mut Found) = (pairs, found);
+    let small = pairs.is_small();
+    let (mut presses_before, mut presses) = empty_presses(presses, entries);
     for pass in 0..passes {
         let which = Pass { first: pass == 0, last: pass + 1 == passes };
         let cx = PassContext {
@@ -110,9 +122,10 @@ fn solve_by(scene: Scene, passes: usize, impact_reach: usize, visits: Visits) ->
             margin: i64::from(params.contact_margin.max(0)) * ONE,
             first: which.first,
             last: which.last,
+            any_struck: if small { before.iter().any(|state| state.struck) } else { before.par_iter().with_min_len(4 * TASK).any(|state| state.struck) },
         };
-        pairs.visit_all(&before, &cx, &mut found);
-        let read = Before { states: &before, presses: &presses_before, pairs: &pairs, found: &found };
+        pairs.visit_all(&before, &cx, found);
+        let read = Before { states: &before, presses: &presses_before[..], pairs, found: &*found };
         let relax_all = |(task, (states, presses)): (usize, (&mut [PassState], &mut [Press]))| {
             let first = task * TASK;
             let mut rest = presses;
@@ -128,10 +141,10 @@ fn solve_by(scene: Scene, passes: usize, impact_reach: usize, visits: Visits) ->
                 };
             }
         };
-        let tasks = tasks(&mut after, &mut presses, scene.relations);
-        // A world of one task stays on this thread: waking others costs
-        // more than its pass.
-        if tasks.len() <= 1 {
+        let tasks = tasks(&mut after, &mut presses[..], scene.relations);
+        // A small world stays on this thread: waking others costs more
+        // than its pass.
+        if small || tasks.len() <= 1 {
             tasks.into_iter().enumerate().for_each(relax_all);
         } else {
             tasks.into_par_iter().enumerate().for_each(relax_all);
@@ -684,5 +697,58 @@ mod tests {
             }
         }
         assert!(slept > 1_000 && struck > 10 && pushed > 10_000, "{slept} asleep, {struck} struck, {pushed} pushed");
+    }
+
+    /// The memory of an earlier tick is only memory. Filled with what no
+    /// tick could leave, and smaller or bigger than this tick needs, it
+    /// gives the bits of fresh memory.
+    #[test]
+    fn what_an_earlier_tick_left_in_memory_is_never_read() {
+        let params = SphereParams {
+            diameter: 2_000,
+            walls: BoxWalls { min: [0, 1_000, 0], max: [15_000, i32::MAX, 15_000] },
+            gravity: [0, -50, 0],
+            contact_margin: 500,
+            linear_damping: crate::Fraction::new(0.9),
+            tangent_friction: crate::Fraction::new(0.2),
+            sleep: SleepParams::for_diameter(2_000),
+        };
+        let (masses, diameters) = ([1, 1_000, 3, 40], [2_000, 3_000, 1_000, 2_000]);
+        let mut seed = 23;
+        let mut grains: Vec<GrainMotion> = (0..384i32)
+            .map(|i| {
+                let mut jitter = |span: usize| next(&mut seed, span) as i32 - span as i32 / 2;
+                let pos = [i % 8 * 1_800 + 500, i / 64 * 2_000 + 2_000, i / 8 % 8 * 1_800 + 500].map(|c| c + jitter(500));
+                GrainMotion { pos, vel: [jitter(600) as i16, 0, jitter(600) as i16], rest: 0 }
+            })
+            .collect();
+        let links = LinkGroups::default();
+        let mut acted = 0;
+        for tick in 0..120 {
+            if tick % 40 == 39 {
+                for grain in grains.iter_mut().step_by(29) {
+                    *grain = GrainMotion { vel: [900, -1_500, -700], rest: 0, ..*grain };
+                }
+            }
+            let bodies: Vec<Body> = grains
+                .iter()
+                .enumerate()
+                .map(|(i, &m)| Body::new(i as u64 + 1, m, SphereBody { diameter: diameters[i % 4], mass: masses[i % 4] }, false, &params))
+                .collect();
+            let relations = Relations::find(&bodies, &links, 500);
+            let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params: &params };
+            let (passes, reach) = ([10, 1, 2][tick % 3], [16, 0][tick % 2]);
+            let fresh = solve_in(scene, passes, reach, Visits::Once, &mut PassMemory::default());
+            let (pairs, entries) = (relations.pair_count() as usize, relations.first(bodies.len()));
+            // Too small, just right, too big; then the same memory again.
+            let mut memory = PassMemory::garbage(pairs * (tick % 3) / 2, entries * (tick % 3) / 2);
+            for _ in 0..2 {
+                let dirty = solve_in(scene, passes, reach, Visits::Once, &mut memory);
+                assert!(dirty.last == fresh.last && dirty.before_last == fresh.before_last, "tick {tick}");
+            }
+            acted += fresh.last.iter().filter(|s| s.off_pushes > 0).count();
+            grains = (0..bodies.len()).map(|i| fresh.finish(i, scene, Wake::None)).collect();
+        }
+        assert!(acted > 5_000, "only {acted} bodies were pushed");
     }
 }

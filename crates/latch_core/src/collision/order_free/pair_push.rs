@@ -9,9 +9,9 @@ use super::body::Body;
 use crate::collision::sphere_kernel::ContactModel;
 #[cfg(test)]
 use crate::collision::sweep_toi::first_touch;
-use crate::fixed::{add, along, dot, length, round_div, unit, Fixed3, UNIT};
+use crate::fixed::{add, along, dot, length, round_div, round_shift, unit, Fixed3, UNIT, UNIT_BITS};
 #[cfg(test)]
-use crate::fixed::{along_by, part, ratio, scale, sub, UNIT_BITS};
+use crate::fixed::{along_by, part, ratio, scale, sub};
 
 /// One relation that pushes a body. The first pass guesses at parts of one.
 pub(crate) const PUSH: i64 = 1 << PUSH_BITS;
@@ -114,7 +114,42 @@ pub(crate) struct MomentumPush {
 /// times too far), and those across or against each other have nothing to
 /// share. So each is divided by how many point its way, itself included.
 /// For a grain in the hollow of three others that is exact.
+///
+/// A wish that nothing shares is divided by `UNIT`, which is a rounding
+/// shift: `round_div(v, 2^30)` and `round_shift(v, 30)` both round to the
+/// nearest with halves away from zero (`one_sum_per_pair_of_wishes`).
 pub(crate) fn together(wishes: &[Wish]) -> Fixed3 {
+    // For each wish, how many point its way. Two wishes point each other's
+    // way by the same amount (a dot product, rounded once), so it is worked
+    // out once for both.
+    let mut few = [0i64; 16];
+    let mut many = Vec::new();
+    let same_way: &mut [i64] = if wishes.len() <= few.len() {
+        &mut few[..wishes.len()]
+    } else {
+        many.resize(wishes.len(), 0);
+        &mut many
+    };
+    for (i, wish) in wishes.iter().enumerate() {
+        same_way[i] += along(wish.normal, wish.normal).max(0);
+        for (j, other) in wishes[..i].iter().enumerate() {
+            let both = along(wish.normal, other.normal).max(0);
+            same_way[i] += both;
+            same_way[j] += both;
+        }
+    }
+    let mut sum = Fixed3::default();
+    for (wish, &same_way) in wishes.iter().zip(same_way.iter()) {
+        let by = same_way.max(UNIT);
+        sum = add(sum, wish.normal.map(|n| if by == UNIT { round_shift(n * wish.far, UNIT_BITS) } else { round_div(n * wish.far, by) }));
+    }
+    sum
+}
+
+/// [`together`] as it was first written: every wish against every other,
+/// and a division for each coordinate.
+#[cfg(test)]
+fn together_plainly(wishes: &[Wish]) -> Fixed3 {
     let mut sum = Fixed3::default();
     for wish in wishes {
         let same_way: i64 = wishes.iter().map(|w| along(wish.normal, w.normal).max(0)).sum();
@@ -410,6 +445,45 @@ mod tests {
             pushed += usize::from(a.pushes);
         }
         assert!(pushed > 1_000, "only {pushed} cases pushed");
+    }
+
+    /// The short ways of `together` give the bits of the plain one: few and
+    /// many wishes, normals of every direction, also not quite unit ones and
+    /// the same one several times, and distances of either sign up to the
+    /// farthest push.
+    #[test]
+    fn one_sum_per_pair_of_wishes() {
+        let mut h = 5u64;
+        let mut next = |span: i64| {
+            h = h.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (h >> 33) as i64 % span - span / 2
+        };
+        for v in [0, 1, -1, (1 << 29) - 1, 1 << 29, (1 << 29) + 1, -(1 << 29), -(1 << 29) - 1, 3 << 29, -(3 << 29), (1 << 60) + (1 << 29), -(1 << 60) - (1 << 29)] {
+            assert_eq!(round_shift(v, UNIT_BITS), round_div(v, UNIT), "{v}");
+        }
+        let mut alone = 0;
+        for case in 0..4_000 {
+            let count = [1, 1, 2, 3, 5, 8, 16, 17, 40][case % 9];
+            let mut wishes: Vec<Wish> = (0..count)
+                .map(|_| {
+                    let toward = [next(2_000), next(2_000), next(2_000) | 1];
+                    let mut normal = unit(toward).unwrap();
+                    // Rounded unit vectors are a few 2^30ths long or short.
+                    normal[case % 3] += next(7);
+                    Wish { normal, far: if case % 5 == 0 { next(1 << 29) } else { next(40_000) + 20_000 } }
+                })
+                .collect();
+            if case % 4 == 1 && count > 1 {
+                wishes[0] = wishes[count - 1];
+            }
+            if case % 7 == 0 {
+                wishes[0].normal = [[UNIT, 0, 0], [0, -UNIT, 0], [0, 0, UNIT]][case % 3];
+            }
+            alone += usize::from(count == 1 && along(wishes[0].normal, wishes[0].normal) <= UNIT);
+            assert_eq!(together(&wishes), together_plainly(&wishes), "case {case}");
+        }
+        assert!(alone > 100, "only {alone} wishes were divided by exactly one");
+        assert_eq!(together(&[]), [0; 3]);
     }
 
     /// In the hollow of three others each lifts as if it were alone; what
