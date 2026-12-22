@@ -25,6 +25,9 @@ pub(crate) fn first_touch(s: Fixed3, q: Fixed3, reach: i64) -> Option<(i64, Fixe
     if disc < 0 {
         return None; // closest approach stays beyond reach
     }
+    if c > closing && i128::from(c - closing) * i128::from(c - closing) > disc {
+        return None; // would touch after this tick; mostly decided here, without a root
+    }
     // The first root of a t^2 - 2 closing t + c, in the form that subtracts
     // nothing: two nearly equal terms would lose the small times.
     let along = closing + sqrt_wide(disc);

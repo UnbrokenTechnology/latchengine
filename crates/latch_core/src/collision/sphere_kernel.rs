@@ -2,7 +2,7 @@
 
 use super::fallback_normal::fallback_normal;
 use super::sweep_toi::first_touch;
-use crate::fixed::{add, along, dot, length, part, ratio, scale, sub, unit, Fixed3, UNIT};
+use crate::fixed::{add, along, dot, length_and_unit, part, ratio, scale, sub, unit, Fixed3, UNIT};
 
 /// The grain being solved, as offsets from its stored start position:
 /// `shift` moves its start out of overlaps it began the tick with (this
@@ -87,7 +87,17 @@ impl ContactModel {
 impl Neighbour {
     #[inline]
     fn unit(&self, v: Fixed3) -> Fixed3 {
-        unit(v).unwrap_or_else(|| fallback_normal(u64::from(self.rows.0), u64::from(self.rows.1)))
+        unit(v).unwrap_or_else(|| self.fallback())
+    }
+
+    /// Length and unit vector of `v`.
+    #[inline]
+    fn length_and_unit(&self, v: Fixed3) -> (i64, Fixed3) {
+        length_and_unit(v).unwrap_or_else(|| (0, self.fallback()))
+    }
+
+    fn fallback(&self) -> Fixed3 {
+        fallback_normal(u64::from(self.rows.0), u64::from(self.rows.1))
     }
 }
 
@@ -99,8 +109,8 @@ pub(crate) fn separate_starts(mover: &mut Mover, nb: &Neighbour, model: &Contact
     if dot(s, s) >= model.reach * model.reach {
         return 0;
     }
-    let overlap = model.reach - length(s);
-    let n = nb.unit(s);
+    let (apart, n) = nb.length_and_unit(s);
+    let overlap = model.reach - apart;
     let q = sub(mover.off, nb.off);
     mover.shift = add(mover.shift, scale(n, part(overlap, model.share(nb, n, q, true))));
     overlap
@@ -142,15 +152,19 @@ pub(crate) fn respond(mover: &mut Mover, nb: &Neighbour, model: &ContactModel, l
     let s = add(nb.rel_start, sub(mover.shift, nb.shift));
     let nb_off = guessed_end(nb, s, mover.off, model);
     let q = sub(mover.off, nb_off);
-    let Some((_, at)) = first_touch(s, q, model.reach) else {
+    let Some((t, at)) = first_touch(s, q, model.reach) else {
         return 0;
     };
     mover.touched = true;
-    let n = nb.unit(at);
-    let share = model.share(nb, n, q, last);
     // Pairs still overlapping at the (shifted) start may not get closer;
     // removing that overlap is the start shift's job, so it adds no velocity.
-    let target = model.reach.min(length(s));
+    let (target, n) = if t == 0 {
+        let (apart, n) = nb.length_and_unit(s);
+        (model.reach.min(apart), n)
+    } else {
+        (model.reach, nb.unit(at))
+    };
+    let share = model.share(nb, n, q, last);
     if share == 0 {
         return 0;
     }

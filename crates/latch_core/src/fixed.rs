@@ -123,13 +123,24 @@ pub(crate) fn length(v: Fixed3) -> i64 {
 #[inline]
 pub(crate) fn unit(v: Fixed3) -> Option<Fixed3> {
     let len_sq = dot(v, v) as u64;
-    if len_sq == 0 {
-        return None;
-    }
-    let (inverse, half_shift) = inverse_sqrt(len_sq);
+    (len_sq > 0).then(|| unit_from(v, inverse_sqrt(len_sq)))
+}
+
+/// [`length`] and [`unit`] of a vector that is not zero, from one root.
+#[inline]
+pub(crate) fn length_and_unit(v: Fixed3) -> Option<(i64, Fixed3)> {
+    let len_sq = dot(v, v) as u64;
+    (len_sq > 0).then(|| {
+        let inverse = inverse_sqrt(len_sq);
+        (sqrt_from(len_sq, inverse) as i64, unit_from(v, inverse))
+    })
+}
+
+#[inline]
+fn unit_from(v: Fixed3, (inverse, half_shift): (u64, u32)) -> Fixed3 {
     // inverse / 2^31 / 2^(32 - half_shift) is 1 / |v|.
     let bits = 31 + 32 - half_shift - UNIT_BITS;
-    Some(v.map(|c| round_shift(c * inverse as i64, bits)))
+    v.map(|c| round_shift(c * inverse as i64, bits))
 }
 
 /// `num / den` in [`UNIT`]ths, rounded down, kept in `0..=UNIT`. `den` must
@@ -193,7 +204,12 @@ pub(crate) fn sqrt(x: u64) -> u64 {
     if x == 0 {
         return 0;
     }
-    let (inverse, half_shift) = inverse_sqrt(x);
+    sqrt_from(x, inverse_sqrt(x))
+}
+
+/// [`sqrt`] of `x > 0` from its [`inverse_sqrt`].
+#[inline]
+fn sqrt_from(x: u64, (inverse, half_shift): (u64, u32)) -> u64 {
     let top = (x << (2 * half_shift)) >> 32;
     let mut root = ((top * inverse) >> 31) >> half_shift;
     // The estimate is off by a few in the last place of 32 bits.
