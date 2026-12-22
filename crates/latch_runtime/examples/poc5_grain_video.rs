@@ -38,7 +38,7 @@ use latch_core::ecs::{Component, EntityId, World};
 use latch_core::spawn;
 use latch_core::time::TICK_RATE_HZ;
 
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Instant;
@@ -114,9 +114,11 @@ impl Take {
         match &self.spill {
             None => &self.grains[tick.start..tick.end],
             Some((file, _)) => {
-                use std::os::unix::fs::FileExt;
+                // Every tick is written before the first is drawn, so moving the file's place is safe.
+                let mut file = file;
                 buf.resize(tick.end - tick.start, [0; 4]);
-                file.read_exact_at(bytemuck::cast_slice_mut(buf), tick.start as u64 * 8).expect("cannot read snapshot file");
+                file.seek(SeekFrom::Start(tick.start as u64 * 8)).expect("cannot seek snapshot file");
+                file.read_exact(bytemuck::cast_slice_mut(buf)).expect("cannot read snapshot file");
                 buf
             }
         }
