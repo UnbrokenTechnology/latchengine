@@ -21,6 +21,7 @@ mod impact;
 mod light_body;
 mod link_groups;
 mod link_solve;
+mod pair_pass;
 mod pair_push;
 #[cfg(feature = "tick_profile")]
 pub mod profile;

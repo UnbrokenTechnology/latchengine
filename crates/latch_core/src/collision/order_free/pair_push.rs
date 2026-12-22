@@ -1,13 +1,38 @@
 //! What one relation does to one of its two bodies in one pass.
+//!
+//! The passes visit each pair once for both bodies (`pair_pass`). The
+//! one-sided arithmetic here is what a light body works with
+//! (`light_body`), and, in tests, what the one visit is compared with.
 
 use crate::collision::fallback_normal::fallback_normal;
+use super::body::Body;
 use crate::collision::sphere_kernel::ContactModel;
+#[cfg(test)]
 use crate::collision::sweep_toi::first_touch;
-use crate::fixed::{add, along, along_by, dot, length, part, ratio, round_div, scale, sub, unit, Fixed3, UNIT, UNIT_BITS};
+use crate::fixed::{add, along, dot, length, round_div, unit, Fixed3, UNIT};
+#[cfg(test)]
+use crate::fixed::{along_by, part, ratio, scale, sub, UNIT_BITS};
 
 /// One relation that pushes a body. The first pass guesses at parts of one.
 pub(crate) const PUSH: i64 = 1 << PUSH_BITS;
 pub(crate) const PUSH_BITS: u32 = 8;
+
+/// How many relations are assumed to push a body in the first pass, when
+/// none has been counted yet, if its neighbours are as big as itself. 2 is
+/// exact for a queue and settles piles.
+const FIRST_GUESS: i64 = 2;
+
+/// Above this many diameters the first guess grows no further.
+const MOST_AROUND: i64 = 1 << 10;
+
+/// Relations assumed to push `body` in the first pass, in [`PUSH`]es, seen
+/// from its relation with `other`.
+pub(crate) fn first_pushes(body: &Body, other: &Body) -> i64 {
+    // How many neighbours of the other's size fit around this body.
+    let (own, theirs) = (i64::from(body.diameter), i64::from(other.diameter));
+    let around = ((own + theirs) * (PUSH / 2) / theirs).min(MOST_AROUND * PUSH);
+    FIRST_GUESS * (around * around >> PUSH_BITS).max(PUSH)
+}
 
 /// One of two related bodies as the previous pass left it.
 #[derive(Clone, Copy, Debug)]
@@ -52,6 +77,7 @@ pub(crate) struct Wish {
 }
 
 /// What a relation asks of this body's place.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PlaceWishes {
     /// First contact time and remaining penetration along the normal.
@@ -70,6 +96,7 @@ pub(crate) struct PlaceWishes {
 /// body, computing the same relation from its side, gets the complementary
 /// share, so the two changes of momentum are equal and opposite (except
 /// where the ground takes it).
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct MomentumPush {
     pub off: Fixed3,
@@ -99,12 +126,13 @@ const MOST_UNEQUAL: i64 = 2;
 
 /// Fraction of a swept contact's missing distance corrected in one pass.
 /// Lowering this also weakens the correction during impacts.
-const END_STEP: i64 = UNIT * 3 / 5;
+pub(super) const END_STEP: i64 = UNIT * 3 / 5;
 
 /// Fractional bits of the number of relations a correction is split over.
-const SPLIT_BITS: u32 = 16;
+pub(super) const SPLIT_BITS: u32 = 16;
 
 /// How two bodies touch that move by a given motion.
+#[cfg(test)]
 struct Touch {
     time: i64,
     normal: Fixed3,
@@ -116,6 +144,7 @@ struct Touch {
     split: i64,
 }
 
+#[cfg(test)]
 impl PairState {
     /// Where the two bodies end up, and what momentum they keep
     /// (`momentum`), are solved side by side from the same relation. In calm
@@ -189,23 +218,6 @@ impl PairState {
         Some(Touch { time, normal, error, mine, split })
     }
 
-    /// A pair overlapping at the start may not get closer; removing that
-    /// overlap is the job of `PlaceWishes::start`.
-    #[inline]
-    pub fn target(&self) -> i64 {
-        self.reach.min(length(self.start))
-    }
-
-    /// Height of this body above the other (see `shares`) if one of them
-    /// rests on the other, else 0.
-    #[inline]
-    pub fn resting_height(&self, motion: Fixed3, normal: Fixed3, model: &ContactModel) -> i64 {
-        let up = height(model, normal);
-        let (below, above) = if up > 0 { (&self.other, &self.me) } else { (&self.me, &self.other) };
-        let resting = below.held && (above.stopped || dot(motion, motion) <= model.resting_sq);
-        if resting { up } else { 0 }
-    }
-
     /// The two meet during the tick with a closing normal speed above
     /// `speed`. In particular, an overlapping pair can touch at time zero
     /// while sliding past or separating from each other.
@@ -237,6 +249,25 @@ impl PairState {
         };
         (mine, (mine * pushes.0 + other * pushes.1) >> (UNIT_BITS + PUSH_BITS - SPLIT_BITS))
     }
+}
+
+impl PairState {
+    /// A pair overlapping at the start may not get closer; removing that
+    /// overlap is the job of `PlaceWishes::start`.
+    #[inline]
+    pub fn target(&self) -> i64 {
+        self.reach.min(length(self.start))
+    }
+
+    /// Height of this body above the other (see `shares`) if one of them
+    /// rests on the other, else 0.
+    #[inline]
+    pub fn resting_height(&self, motion: Fixed3, normal: Fixed3, model: &ContactModel) -> i64 {
+        let up = height(model, normal);
+        let (below, above) = if up > 0 { (&self.other, &self.me) } else { (&self.me, &self.other) };
+        let resting = below.held && (above.stopped || dot(motion, motion) <= model.resting_sq);
+        if resting { up } else { 0 }
+    }
 
     #[inline]
     pub fn unit(&self, v: Fixed3) -> Fixed3 {
@@ -244,6 +275,7 @@ impl PairState {
     }
 }
 
+#[cfg(test)]
 impl Touch {
     /// What friction takes from a displacement `motion` along the contact.
     #[inline]
@@ -256,14 +288,14 @@ impl Touch {
 
 /// `mass`, but at most `MOST_UNEQUAL` times the other.
 #[inline]
-fn capped(mass: i64, other: i64) -> i64 {
+pub(super) fn capped(mass: i64, other: i64) -> i64 {
     mass.min(other * MOST_UNEQUAL)
 }
 
 /// How much this body is above the other along the normal `n`: 1 from 60°
 /// above the horizontal, -1 from 60° below.
 #[inline]
-fn height(model: &ContactModel, n: Fixed3) -> i64 {
+pub(super) fn height(model: &ContactModel, n: Fixed3) -> i64 {
     (2 * along(n, model.up)).clamp(-UNIT, UNIT)
 }
 
