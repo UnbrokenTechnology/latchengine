@@ -48,6 +48,8 @@ pub(crate) struct Side {
     /// something that does not give way.
     pub stopped: bool,
     /// Relations pushing the body's end and its momentum, in [`PUSH`]es.
+    /// (The first is read only by the one-sided arithmetic of the tests.)
+    #[cfg_attr(not(test), allow(dead_code))]
     pub end_pushes: i64,
     pub off_pushes: i64,
 }
@@ -61,9 +63,12 @@ pub(crate) struct PairState {
     pub reach: i64,
     /// This body's (shifted) start minus the other's.
     pub start: Fixed3,
-    /// How this body's place moves over the tick, minus the other's.
+    /// How this body's place moves over the tick, minus the other's. (This
+    /// and the next are read only by the one-sided arithmetic of the tests.)
+    #[cfg_attr(not(test), allow(dead_code))]
     pub end: Fixed3,
     /// This body's momentum, as a displacement, minus the other's.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub off: Fixed3,
 }
 

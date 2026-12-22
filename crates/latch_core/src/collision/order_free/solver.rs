@@ -3,7 +3,7 @@
 use super::body::Body;
 use super::light_body::{is_light_for, Heavier, Light, Press};
 use super::link_groups::LinkGroups;
-use super::pair_pass::{PairOut, PairTable, PassContext, Rubs};
+use super::pair_pass::{Found, PairTable, PassContext};
 use super::pair_push::{first_pushes, together, PairState, Side, Wish, PUSH};
 use super::relations::{reach, Relations};
 use super::wake::Wake;
@@ -12,7 +12,9 @@ use crate::collision::region_solve::contact_model;
 use crate::collision::rest_state::next_rest;
 use crate::collision::sphere_kernel::ContactModel;
 use crate::collision::{GrainMotion, SphereParams};
-use crate::fixed::{add, along, dot, from_units, length, offset, part, ratio, round_to_units, scale, sub, within_push, Fixed3, ONE, UNIT};
+#[cfg(test)]
+use crate::fixed::part;
+use crate::fixed::{add, along, dot, from_units, length, offset, ratio, round_to_units, scale, sub, within_push, Fixed3, ONE, UNIT};
 use rayon::prelude::*;
 
 /// Bodies per parallel task (only scheduling, never the result).
@@ -93,11 +95,12 @@ fn solve_by(scene: Scene, passes: usize, impact_reach: usize, visits: Visits) ->
     if entries > 0 && impact_reach > 0 {
         super::impact::seed(scene, &mut before, impact_reach);
     }
-    let mut presses_before = vec![Press::default(); entries];
-    let mut presses = presses_before.clone();
+    // Filled on all threads: at 80 bytes per entry one thread takes longer
+    // over it than all of them over a pass.
+    let no_presses = || (0..entries).into_par_iter().with_min_len(4 * TASK).map(|_| Press::default()).collect::<Vec<_>>();
+    let (mut presses_before, mut presses) = (no_presses(), no_presses());
     let pairs = if passes > 0 && visits == Visits::Once { PairTable::new(scene) } else { PairTable::default() };
-    let mut outs = vec![PairOut::default(); pairs.len()];
-    let mut rubs = vec![Rubs::default(); pairs.len()];
+    let mut found = Found::default();
     for pass in 0..passes {
         let which = Pass { first: pass == 0, last: pass + 1 == passes };
         let cx = PassContext {
@@ -108,8 +111,8 @@ fn solve_by(scene: Scene, passes: usize, impact_reach: usize, visits: Visits) ->
             first: which.first,
             last: which.last,
         };
-        pairs.visit_all(&before, &cx, &mut outs, &mut rubs);
-        let read = Before { states: &before, presses: &presses_before, pairs: &pairs, outs: &outs, rubs: &rubs };
+        pairs.visit_all(&before, &cx, &mut found);
+        let read = Before { states: &before, presses: &presses_before, pairs: &pairs, found: &found };
         let relax_all = |(task, (states, presses)): (usize, (&mut [PassState], &mut [Press]))| {
             let first = task * TASK;
             let mut rest = presses;
@@ -125,7 +128,14 @@ fn solve_by(scene: Scene, passes: usize, impact_reach: usize, visits: Visits) ->
                 };
             }
         };
-        tasks(&mut after, &mut presses, scene.relations).into_par_iter().enumerate().for_each(relax_all);
+        let tasks = tasks(&mut after, &mut presses, scene.relations);
+        // A world of one task stays on this thread: waking others costs
+        // more than its pass.
+        if tasks.len() <= 1 {
+            tasks.into_iter().enumerate().for_each(relax_all);
+        } else {
+            tasks.into_par_iter().enumerate().for_each(relax_all);
+        }
         std::mem::swap(&mut presses_before, &mut presses);
         // Links come last, so contacts never leave a chain stretched. A
         // group is solved as if it were one body: its members' neighbours
@@ -178,8 +188,7 @@ struct Before<'a> {
     presses: &'a [Press],
     /// What the visits to the pairs left of this pass.
     pairs: &'a PairTable,
-    outs: &'a [PairOut],
-    rubs: &'a [Rubs],
+    found: &'a Found,
 }
 
 #[derive(Clone, Copy)]
@@ -210,7 +219,7 @@ fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactMode
     ends.clear();
     heavier.clear();
     for (k, &j) in related.iter().enumerate() {
-        let share = before.pairs.share(entry + k, before.outs, before.rubs);
+        let share = before.pairs.share(entry + k, before.found);
         if !share.takes_part() {
             continue;
         }
