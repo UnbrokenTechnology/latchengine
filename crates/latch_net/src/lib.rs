@@ -1,11 +1,13 @@
 //! Latch Network Layer
 //!
-//! Distributed authority, cell-based world partitioning, and self-organizing servers
+//! The connection between a server and its clients; stubs for distributed
+//! authority, cell-based world partitioning and self-organizing servers
 
 pub mod authority;
 pub mod cell;
 pub mod discovery;
-pub mod replication;
+pub mod in_process;
+pub mod transport;
 
 /// Network protocol version
 pub const PROTOCOL_VERSION: u32 = 1;

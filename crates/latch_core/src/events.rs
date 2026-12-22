@@ -3,7 +3,7 @@ use crate::{
     scheduler::{AccessError, Chunk, Simulation},
     Key,
 };
-use std::any::Any;
+use std::{any::Any, sync::Arc};
 
 /// Use a stable, namespaced kind, independent of component numbers and type names.
 pub trait Event: Copy + Send + Sync + 'static {
@@ -22,6 +22,8 @@ pub struct EventId {
     pub occurrence: u32,
 }
 
+/// A copy shares the event value: it costs one reference count.
+#[derive(Clone)]
 pub struct Occurred {
     pub id: EventId,
     system: usize,
@@ -30,9 +32,10 @@ pub struct Occurred {
 
 // A falling row proposes an impact on every tick until contact. Keep the
 // candidate in the tile's event vector, without allocating a box per actor.
+#[derive(Clone)]
 enum Payload {
     Landing(crate::feedback::Landed),
-    Other(Box<dyn Any + Send + Sync>),
+    Other(Arc<dyn Any + Send + Sync>),
 }
 impl Occurred {
     pub(crate) fn new<E: Event>(tick: u64, entity: Key, system: usize, event: E) -> Self {
@@ -44,7 +47,7 @@ impl Occurred {
                 occurrence: 0,
             },
             system,
-            data: Payload::Other(Box::new(event)),
+            data: Payload::Other(Arc::new(event)),
         }
     }
     pub fn payload(&self) -> &dyn Any {

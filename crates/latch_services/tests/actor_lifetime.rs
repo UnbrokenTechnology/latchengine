@@ -7,7 +7,7 @@ use latch_services::{
     character::{flat_motor, Locomotion, Walker},
     intents::{ai, Source, Sources},
 };
-use std::{rc::Rc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 const ENEMY: Key = Key(7);
 fn actor() -> latch_core::ecs::EntityBuilder {
@@ -44,8 +44,8 @@ fn death_during_catch_up_drops_ai_and_all_future_work() {
     let mut sources = Sources::default();
     sources.possess(ENEMY, chase());
     let tape = sources.record::<Locomotion>(ENEMY);
-    let marker = Rc::new(());
-    let weak = Rc::downgrade(&marker);
+    let marker = Arc::new(());
+    let weak = Arc::downgrade(&marker);
     sources.possess_at(
         200,
         ENEMY,
@@ -113,8 +113,8 @@ fn a_checkpoint_restores_the_ai_and_scheduled_change_across_death() {
     let mut game = Game::from_simulation(world(|tick| tick == 4, false));
     game.spawn(ENEMY, actor()).unwrap();
     let mut sources = Sources::default();
-    let marker = Rc::new(());
-    let weak = Rc::downgrade(&marker);
+    let marker = Arc::new(());
+    let weak = Arc::downgrade(&marker);
     sources.possess(
         ENEMY,
         ai(move |key, state| {

@@ -143,7 +143,7 @@ For a custom key, use `client.sources.possess(actor, client.devices.bind(KeyCode
 
 ## Replay and restore
 
-Record with `let tape = room.client.sources.record::<Locomotion>(player);` before launching. Keep the handle after the window closes. In a fresh copy of the game, use `client.sources.possess(player, tape);`. Recordings use absolute ticks and include the resolved result of possession changes. Step with `client.sources.step(&mut client.game)?` headless or `client.advance(elapsed, |_, state| {})?` for a view. The headless parts live in `latch_services::intents` and `latch_services::character`.
+Record with `let tape = room.client.sources.record::<Locomotion>(player);` before launching. Keep the handle after the window closes. In a fresh copy of the game, use `client.sources.possess(player, tape);`. Recordings use absolute ticks and include the resolved result of possession changes. `room.run()` plays on a server thread ([embedded server](docs/embedded-server.md)), so what an AI closure captures must be `Send + Sync`: use `Arc`, not `Rc`. Step with `client.sources.step(&mut client.game)?` headless or `client.advance(elapsed, |_, state| {})?` for a view. The headless parts live in `latch_services::intents` and `latch_services::character`.
 
 Use deterministic AI callbacks that read the pre-tick simulation. Keep any evolving AI memory in components. After restoring a snapshot, install recorded sources on a fresh `Sources` for replay. Source assignments, camera and incoming packets stay outside the simulation. See the [layer rules](docs/architecture-layers.md), [five-source test](crates/latch_runtime/tests/intent_sources.rs) and [orchard assembled without Room](crates/latch_runtime/demo/orchard.rs).
 

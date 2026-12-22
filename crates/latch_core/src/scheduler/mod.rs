@@ -21,6 +21,10 @@
 //!   ticks. `Game` keeps one and re-runs from the tick of a late input
 //!   (`docs/rollback.md`).
 //!
+//! * [`StateFrame`] and [`View`]: the state a server hands to its clients
+//!   after a tick, and the client's read-only copy of it
+//!   (`docs/embedded-server.md`).
+//!
 //! What the result depends on: the state at the start of the tick, the
 //! [`TickInputs`], the tick number and the seed ([`TickInfo`]). It does not
 //! depend on threads, archetype or row order, entity slots, or which
@@ -42,10 +46,12 @@ mod sim_error;
 mod simulation;
 mod snapshot;
 mod stage_runner;
+mod state_frame;
 mod state_hash;
 mod system;
 mod tick_info;
 mod tick_inputs;
+mod view;
 
 pub use access_error::AccessError;
 pub use chunk::Chunk;
@@ -58,6 +64,8 @@ pub use schedule_error::ScheduleError;
 pub use sim_error::SimError;
 pub use simulation::Simulation;
 pub use snapshot::Snapshot;
+pub use state_frame::StateFrame;
 pub use system::{System, SystemError, WorldOutput};
 pub use tick_info::TickInfo;
 pub use tick_inputs::TickInputs;
+pub use view::View;

@@ -1,13 +1,13 @@
 # Who decides what happens in a tick?
 
-[Architecture](architecture.md) is the target for authority and deployment. Today a local host runs the simulation in process. The diagram below shows Rust dependencies, not message flow. Follow the [principles](principles.md) when adding a default.
+[Architecture](architecture.md) is the target for authority and deployment. Today the runtime runs the authoritative server on a thread of its own and plays on it as a client in the same process ([embedded-server.md](embedded-server.md)); there is no network transport yet. The diagram below shows Rust dependencies, not message flow. Follow the [principles](principles.md) when adding a default.
 
 ```
 game or demo → runtime (desktop client, local bindings, Room)
                      → audio (device and mixer)
                      → render (read-only view) → core
-                     → services (sources, wire format) → core
-headless game        → services → core (clock, tick inputs, ECS, schedule, character, level)
+                     → services (sources, wire format, server) → net (transport) → core
+headless game        → services → net, core (clock, tick inputs, ECS, schedule, character, level)
 ```
 
 Higher layers can use lower public parts directly. Render and services are peers. Neither owns the clock. Core can depend on foundational math, storage, metrics and environment support. No platform, renderer or runtime dependencies in the simulation or intent path. Camera orbit is local. A client resolves movement to world space before transmission.

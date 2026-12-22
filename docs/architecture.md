@@ -79,6 +79,7 @@ Temporary high-frequency simulation regions spawned during combat. Merge back af
 - Client rolls back and resimulates on correction
 - 2-tick input buffer, 16-tick (256 ms) rollback window
 - The game loop keeps the 16 ticks and runs again from a late intent by itself: see [rollback.md](rollback.md)
+- The server runs on its own thread in every game, also in single player: see [embedded-server.md](embedded-server.md)
 
 ## Crate Responsibilities
 
@@ -86,11 +87,11 @@ Temporary high-frequency simulation regions spawned during combat. Merge back af
 |-------|---------|
 | `latch_core` | ECS, jobs, time, deterministic math |
 | `latch_render` | Rendering backends and abstraction |
-| `latch_net` | Authority, cells, gossip, replication |
+| `latch_net` | Transport between server and client; authority, cells, gossip |
 | `latch_script` | QuickJS/WASM runtime, FFI layer |
 | `latch_asset` | Asset pipeline, loaders |
 | `latch_audio` | Audio playback, mixing |
-| `latch_services` | Platform abstraction (saves, input, etc) |
+| `latch_services` | Input sources, the authoritative server, platform abstraction (saves, etc) |
 | `latch_runtime` | Minimal game player binary |
 | `latch_editor` | Editor GUI application |
 

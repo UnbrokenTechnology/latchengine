@@ -12,6 +12,7 @@ path = "demo/main.rs"
 [dependencies]
 latch_core = { workspace = true, features = ["metrics"] }
 latch_audio = { workspace = true }
+latch_net = { workspace = true }
 latch_render = { workspace = true }
 latch_services = { workspace = true }
 

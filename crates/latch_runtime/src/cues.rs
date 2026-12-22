@@ -3,11 +3,12 @@ use crate::footsteps::{step_sound, Footfall, Footsteps};
 use crate::{Client, Key, Position, Result, Shape};
 use latch_audio::{Group, Output, Play, Priority, Tone, Volumes};
 use latch_core::{
-    events::{Event, EventId},
+    events::{Event, EventId, Occurred},
     feedback::{Collected, Jumped, Landed, Pickup, Returned},
     scheduler::Simulation,
     units::UNITS_PER_METRE,
 };
+use latch_net::transport::TickEvents;
 use latch_render::{
     history::{PresentationHistory, Sample},
     scene::Scene,
@@ -211,10 +212,45 @@ impl Cues {
             self.confirmed.clear();
         }
         self.shown = Some(tick);
-        for event in state.events() {
+        self.hear(state, scene, state.events());
+        self.footsteps(state, scene);
+    }
+
+    /// The server ran these ticks again after a late input. Call after
+    /// `observe` and before `present` of the state they led to, which is
+    /// also where their sounds come from.
+    pub(crate) fn corrected(
+        &mut self,
+        state: &Simulation,
+        scene: &mut Scene,
+        ticks: &[TickEvents],
+    ) {
+        let (Some(first), Some(last)) = (ticks.first(), self.shown) else {
+            return;
+        };
+        self.again = Some((first.tick, last));
+        self.confirmed.clear();
+        for tick in ticks {
+            self.hear(state, scene, &tick.events);
+        }
+    }
+
+    /// A tick whose state came too late to be shown.
+    pub(crate) fn missed(
+        &mut self,
+        state: &Simulation,
+        scene: &mut Scene,
+        tick: u64,
+        events: &[Occurred],
+    ) {
+        self.shown = self.shown.max(Some(tick));
+        self.hear(state, scene, events);
+    }
+
+    fn hear(&mut self, state: &Simulation, scene: &mut Scene, events: &[Occurred]) {
+        for event in events {
             self.respond(state, scene, event.id, event.payload(), Priority::Normal);
         }
-        self.footsteps(state, scene);
     }
 
     /// Report a view-only fact for the last completed tick. Number repeated

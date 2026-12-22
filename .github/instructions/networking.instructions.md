@@ -60,8 +60,9 @@ Average input-to-action latency: ~8 ms (half a tick).
 
 - Target: keep the states of the last 16 ticks next to the current one (Reddit Post 2: extra "previous" states, "1-tick ago", "2-ticks ago", ...). A tick-stamped input that arrives late restores its tick and re-simulates to now. Replay gives the same bits on any number of servers.
 - Built: `Simulation::save`/`restore` copy one whole tick boundary (`Snapshot`); restore and re-run give the same bits (`tests/schedule_replay.rs`, `tests/schedule_two_servers.rs`).
-- Not built: the 16-tick history, the tick-stamped input queue, a late-input test across servers ([#26](https://github.com/UnbrokenTechnology/latchengine/issues/26)).
-- Open: full snapshots per tick, copies of only the pages written, or deltas. See [`docs/design-status.md`](../../docs/design-status.md#networking-and-rollback-buffers).
+- Built: the 16-tick history and tick-stamped late inputs ([`docs/rollback.md`](../../docs/rollback.md)); the embedded server, its client and the transport traits ([`docs/embedded-server.md`](../../docs/embedded-server.md)).
+- Not built: a transport over a network (QUIC, deltas, CRC), [#25](https://github.com/UnbrokenTechnology/latchengine/issues/25).
+- Storage chosen: copies of the columns written, the others shared. See [`docs/design-status.md`](../../docs/design-status.md#networking-and-rollback-buffers).
 
 ## World Authority
 

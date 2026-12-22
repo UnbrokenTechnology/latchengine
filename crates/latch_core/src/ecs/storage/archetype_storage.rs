@@ -459,6 +459,27 @@ impl ComponentColumn {
         Ok(())
     }
 
+    /// Overwrite the whole current buffer and leave the next one alone: for
+    /// a copy that is shown and never ticked.
+    pub(crate) fn overwrite_cur(&mut self, bytes: &[u8]) -> Result<(), ColumnError> {
+        let expected = self.len * self.stride;
+        if bytes.len() != expected {
+            return Err(ColumnError::StrideMismatch {
+                expected,
+                got: bytes.len(),
+            });
+        }
+        self.revision.take();
+        let mut rest = bytes;
+        for page in &mut self.cur_pages {
+            let rows = page.len();
+            let (run, after) = rest.split_at(rows * self.stride);
+            page.slice_bytes_mut(0, rows).copy_from_slice(run);
+            rest = after;
+        }
+        Ok(())
+    }
+
     pub fn copy_cur_to_next(&mut self, gidx: usize) -> Result<(), ColumnError> {
         let (page_idx, local_idx) = self.global_to_local(gidx)?;
         let cur = self.cur_pages[page_idx].row_bytes(local_idx);
@@ -1011,6 +1032,19 @@ impl ArchetypeStorage {
         self.len += count;
         debug_assert_eq!(self.len, self.entity_ids.len_total());
         Ok(spans)
+    }
+
+    /// Add rows at the end or drop rows from the end until there are `rows`.
+    /// New rows hold no entity and no values yet: the caller writes both.
+    pub(crate) fn resize(&mut self, rows: usize) -> Result<(), StorageError> {
+        if rows > self.len {
+            let more = rows - self.len;
+            self.alloc_bulk(more, std::iter::repeat_n(EntityId::MAX, more))?;
+        } else {
+            // The highest rows, so no other row moves.
+            self.free_bulk_swap_remove((rows..self.len).collect(), |_, _| {})?;
+        }
+        Ok(())
     }
 
     pub fn write_component(

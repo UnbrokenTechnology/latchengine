@@ -254,6 +254,58 @@ impl World {
         Ok(entities)
     }
 
+    /// Give the archetype of `layout` exactly `rows` rows, for a world that
+    /// copies another one ([`View`](crate::scheduler::View)). The caller
+    /// says with `assign_row` and `forget` who is in them, and writes them.
+    pub(crate) fn resize_archetype(
+        &mut self,
+        layout: &ArchetypeLayout,
+        rows: usize,
+    ) -> Result<(), WorldError> {
+        self.ensure_archetype_exists(layout)?;
+        let archetype_id = layout.id();
+        let entry = self
+            .storages
+            .get_mut(&archetype_id)
+            .ok_or(WorldError::MissingArchetype { archetype_id })?;
+        self.live_count = self.live_count + rows - entry.storage.entity_count();
+        entry.storage.resize(rows)?;
+        Ok(())
+    }
+
+    /// Say that `entity` (a new one for `None`) is in this row now.
+    pub(crate) fn assign_row(
+        &mut self,
+        entity: Option<Entity>,
+        archetype: ArchetypeId,
+        row: usize,
+    ) -> Result<Entity, WorldError> {
+        let entity = match entity {
+            Some(entity) => entity,
+            None => self.allocate_entity()?.0,
+        };
+        self.storages
+            .get_mut(&archetype)
+            .ok_or(WorldError::MissingArchetype {
+                archetype_id: archetype,
+            })?
+            .storage
+            .set_entity_id(row, entity.index())?;
+        self.record_location(entity.index(), SlotLocation { archetype, row })?;
+        Ok(entity)
+    }
+
+    /// The entity is in no row any more; its handle becomes stale.
+    pub(crate) fn forget(&mut self, entity: Entity) -> Result<(), WorldError> {
+        let entity_id = entity.index();
+        let slot = self
+            .slots
+            .get_mut(entity_id as usize)
+            .ok_or(WorldError::UnknownEntityIndex { entity_id })?;
+        slot.location = None;
+        self.finish_despawn(entity_id)
+    }
+
     pub fn despawn(&mut self, entity: Entity) -> Result<(), WorldError> {
         let index = entity.index() as usize;
         let slot = self
