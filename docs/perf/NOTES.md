@@ -20,7 +20,7 @@ Status: `open` (nobody), `claimed`, `in review`, `merged`, `dropped`. The letter
 |---|---|---|---|---|---|
 | A pair search, S spatial row order | `collision/order_free/relations.rs`, the copy-out order in `gather.rs` | open | | | |
 | B pass kernel | `collision/order_free/solver.rs`, `pair_push.rs`, `light_body.rs`, new `pair_pass.rs` | in review | `karen/perf-pass-kernel` (on `karen/fixed-point-solvers`) | Karen job 9942 | 2026-12-21 |
-| C sleeping costs nothing | `collision/order_free/tick.rs`, `wake.rs` (+ a new file) | open | | | |
+| C sleeping costs nothing | `collision/order_free/tick.rs`, `wake.rs`, new `active.rs` | claimed | `karen/perf-sleeping-bodies` | Karen job 9925 | 2026-12-21 |
 | D tick memory | `collision/order_free/gather.rs`, `body.rs`, `collision/grain_writeback.rs`, `region_resolver.rs` (the `run_order_free` part) | open | | | |
 | E links | `collision/order_free/link_groups.rs`, `link_solve.rs` | open | | | |
 | F rollback in place | `scheduler/history.rs`, `scheduler/simulation.rs` (`restore_columns`) | open | | | |
@@ -95,3 +95,29 @@ Branch `karen/perf-pass-kernel`, on `karen/fixed-point-solvers` (PR #100, `fcde1
 - `logs` on 24 threads does not gain (links are solved on one thread: item E). `pile_awake` at 100,000 on 24 threads does not gain either (0.97): there the pair search and memory weigh more than the passes.
 
 **Not done:** step 3 of B (the contact arithmetic of several pairs side by side, SIMD). The visit now reads a compact row per pair, which is the layout that step needs, but the products are 64-bit with 128-bit steps in `first_touch` and `unit`, so it first needs a proof that 32-bit lanes with 64-bit products hold them. The light bodies' search is the larger share where masses differ and is the better next target: fewer evaluations per search.
+
+### 2026-12-21, item 2 (C, sleeping bodies), Karen job 9925: the design, and what I touch
+
+**What it does.** `tick.rs::solve_bodies` no longer searches and solves every body:
+
+1. If nothing moves, wakes or is linked, the tick returns before any set-up (before: a full solve over an empty pair list, 7 ms at 20,000 bodies on 24 threads).
+2. Otherwise it solves the *active set* (new `active.rs`): every body that is not still, plus the still ones within a few neighbour steps of them. Those are compacted into a short body list; `Relations::find`, `solve`, `find_woken` and `finish` run on that list unchanged. Every other body is written back as it is.
+
+**Same bits as the full solve, by construction, not by tolerance.** The argument is at the top of `active.rs`. In short: an unstruck sleeper skips every neighbour that began the tick still (`solver::relax`), so leaving such neighbours out changes nothing for it; a sleeper is struck only by a body that began the tick awake, so a strike ends one step from an awake body; the impact estimate and the support wave reach farther and get their full reach as steps (`impact_reach + 1`, `iterations`) in ticks where they can run. After the solve the outermost layer is checked (`Active::widen`): if one of its bodies was struck, the set grows and the tick is solved again. With the default two steps that check cannot fail in a world of equal masses; it is the safety net.
+
+**Files outside C's list, all small:**
+
+- `link_groups.rs` (item E, nobody on it now): two new methods, `is_empty` and `renumber` (maps the body indices of the groups to those of the compacted list). No existing line changed.
+- `relations.rs` (item A): `Relations::none` removed (5 lines). It was only used by the old all-still shortcut and would now be dead code. **Item 3: if you rewrote around it, drop it too.**
+- `wake.rs` (mine): `overlap` is now `pub(super)`.
+- `profile.rs` (the benchmark's timed copy of the tick): follows the new flow. Choosing and compacting the set is counted in `still_scan_ns`; no column added or renamed.
+
+**For item 3 (A, S):** I call `Relations::find(&part, &links, params)` on a *part* of the bodies, in ascending index order, so your cell order carries over to the part. I need nothing else from `relations.rs`. `active.rs` has its own small grid over the still bodies only (`Grid`); it must find a superset of your pairs, and a unit test compares it with `Relations::find`: if the pair test (`paths_come_close`) ever gets wider, that test must still pass.
+**For item 4 (D):** `solve_bodies` now takes `links` by value and ends in `solve_part`; your extra memory parameter goes through `solve_part` to `solve_related`. The part's `Vec<Body>`, the `at_rest` output and the grid in `active.rs` are fresh allocations per tick: candidates for your kept buffers. `gather_bodies` and `write_back` still touch every body, asleep or not: with this change they are most of what a sleeping world costs (see the numbers below), so that is now yours to win.
+**Merge order:** all three branches change `tick.rs`. Mine rewrites the middle of it (`solve_bodies` down to the tests); item 3 adds one call in `run` and item 4 one parameter, so merging mine first and re-applying those two small changes is the cheap order (the table above already says "C first").
+
+**What a game sees.** No state changes. `ResolverStats::contacts` now counts the pairs among the bodies that were searched, not all pairs of the world (a pair of two sleepers far from anything awake is no longer listed). `grains`, `asleep`, `woken` are as before.
+
+**Found on the way, not changed:** when *nothing* moves, a sleeper lying deeper in a still immovable body than the rest allowance stays asleep (today's shortcut); as soon as any body anywhere moves, `find_woken` wakes it. That jump exists on the base commit; I kept it bit for bit (test `a_sleeper_pressed_into_a_still_immovable_wakes_only_if_something_moves`). Making it local would change results.
+
+**Dead ends:** (a) an active set by distance from awake bodies: in `strewn` everything is within a few diameters of something awake, nothing is saved. (b) Following connected groups of sleepers, or a fixed `copy_hops` (59) steps: takes in whole piles. (c) A wider first guess for fast bodies ("a hard hit travels through several sleepers in one tick"): it does not; a sleeper skips whatever began the tick still, so a strike travels one body per tick outside the impact estimate. Removed.

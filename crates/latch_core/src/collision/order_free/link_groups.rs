@@ -121,6 +121,24 @@ impl LinkGroups {
         !self.pairs.is_empty() && self.pairs.binary_search(&(a.min(b), a.max(b))).is_ok()
     }
 
+    /// No body is linked.
+    pub fn is_empty(&self) -> bool {
+        self.groups.is_empty()
+    }
+
+    /// Body `i` is now body `to(i)` (the tick solves a part of the bodies:
+    /// see `active`). Nothing else changes, so neither does any result.
+    pub fn renumber(&mut self, to: impl Fn(u32) -> u32) {
+        for group in &mut self.groups {
+            group.members.iter_mut().for_each(|m| *m = to(*m));
+        }
+        for pair in &mut self.pairs {
+            let (a, b) = (to(pair.0), to(pair.1));
+            *pair = (a.min(b), a.max(b));
+        }
+        self.pairs.sort_unstable();
+    }
+
     /// What the links do to every movable linked body, from the state
     /// `before`. Immovable bodies may be in several groups, others in one.
     pub fn pulls(&self, bodies: &[Body], before: &[PassState]) -> Vec<(u32, LinkPush)> {
