@@ -12,8 +12,9 @@ use super::body::Body;
 use crate::collision::counting_sort::counting_sort;
 use rayon::prelude::*;
 
-/// Fewer bodies than this fit in the fast caches in any order.
-const WORTH_IT: usize = 256;
+/// Fewer bodies than this fit in the fast caches in any order, and waking
+/// the other threads would cost more than the sort.
+const WORTH_IT: usize = 1_024;
 
 /// Bits of the curve sorted by at once.
 const DIGIT: u32 = 11;
@@ -113,7 +114,7 @@ mod tests {
             tangent_friction: crate::Fraction::new(0.2),
             sleep: SleepParams::OFF,
         };
-        for (count, owned, stray) in [(0, 0, false), (100, 60, false), (1_000, 1_000, true), (9_000, 6_000, false), (9_000, 6_000, true)] {
+        for (count, owned, stray) in [(0, 0, false), (100, 60, false), (1_500, 1_500, true), (9_000, 6_000, false), (9_000, 6_000, true)] {
             let mut at = 3u64;
             let mut random = |bound: u64| {
                 at = at.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
