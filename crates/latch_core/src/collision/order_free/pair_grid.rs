@@ -18,8 +18,10 @@ use rayon::prelude::*;
 /// the path of a body fits in `i32`.
 const STEP: u32 = 3;
 
-/// Bodies per parallel task (only scheduling, never the result).
-const TASK: usize = 512;
+/// Bodies per parallel task (only scheduling, never the result). Small, so
+/// that a few hundred bodies already keep the other threads busy: once they
+/// fall asleep, the solver's first pass has to wait for them.
+const TASK: usize = 128;
 
 /// From this many boxes on, a grid is filled on all threads, in this many
 /// ranges of slots.
