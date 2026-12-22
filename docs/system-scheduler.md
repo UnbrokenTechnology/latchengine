@@ -31,13 +31,14 @@ sim.tick(&inputs)?;
 - **`Key`**: an entity's stable identity, a `u64` component every simulated entity has. `Entity` stays the local handle (slot + generation); systems, snapshots, hashes and hand-overs use the key. A system spawns with `Key::derive(parent, tick, n)`, so the key does not depend on which server spawned it.
 - **`System`**: a name, its access, its code. `reads::<T>()` and `writes::<T>()` are about its own rows: it runs over every owned entity that has all of them. A write view starts as the current value. `looks_up::<T>()` reads `T` on other entities by key. Code is either `each(|chunk| ..)`, called once per tile of rows (at most one page, sized to L1, in parallel), or `run_world(|world, info| ..)` for whole-world code such as the collision resolver (`run_world_with_copies(|world, copies, info| ..)` if it also reads border copies; it must declare what it reads from them with `looks_up`).
 - **`Chunk`**: what `each` gets: `keys()`, `read::<T>()`, `write::<T>()`, `lookup::<T>(key)`, `info()` (tick, seed, `random(key, salt)`, `rng(key)`), `spawn`, `despawn`. Views are typed slices fetched once per tile; the row loop is plain slice code.
+- **Query views**: `queries::<T, V>()` on a system and `chunk.query::<T, V>()` give this tick's index over a component: what is near, what a ray hits, who has a value. See [query_accelerator_design.md](query_accelerator_design.md#0-what-is-built).
 - **`Schedule`**: the systems in order. **The result is the same as running them one after another in that order**, each seeing what the earlier ones wrote. The schedule groups them into stages that run in parallel: a system that reads or writes what an earlier one writes goes to a later stage; one that writes what an earlier one reads may share its stage (it writes the next buffer, readers see the current one). Each stage ends by swapping exactly the columns written in it.
 - **`Simulation`**: one server's owned entities, its read-only border copies (`set_ghosts`) and the schedule. Between ticks the network layer uses `save`/`restore` (`Snapshot`), `take`/`insert` (hand-over, `EntityRecord`), `set_ghosts`, and `state_hash` (sum over entities, so per-server hashes add up to the whole world's).
 
 ## Rules (checked by `Schedule::build` unless noted)
 
 1. Unique names, at least one read or write, no write to `Key`.
-2. A component looked up on other entities must not be written earlier in the tick. Border copies only have the state at the start of the tick, so such a read would differ between one server and several. Put the reader first (it reads last tick's value) or read only your own rows.
+2. A component looked up on other entities must not be written earlier in the tick. Border copies only have the state at the start of the tick, so such a read would differ between one server and several. Put the reader first (it reads last tick's value) or read only your own rows. A query counts as a lookup of everything its view is built from.
 3. Undeclared access fails the tick (`AccessError`), not silently.
 4. Spawns and despawns are applied at the end of the tick, sorted by key.
 5. Not checkable, so by contract: `each` code depends only on its chunk (it is `Fn`; no statics, atomics or interior mutability), uses no float maths that differ between platforms ([same-bits.md](same-bits.md)), and components have no padding bytes (the hash and snapshots see every byte). `run_world` code reads the current buffer of its declared components, writes the next buffer of its declared writes, never swaps buffers, spawns or despawns, and keeps only scratch state.
@@ -74,5 +75,5 @@ Different servers can have different sets of grains and region boundaries. Use [
 ## Not done yet
 
 - Spawns from outside the tick are logged and replayed by `Game::spawn` ([rollback.md](rollback.md)). A bare `Simulation::spawn` is not an input: who calls it must log it with the inputs to replay it.
-- Lookups go through a hash map per call (about 50-100 ns); fine for relations, not for spatial queries over many neighbours.
+- Lookups go through a hash map per call (about 50-100 ns); fine for relations, not for spatial queries over many neighbours. Use a query view for those.
 - `World::register_system` and `SystemDescriptor` are the older, unchecked registry and are not used by the scheduler.

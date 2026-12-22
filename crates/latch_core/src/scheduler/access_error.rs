@@ -19,6 +19,12 @@ pub enum AccessError {
         system: String,
         component: ComponentId,
     },
+    #[error("system '{system}' queries {view} of component {component} without declaring it")]
+    UndeclaredQuery {
+        system: String,
+        view: &'static str,
+        component: ComponentId,
+    },
     #[error("system '{system}' took the write view of component {component} twice in one chunk")]
     WriteTakenTwice {
         system: String,

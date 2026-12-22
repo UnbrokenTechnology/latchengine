@@ -36,6 +36,7 @@ pub(crate) struct StageShared<'a> {
     pub info: &'a TickInfo,
     pub owned: KeyedWorld<'a>,
     pub ghosts: KeyedWorld<'a>,
+    pub views: &'a crate::ecs::query::QueryViews,
     pub commands: &'a Mutex<Vec<Command>>,
     pub events: &'a Mutex<Vec<crate::events::Occurred>>,
 }
@@ -225,6 +226,7 @@ fn run_tile(shared: &StageShared<'_>, item: &WorkItem<'_>) -> Result<(), AccessE
         len: item.len,
         owned: shared.owned,
         ghosts: shared.ghosts,
+        views: shared.views,
         commands: shared.commands,
         taken: Cell::new(0),
     };

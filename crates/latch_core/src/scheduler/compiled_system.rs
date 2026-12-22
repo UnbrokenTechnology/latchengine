@@ -1,4 +1,5 @@
 use super::system::SystemCode;
+use crate::ecs::query::ViewId;
 use crate::ecs::ComponentId;
 
 /// A system after validation, with normalized access lists.
@@ -8,8 +9,11 @@ pub(crate) struct CompiledSystem {
     pub reads: Vec<ComponentId>,
     /// Written components of its own rows (sorted, deduplicated).
     pub writes: Vec<ComponentId>,
-    /// Components read on other entities (sorted, deduplicated).
+    /// Components read on other entities, by key or through a view (sorted,
+    /// deduplicated).
     pub lookups: Vec<ComponentId>,
+    /// Views it may ask.
+    pub queries: Vec<ViewId>,
     /// Components a row must have: reads and writes (sorted).
     pub filter: Vec<ComponentId>,
     pub code: SystemCode,

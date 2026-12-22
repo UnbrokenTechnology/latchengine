@@ -153,6 +153,29 @@ Use `cargo run -- --verify 30`, `60` or `144` to feed fixed frame durations to a
 
 See [solid levels](docs/solid-level.md) for boxes, ramps, spheres and upright capsules. Run `cargo run --release -p latch_core --example solid_level` to follow a character across two floor tiles, up a ramp and onto a lower platform without a window.
 
+## Ask what is near and what a ray hits
+
+Declare the view, then ask it. Nothing needs registering for places and bodies.
+
+```rust
+use latch_core::ecs::query::{Bvh, Ray, SpatialGrid};
+
+System::new("look")
+    .reads::<Position>()
+    .writes::<Seen>()
+    .queries::<Position, SpatialGrid>()
+    .queries::<Position, Bvh>()
+    .each(|chunk| {
+        let grid = chunk.query::<Position, SpatialGrid>()?;
+        let bvh = chunk.query::<Position, Bvh>()?;
+        // grid.for_each_near(place, 300_000, |near| ...);   centres within 3 m
+        // bvh.first_hit(&Ray::between(from, to));           Option<RayHit>
+        Ok(())
+    })
+```
+
+Put such a system before the ones that move things. More: [query views](docs/query_accelerator_design.md#0-what-is-built).
+
 ## Drive the host yourself
 
 Use `latch_core` directly for a display-free dependency. Call `game.step()?` for one tick or feed elapsed time once per frame to `game.advance(elapsed)?`. The first tick is zero. A local frame accepts up to 192 ms of total backlog, enough to recover a short hitch in three batches of four ticks. It runs at most four ticks and carries up to eight forward. Additional wall time counts as a pause. Tick IDs and queued inputs stay intact. A network client would need to resync with its authority after a long pause. The interpolation fraction stays between zero and one.

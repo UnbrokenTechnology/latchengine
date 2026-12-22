@@ -1,6 +1,7 @@
 //! A system: declared access plus the code that runs.
 
 use super::{command::Command, AccessError, Chunk, Key, TickInfo};
+use crate::ecs::query::{QueryView, QueryViews, ViewId};
 use crate::ecs::{Component, ComponentId, World};
 use crate::events::{Event, Occurred};
 use std::error::Error;
@@ -19,10 +20,17 @@ pub(crate) type WorldFn = Box<
 pub struct WorldOutput<'a> {
     pub(crate) tick: u64,
     pub(crate) system: usize,
+    pub(crate) name: &'a str,
+    pub(crate) queries: &'a [ViewId],
+    pub(crate) views: &'a QueryViews,
     pub(crate) commands: &'a mut Vec<Command>,
     pub(crate) events: &'a mut Vec<Occurred>,
 }
-impl WorldOutput<'_> {
+impl<'a> WorldOutput<'a> {
+    /// This tick's view, as [`Chunk::query`].
+    pub fn query<T: Component, V: QueryView<T>>(&self) -> Result<&'a V, AccessError> {
+        super::query_access::declared::<T, V>(self.name, self.queries, self.views)
+    }
     pub fn emit<E: Event>(&mut self, entity: Key, event: E) {
         self.events
             .push(Occurred::new(self.tick, entity, self.system, event));
@@ -61,11 +69,14 @@ pub(crate) enum SystemCode {
 /// * `looks_up::<T>()`: the system reads `T` of other entities by
 ///   [`Key`](super::Key), which may be border copies owned by another server.
 ///   It does not narrow the rows the system runs over.
+/// * `queries::<T, V>()`: the system asks a [`QueryView`] such as
+///   `SpatialGrid` about all entities with `T`, border copies included.
 pub struct System {
     pub(crate) name: String,
     pub(crate) reads: Vec<ComponentId>,
     pub(crate) writes: Vec<ComponentId>,
     pub(crate) lookups: Vec<ComponentId>,
+    pub(crate) queries: Vec<(ViewId, &'static str)>,
     pub(crate) code: Option<SystemCode>,
 }
 
@@ -76,6 +87,7 @@ impl System {
             reads: Vec::new(),
             writes: Vec::new(),
             lookups: Vec::new(),
+            queries: Vec::new(),
             code: None,
         }
     }
@@ -92,6 +104,15 @@ impl System {
 
     pub fn looks_up<T: Component>(mut self) -> Self {
         self.lookups.push(T::id());
+        self
+    }
+
+    /// Ask view `V` of component `T`: [`Chunk::query`] then returns it. The
+    /// view shows the start of the tick, border copies included, so (as for
+    /// `looks_up`) no earlier system may write what it is built from.
+    pub fn queries<T: Component, V: QueryView<T>>(mut self) -> Self {
+        self.queries
+            .push((ViewId::of::<T, V>(), std::any::type_name::<V>()));
         self
     }
 

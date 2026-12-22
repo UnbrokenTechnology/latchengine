@@ -10,6 +10,7 @@ use super::stage_runner::{apply_swaps, plan_tiles, prepare_world_system, run_til
 use super::state_hash::world_hash;
 use super::system::SystemCode;
 use super::{EntityBatch, EntityRecord, Key, Schedule, SimError, TickInfo, TickInputs};
+use crate::ecs::query::ViewSource;
 use crate::ecs::storage::ComponentColumn;
 use crate::ecs::{
     ArchetypeId, ArchetypeLayout, ColumnError, Component, ComponentId, Entity, EntityBuilder,
@@ -236,6 +237,9 @@ impl Simulation {
             tick: self.tick,
             seed: self.seed,
         };
+        self.schedule
+            .views
+            .build(&ViewSource::with_copies(&self.world, &self.ghosts))?;
         for stage in 0..self.schedule.stages.len() {
             self.run_stage(stage, &info)?;
             if let Some(axis) = self.plane {
@@ -602,6 +606,9 @@ impl Simulation {
                 let mut output = super::WorldOutput {
                     tick: info.tick,
                     system: index,
+                    name: &system.name,
+                    queries: &system.queries,
+                    views: &schedule.views,
                     commands: commands.get_mut().unwrap(),
                     events: pending.get_mut().unwrap(),
                 };
@@ -622,6 +629,7 @@ impl Simulation {
                     world: ghosts,
                     keys: ghost_keys,
                 },
+                views: &schedule.views,
                 commands,
                 events: pending,
             };

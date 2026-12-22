@@ -1,19 +1,59 @@
-//! Relation accelerators build per-tick indices so systems can consume
-//! collision/visibility/trigger data without performing their own scans.
+//! Query views: indices over components, built once per tick and read by any
+//! system that declares them (`docs/query_accelerator_design.md`).
+//!
+//! * [`SpatialGrid`]: what is near, for entities of similar size (default).
+//! * [`Bvh`]: what a ray hits, and what is near when sizes differ much.
+//! * [`InvertedIndex`]: the entities with a value, such as a faction.
+//!
+//! [`QueryRegistry`] and the relation accelerators are the older interface,
+//! outside the scheduler.
 
 mod accelerator;
+mod attribute;
+mod bounds;
+mod bvh;
+mod cuboid;
+mod extent;
+mod inverted_index;
+mod leaf;
+mod located;
+mod near;
+mod query_view;
+mod query_views;
+mod radix_sort;
+mod ray;
+mod ray_hit;
 mod relation;
+mod round;
+mod rows;
+mod spatial_grid;
 mod spatial_hash;
+mod tree;
+mod view_source;
 
 pub use accelerator::RelationAccelerator;
+pub use attribute::Attribute;
+pub use bvh::Bvh;
+pub use extent::Extent;
+pub use inverted_index::InvertedIndex;
+pub use located::Located;
+pub use near::Near;
+pub use query_view::QueryView;
+pub(crate) use query_views::ViewId;
+pub use query_views::QueryViews;
+pub use ray::Ray;
+pub use ray_hit::RayHit;
 pub use relation::{
     EntityRelationEntry, RelationBuffer, RelationDelta, RelationIter, RelationLocation,
     RelationPayloadRange, RelationRecord, RelationType,
 };
+pub use rows::Rows;
+pub use spatial_grid::SpatialGrid;
 pub use spatial_hash::{
     reset_spatial_hash_metrics, spatial_hash_metrics_snapshot, SpatialHashConfig, SpatialHashGrid,
     SpatialHashMetricsSnapshot,
 };
+pub use view_source::ViewSource;
 
 use crate::ecs::World;
 use std::collections::HashMap;

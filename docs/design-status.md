@@ -39,7 +39,7 @@ The tick is: all systems, then all relations, then all resolvers. The resolver p
 | Making the three passes the official tick model in the ECS doc | **Open** ([#12 comment](https://github.com/UnbrokenTechnology/latchengine/issues/12#issuecomment-7625471074)). The scheduler covers the ordering without it. | – |
 
 Known gaps:
-- `crates/latch_core/src/ecs/query/` still has the older `RelationBuffer` and `QueryRegistry`. Collision no longer uses them, and the scheduler's relations are not built on them.
+- `crates/latch_core/src/ecs/query/` still has the older `RelationBuffer` and `QueryRegistry` beside the query views. Collision no longer uses them, and the scheduler's relations are not built on them.
 - `run_world` systems see no border copies unless they use `run_world_with_copies` ([system-scheduler.md](system-scheduler.md#not-done-yet)).
 
 Alternative for "solve every relation generically": contacts and joints both write position, so one resolver per relation kind would break the one-resolver-per-component rule and undo each other's work. One motion resolver that takes several relation kinds, each giving "find my pairs" and "correct this pair", keeps the rule. Not decided.
@@ -108,7 +108,7 @@ Superseded: the first plan's 60 Hz tick and 8-tick (133 ms) rollback window.
 | Upright character, boxes, ramps, stairs | **Built** | [solid-level.md](solid-level.md), [walking.md](walking.md) |
 | Capsules, boxes and ball joints as general bodies | **Decided** as later work | [#51](https://github.com/UnbrokenTechnology/latchengine/issues/51) |
 | 100,000 awake grains in one 16 ms tick | **Open** (208–248 ms today) | [#54](https://github.com/UnbrokenTechnology/latchengine/issues/54) |
-| Uniform grid as the default accelerator; BVH for ray casts and mixed sizes | **Decided** (grid default); BVH, SAP and other accelerators not built | [query_accelerator_design.md](query_accelerator_design.md), [#33](https://github.com/UnbrokenTechnology/latchengine/issues/33) |
+| Uniform grid as the default accelerator; BVH for ray casts and mixed sizes | **Built**: grid, BVH and inverted index as query views. SAP, CSR graph and event index not built | [query_accelerator_design.md](query_accelerator_design.md), [#33](https://github.com/UnbrokenTechnology/latchengine/issues/33) |
 | Hilbert-ordered grid cells for cache locality (P4 replies) | **Idea**, benchmark first | [#18](https://github.com/UnbrokenTechnology/latchengine/issues/18) |
 
 Alternatives compared, none chosen:
@@ -145,7 +145,7 @@ Alternatives compared, none chosen:
 | Item | Status | Where |
 |---|---|---|
 | Criterion timings plus an instruction and cache counter harness reading the CPU's performance counters, behind a `#[benchmark]` macro (P4) | **Lost**: the original crates were never pushed. Issue #17 tracks the rebuild | [#17](https://github.com/UnbrokenTechnology/latchengine/issues/17) |
-| Scheduler, region resolver and order-free solver benchmarks | **Built** | `crates/latch_core/examples/` |
+| Scheduler, query view, region resolver and order-free solver benchmarks | **Built** | `crates/latch_core/examples/` |
 
 ## From the first plan, not carried over
 

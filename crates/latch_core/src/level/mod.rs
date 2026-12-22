@@ -63,6 +63,11 @@ impl LevelBox {
             rotation: [0, 0, 0, NORMAL as i32],
         })
     }
+    /// Centre, side lengths and rotation (x, y, z, w) as stored.
+    pub(crate) fn parts(&self) -> ([i32; 3], [i32; 3], [i32; 4]) {
+        let whole = |p: Position| [p.x, p.y, p.z];
+        (whole(self.center), whole(self.size), self.rotation)
+    }
     /// The centre, and how far the box reaches from it at most along x, y
     /// and z (more than it does if the box is rotated).
     pub fn extent(&self) -> (Position, [i32; 3]) {
@@ -226,6 +231,10 @@ impl Body {
             self.radius as f64 / SCALE,
             (self.half_segment as f64 + self.radius as f64) / SCALE,
         )
+    }
+    /// As `dimensions`, stored units: radius and half the straight part.
+    pub(crate) fn collider(&self) -> (i32, i32) {
+        (self.radius, self.half_segment)
     }
     pub fn asleep(self) -> bool {
         self.rest >= SLEEP_TICKS
