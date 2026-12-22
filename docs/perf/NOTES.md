@@ -22,6 +22,10 @@ Status: `open` (nobody), `claimed`, `in review`, `merged`, `dropped`. The letter
 | B pass kernel | `collision/order_free/solver.rs`, `pair_push.rs`, `light_body.rs`, new `pair_pass.rs` | in review | `karen/perf-pass-kernel` (on `karen/fixed-point-solvers`) | Karen job 9942 | 2026-12-21 |
 | C sleeping costs nothing | `collision/order_free/tick.rs`, `wake.rs`, new `active.rs` | in review | `karen/perf-sleeping-bodies` (on `karen/63-impact-record`) | Karen job 9925 | 2026-12-21 |
 | D tick memory | `collision/order_free/gather.rs`, `body.rs`, `collision/grain_writeback.rs`, `region_resolver.rs` (the `run_order_free` part) | open | | | |
+
+| B pass kernel | `collision/order_free/solver.rs`, `pair_push.rs`, `light_body.rs` | open, after fixed point lands | | | |
+| C sleeping costs nothing | `collision/order_free/tick.rs`, `wake.rs` (+ a new file) | open | | | |
+| D tick memory | `collision/order_free/gather.rs`, `body.rs`, `collision/grain_writeback.rs`, `region_resolver.rs` (the `run_order_free` part) | claimed | `karen/perf-tick-memory` | Karen job 9927 | 2026-12-21 |
 | E links | `collision/order_free/link_groups.rs`, `link_solve.rs` | open | | | |
 | F rollback in place | `scheduler/history.rs`, `scheduler/simulation.rs` (`restore_columns`) | open | | | |
 | G small worlds on one thread | `collision/order_free/solver.rs` (`TASK`, the pool decision) | passes only: in review with B; the rest of the tick open | `karen/perf-pass-kernel` | Karen job 9942 | 2026-12-21 |
@@ -145,3 +149,12 @@ Measured again on 22 Dec after the rebase onto #93 (whole-number solver); the fi
 - **`same_bits_guard` refuses floating point in a new simulation file.** My first version measured distances in `f64` (only to choose a superset, never a result); the guard test failed in the workspace run. The nearness test is now whole numbers (`i128`).
 - **A measuring trap, for everyone who benchmarks two source trees in one `kevin_build` run:** cargo names the build files of two checkouts of the same workspace alike, and `kevin_build` sets `CARGO_TARGET_DIR` and `CARGO_BUILD_BUILD_DIR` to one cache folder. Building the base from a copy inside the worktree with only `--manifest-path` (or `--target-dir`) made cargo call the second tree "fresh" and run the first tree's program: "after" was the base, to the last allocation count. Set both variables to a folder of its own for the second tree (`ab.sh` does). The sign to look for: `alloc_kb_per_tick` and `allocs_per_tick` on one thread equal to the decimal.
 - Also: a `kevin_build` client that is killed while it waits for a slot keeps the worktree's lock on Kevin until its wait would have ended (up to `--wait` seconds); every new run from that worktree gets exit 75 at once until then.
+
+- Workspace tests on Kevin at `d7dd51e`: `cargo test --workspace --lib --bins --tests --no-fail-fast`, 80 test programs, 382 passed, 0 failed, 33 ignored. `cargo clippy --workspace --lib --bins --tests`: no warning in a file this item touches (89 warning lines in all, none new).
+
+### 2026-12-21, item 4 (D, tick memory), Karen job 9927: what I am about to touch
+
+- New file `order_free/memory.rs`: `TickMemory`, the buffers a tick needs, owned by `RegionResolver` and passed to `OrderFreeTick::run` as one more argument.
+- Files outside D's list, small changes only: `solver.rs` (the allocating lines at the top of `solve`; `Solved` borrows its two arrays), `impact.rs` (scratch arrays, if the breakdown shows they matter), `tick.rs` (passes the memory on), `profile.rs`. I do not touch `relations.rs`, `wake.rs` or the link files.
+- For item 3 (A and S): `gather_bodies` will still fill `bodies` in storage order, but on all threads and into a kept buffer. If you copy in cell order, keep the function's signature in mind and change the order only.
+- For item 2 (C): `tick.rs` gets one more parameter in `run`, `solve_bodies` and `solve_related`; nothing else moves there.
