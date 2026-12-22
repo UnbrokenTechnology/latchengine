@@ -11,6 +11,7 @@
 //! The boxes are rounded outward: what is found is a little more than what
 //! overlaps, never less. The caller tests the pairs.
 
+use crate::collision::counting_sort::counting_sort;
 use rayon::prelude::*;
 
 /// Boxes are kept in steps of 8 units (`1 << STEP`), so that any box around
@@ -19,6 +20,11 @@ const STEP: u32 = 3;
 
 /// Bodies per parallel task (only scheduling, never the result).
 const TASK: usize = 512;
+
+/// From this many boxes on, a grid is filled on all threads, in this many
+/// ranges of slots.
+const MANY: usize = 4_096;
+const RANGES: usize = 64;
 
 /// Odd multipliers that spread the rows of a grid too big for a plain table.
 const SPREAD: [u64; 2] = [0x9e37_79b1, 0x85eb_ca77];
@@ -90,32 +96,12 @@ impl Grid {
         } else {
             (SPREAD, table as u64 - 1, table)
         };
-        let (starts, items) = (vec![0; slots + 1], vec![Item::default(); members.len()]);
-        let mut grid = Self { members, cell_size, origin: lo, cells, row, mask, starts, items };
-        let slot_of: Vec<([u32; 3], u32)> = grid
-            .members
-            .par_iter()
-            .with_min_len(2_048)
-            .map(|&i| {
-                let cell = grid.cell_of(boxes[i as usize].centre()).map(|c| c as u32);
-                (cell, grid.slot(cell) as u32)
-            })
-            .collect();
-        for &(_, slot) in &slot_of {
-            grid.starts[slot as usize + 1] += 1;
-        }
-        for s in 0..slots {
-            grid.starts[s + 1] += grid.starts[s];
-        }
-        // Filling a slot moves its start to its end, which is where the next
-        // one starts: shift them back afterwards.
-        for (&index, (cell, slot)) in grid.members.iter().zip(slot_of) {
-            let next = &mut grid.starts[slot as usize];
-            grid.items[*next as usize] = Item { bounds: boxes[index as usize], cell, index };
-            *next += 1;
-        }
-        grid.starts.copy_within(0..slots, 1);
-        grid.starts[0] = 0;
+        let mut grid = Self { members, cell_size, origin: lo, cells, row, mask, starts: Vec::new(), items: Vec::new() };
+        let cell = |index: u32| grid.cell_of(boxes[index as usize].centre()).map(|c| c as u32);
+        let entries: Vec<(u32, u32)> = grid.members.par_iter().with_min_len(2_048).map(|&i| (grid.slot(cell(i)) as u32, i)).collect();
+        let (starts, entries) = sort_by_slot(entries, slots);
+        let items = entries.par_iter().with_min_len(2_048).map(|&(_, i)| Item { bounds: boxes[i as usize], cell: cell(i), index: i }).collect();
+        (grid.starts, grid.items) = (starts, items);
         grid
     }
 
@@ -159,6 +145,55 @@ impl Grid {
             }
         }
     }
+}
+
+/// Sort (slot, box) entries by slot, equal ones in the order they came.
+/// Returns where each slot starts, and the number of entries at the end.
+///
+/// Many entries are first split into ranges of slots, which are then counted
+/// and filled on all threads.
+fn sort_by_slot(entries: Vec<(u32, u32)>, slots: usize) -> (Vec<u32>, Vec<(u32, u32)>) {
+    let ranges = if entries.len() < MANY { 1 } else { RANGES };
+    let width = slots.div_ceil(ranges);
+    let (mut split, mut bounds) = (Vec::new(), vec![0, entries.len()]);
+    if ranges > 1 {
+        bounds = counting_sort(&entries, &mut split, ranges, |&(slot, _)| slot as usize / width);
+    } else {
+        split = entries;
+    }
+    let mut starts = vec![0u32; slots + 1];
+    starts[slots] = split.len() as u32;
+    let mut sorted = vec![(0, 0); split.len()];
+    let mut rest = sorted.as_mut_slice();
+    let tasks: Vec<_> = starts[..slots]
+        .chunks_mut(width)
+        .enumerate()
+        .map(|(range, starts)| {
+            let (out, tail) = std::mem::take(&mut rest).split_at_mut(bounds[range + 1] - bounds[range]);
+            rest = tail;
+            (range, starts, out)
+        })
+        .collect();
+    tasks.into_par_iter().for_each(|(range, starts, out)| {
+        let (base, first) = (bounds[range], range * width);
+        let own = &split[base..bounds[range + 1]];
+        for &(slot, _) in own {
+            starts[slot as usize - first] += 1;
+        }
+        let mut end = 0;
+        for count in starts.iter_mut() {
+            end += *count;
+            *count = end;
+        }
+        // From the back, so that each slot's end walks down to its start.
+        for &entry in own.iter().rev() {
+            let next = &mut starts[entry.0 as usize - first];
+            *next -= 1;
+            out[*next as usize] = entry;
+        }
+        starts.iter_mut().for_each(|start| *start += base as u32);
+    });
+    (starts, sorted)
 }
 
 /// Every pair of overlapping boxes for which `wanted` holds, each once, in
@@ -280,6 +315,15 @@ mod tests {
             }
         }
         assert!(pairs > 10_000, "only {pairs} pairs: the scenes test nothing");
+    }
+
+    /// Enough boxes for the grid to be filled in ranges.
+    #[test]
+    fn a_big_world_finds_every_pair_too() {
+        let mut seed = 9;
+        for (spread, strays) in [([25_000; 3], false), ([60_000, 2_000, 60_000], true)] {
+            assert!(check(&boxes(MANY + 2_000, spread, 3_000, strays, &mut seed), &format!("spread {spread:?}")) > 1_000);
+        }
     }
 
     #[test]

@@ -47,12 +47,12 @@ fn curve_order(bodies: &[Body], first: u32) -> Vec<(u64, u32)> {
         return Vec::new();
     }
     let place = |b: &Body| b.motion.pos.map(i64::from);
-    let (lo, hi) = bodies.iter().fold(([i64::MAX; 3], [i64::MIN; 3]), |(lo, hi), b| {
-        let p = place(b);
-        ([0, 1, 2].map(|a| lo[a].min(p[a])), [0, 1, 2].map(|a| hi[a].max(p[a])))
-    });
+    // The corners of the box around them, and the sum of their diameters.
+    let (lo, hi, total) = bodies.par_iter().with_min_len(1_024).map(|b| (place(b), place(b), b.diameter as u64)).reduce(
+        || ([i64::MAX; 3], [i64::MIN; 3], 0),
+        |a, b| ([0, 1, 2].map(|k| a.0[k].min(b.0[k])), [0, 1, 2].map(|k| a.1[k].max(b.1[k])), a.2 + b.2),
+    );
     let extent = (0..3).map(|a| hi[a] - lo[a]).max().unwrap_or(0) as u64;
-    let total: u64 = bodies.iter().map(|b| b.diameter as u64).sum();
     let cell = (total / bodies.len() as u64).max((extent >> AXIS_BITS) + 1);
     let mut order: Vec<(u64, u32)> = bodies
         .par_iter()
