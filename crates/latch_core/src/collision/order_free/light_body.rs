@@ -199,9 +199,18 @@ impl Light<'_> {
 /// How many units a body of mass `own` is pushed for every unit that one of
 /// mass `other` gives way, in [`STIFF_BITS`]: the ratio of their shares in
 /// `PairState::shares` at `height`.
+///
+/// Range: a mass is at most `u32::MAX`, so `other << STIFF_BITS` is below
+/// 2^56 and its quotient is taken in 64 bits. With `height` 0 the second
+/// quotient is `(ratio << 30) / 2^30`, the ratio itself: no division. Both
+/// give what the 128-bit divisions gave (`stiffness_is_what_wide_division_gave`).
 fn stiffness(other: i64, own: i64, height: i64) -> i64 {
-    let true_ratio = (i128::from(other) << STIFF_BITS) / i128::from(own);
-    let (true_ratio, height, one) = (true_ratio.min(i128::from(RIGID)), i128::from(height), i128::from(UNIT));
+    debug_assert!((0..=i64::from(u32::MAX)).contains(&other) && own > 0);
+    let true_ratio = ((other << STIFF_BITS) / own).min(RIGID);
+    if height == 0 {
+        return true_ratio;
+    }
+    let (true_ratio, height, one) = (i128::from(true_ratio), i128::from(height), i128::from(UNIT));
     let (num, den) = if height < 0 {
         (true_ratio * (one + height), one + ((true_ratio * -height) >> STIFF_BITS))
     } else {
@@ -393,6 +402,37 @@ mod tests {
         assert_eq!(stiffness(5, 1, UNIT / 2), 11 * one);
         assert!((stiffness(5, 1, -UNIT / 2) - 5 * one / 7).abs() <= 1);
         assert_eq!(stiffness(u32::MAX.into(), 1, 0), RIGID);
+    }
+
+    /// `stiffness` as it was computed with 128-bit divisions throughout.
+    fn stiffness_wide(other: i64, own: i64, height: i64) -> i64 {
+        let true_ratio = (i128::from(other) << STIFF_BITS) / i128::from(own);
+        let (true_ratio, height, one) = (true_ratio.min(i128::from(RIGID)), i128::from(height), i128::from(UNIT));
+        let (num, den) = if height < 0 {
+            (true_ratio * (one + height), one + ((true_ratio * -height) >> STIFF_BITS))
+        } else {
+            ((true_ratio << UNIT_BITS) + (height << STIFF_BITS), one - height)
+        };
+        if den == 0 { RIGID } else { (num / den).min(i128::from(RIGID)) as i64 }
+    }
+
+    /// The narrow division gives the same bits at the ends of every range:
+    /// the least and greatest masses, and heights from -1 to 1.
+    #[test]
+    fn stiffness_is_what_wide_division_gave() {
+        let most = i64::from(u32::MAX);
+        let masses = [1, 2, 3, 7, 1_000, 999_999, 1_000_000, 1_000_001, (1 << 31) - 1, 1 << 31, most - 1, most];
+        let heights = [-UNIT, -UNIT + 1, -UNIT / 2, -1, 0, 1, UNIT / 3, UNIT / 2, UNIT - 1, UNIT];
+        let mut h = 3u64;
+        let mut next = |span: i64| {
+            h = h.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (h >> 33) as i64 % span
+        };
+        let random: Vec<(i64, i64, i64)> = (0..20_000).map(|_| (1 + next(most), 1 + next(most), next(2 * UNIT + 1) - UNIT)).collect();
+        let edges = masses.iter().flat_map(|&a| masses.iter().flat_map(move |&b| heights.iter().map(move |&h| (a, b, h))));
+        for (other, own, height) in edges.chain(random) {
+            assert_eq!(stiffness(other, own, height), stiffness_wide(other, own, height), "{other} / {own} at {height}");
+        }
     }
 
     /// The result is the least of a convex sum: no small step makes it less.
