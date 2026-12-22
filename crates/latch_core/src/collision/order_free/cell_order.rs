@@ -25,20 +25,22 @@ const MANY: usize = 2_048;
 /// Most bits of a cell's index along one axis: three of them fill a `u64`.
 const AXIS_BITS: u32 = 21;
 
-/// Put `bodies[..owned]` and `bodies[owned..]` each in cell order. Returns
-/// the new index of every body.
-pub(crate) fn sort_by_cell(bodies: &mut Vec<Body>, owned: usize) -> Vec<u32> {
+/// Put `bodies[..owned]` and `bodies[owned..]` each in cell order. Leaves
+/// the new index of every body in `place`. `sorted` is only memory.
+pub(crate) fn sort_by_cell(bodies: &mut Vec<Body>, owned: usize, sorted: &mut Vec<Body>, place: &mut Vec<u32>) {
+    place.clear();
     if bodies.len() < WORTH_IT {
-        return (0..bodies.len() as u32).collect();
+        place.extend(0..bodies.len() as u32);
+        return;
     }
     let mut order = curve_order(&bodies[..owned], 0);
     order.extend(curve_order(&bodies[owned..], owned as u32));
-    *bodies = order.par_iter().map(|&(_, i)| bodies[i as usize]).collect();
-    let mut place = vec![0; order.len()];
+    order.par_iter().map(|&(_, i)| bodies[i as usize]).collect_into_vec(sorted);
+    std::mem::swap(bodies, sorted);
+    place.resize(order.len(), 0);
     for (new, &(_, old)) in order.iter().enumerate() {
         place[old as usize] = new as u32;
     }
-    place
 }
 
 /// The bodies' places on the curve and their indices (counted from `first`),
@@ -131,7 +133,8 @@ mod tests {
                 })
                 .collect();
             let mut after = before.clone();
-            let place = sort_by_cell(&mut after, owned);
+            let mut place = Vec::new();
+            sort_by_cell(&mut after, owned, &mut Vec::new(), &mut place);
             assert_eq!((after.len(), place.len()), (count, count));
             for (old, &new) in place.iter().enumerate() {
                 assert_eq!(after[new as usize].key, before[old].key);
