@@ -1,5 +1,30 @@
 //! Tuning of the region resolver.
 
+/// EXPERIMENT: what the default solver's sweeps compute with. The state
+/// they read and write is whole numbers either way (`float_kernel.rs`).
+/// All servers of a world must use the same one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kernel {
+    /// Whole numbers throughout (`fixed.rs`).
+    Fixed,
+    /// `f32` inside the sweeps.
+    F32,
+    /// `f64` inside the sweeps.
+    F64,
+}
+
+impl Kernel {
+    /// `Fixed`, unless the crate is built with the feature `float_inside`
+    /// (`F64`) or `float_inside_f32` (`F32`).
+    pub const DEFAULT: Self = if cfg!(feature = "float_inside_f32") {
+        Self::F32
+    } else if cfg!(feature = "float_inside") {
+        Self::F64
+    } else {
+        Self::Fixed
+    };
+}
+
 /// How the resolver partitions and how long it iterates.
 #[derive(Clone, Copy, Debug)]
 pub struct ResolverConfig {
@@ -34,6 +59,9 @@ pub struct ResolverConfig {
     /// contacts and agree bit for bit (`docs/order-free-solver.md`). Needs a
     /// `Key` on every grain. Off: region-by-region sweeps.
     pub order_free: bool,
+    /// EXPERIMENT: arithmetic of the default solver's sweeps. The
+    /// order-free solver does not read it.
+    pub kernel: Kernel,
 }
 
 impl Default for ResolverConfig {
@@ -48,6 +76,7 @@ impl Default for ResolverConfig {
             fast_cells: 2,
             lock_sleeping: false,
             order_free: false,
+            kernel: Kernel::DEFAULT,
         }
     }
 }

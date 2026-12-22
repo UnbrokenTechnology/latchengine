@@ -49,6 +49,9 @@ pub struct RegionResolver {
     cruise: LockedCruise,
     /// Locked clusters after the last tick, by ascending key.
     clusters: Vec<LockedCluster>,
+    /// EXPERIMENT: a worker solved a region with floats while its CPU float
+    /// mode was not the standard one.
+    odd_float_mode: std::sync::atomic::AtomicBool,
 }
 
 impl RegionResolver {
@@ -67,6 +70,7 @@ impl RegionResolver {
             locked: LockedSleep::default(),
             cruise: LockedCruise::default(),
             clusters: Vec::new(),
+            odd_float_mode: Default::default(),
         }
     }
 
@@ -224,6 +228,11 @@ impl RegionResolver {
         self.bounds.rebuild(&self.partition, self.fast_speed());
         self.marks.reset(rows);
         let mut stats = self.solve_regions(lock);
+        if *self.odd_float_mode.get_mut() {
+            // Nothing was written to the world: the tick did not happen.
+            *self.odd_float_mode.get_mut() = false;
+            return Err(ResolverError::FloatMode);
+        }
         let marked = self.apply_wake_marks();
         stats.woken = boxed + spread + marked;
         self.rows.update_slots(self.partition.sorted());
@@ -276,7 +285,7 @@ impl RegionResolver {
         let (contact, fast_speed, resting_speed) = (self.contact(), self.fast_speed(), self.resting_speed());
         let buffers = &self.buffers;
         let (partition, bounds, marks) = (&self.partition, &self.bounds, &self.marks);
-        let (params, iterations) = (&self.params, self.config.iterations);
+        let (params, iterations, kernel) = (&self.params, self.config.iterations, self.config.kernel);
         // Every slot is overwritten by its region; only a length change needs filling.
         self.solved.resize(partition.sorted().len(), GrainMotion::default());
 
@@ -289,6 +298,7 @@ impl RegionResolver {
         }
         debug_assert!(rest.is_empty(), "regions must cover every grain");
 
+        let odd_float_mode = &self.odd_float_mode;
         let mut stats = jobs
             .into_par_iter()
             .map(|(region, out)| {
@@ -308,7 +318,10 @@ impl RegionResolver {
                 let mut buffer = buffers[worker].lock().unwrap_or_else(|e| e.into_inner());
                 let halo = buffer.load(partition, bounds, region, contact, params.diameter, resting_speed);
                 let contacts = buffer.build_contacts(contact, params.diameter, fast_speed);
-                buffer.solve(params, iterations);
+                if kernel != super::Kernel::Fixed && !super::real::float_mode_is_standard() {
+                    odd_float_mode.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+                buffer.solve(params, iterations, kernel);
                 buffer.check_rest(params, marks);
                 let asleep = buffer.store(records, out, &params.walls, &params.sleep);
                 ResolverStats {

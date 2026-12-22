@@ -4,7 +4,7 @@ use super::grain_envelope::keep_in_envelope;
 use super::region_buffer::RegionBuffer;
 use super::sphere_kernel::{respond, separate_starts, ContactModel, Mover, Neighbour};
 use super::wall_clamp::clamp_to_walls;
-use super::SphereParams;
+use super::{float_kernel, Kernel, SphereParams};
 use crate::fixed::{add, from_units, length, offset, scale, sub, unit, Fixed3, ONE, UNIT};
 
 /// Sweeps that move start points out of overlaps before the swept solve.
@@ -52,7 +52,23 @@ impl RegionBuffer {
     /// Sweeps alternate direction (symmetric Gauss-Seidel; the last one runs
     /// forward, bottom-up) and neighbour lists are in hashed order, so no
     /// sideways direction is favoured.
-    pub fn solve(&mut self, params: &SphereParams, iterations: usize) {
+    pub fn solve(&mut self, params: &SphereParams, iterations: usize, kernel: Kernel) {
+        match kernel {
+            Kernel::Fixed => self.solve_fixed(params, iterations),
+            Kernel::F32 => {
+                let mut work = std::mem::take(&mut self.float32);
+                float_kernel::solve(self, &mut work, params, iterations);
+                self.float32 = work;
+            }
+            Kernel::F64 => {
+                let mut work = std::mem::take(&mut self.float64);
+                float_kernel::solve(self, &mut work, params, iterations);
+                self.float64 = work;
+            }
+        }
+    }
+
+    fn solve_fixed(&mut self, params: &SphereParams, iterations: usize) {
         let model = contact_model(params);
         let envelope = i64::from(params.contact_margin) * (ONE / 2);
         for sweep in 0..START_SWEEPS {

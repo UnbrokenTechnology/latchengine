@@ -63,6 +63,9 @@ pub(crate) struct RegionBuffer {
     pub(super) fast_items: Vec<u32>,
     pub(super) nbr_start: Vec<u32>,
     pub(super) nbrs: Vec<u32>,
+    /// EXPERIMENT: scratch of the float-inside kernel, one per float type.
+    pub(super) float32: super::float_kernel::FloatWork<f32>,
+    pub(super) float64: super::float_kernel::FloatWork<f64>,
 }
 
 impl RegionBuffer {

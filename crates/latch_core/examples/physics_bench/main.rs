@@ -106,6 +106,13 @@ fn options() -> Options {
 fn config(solver: &str, o: &Options) -> ResolverConfig {
     ResolverConfig {
         order_free: solver == "order_free",
+        // EXPERIMENT: "default_f32" and "default_f64" are the default solver
+        // with floats inside its sweeps (docs/float-inside.md).
+        kernel: match solver {
+            "default_f32" => latch_core::collision::Kernel::F32,
+            "default_f64" => latch_core::collision::Kernel::F64,
+            _ => latch_core::collision::Kernel::Fixed,
+        },
         iterations: o.iterations,
         impact_reach: o.reach,
         ..ResolverConfig::default()
@@ -265,7 +272,7 @@ fn curve(o: &Options) {
     let pools: Vec<rayon::ThreadPool> = o.threads.iter().map(|&t| pool(t)).collect();
     for_each_case(o, |label, n, case| {
         for solver in &o.solvers {
-            if solver == "default" && !case.plain() {
+            if solver.starts_with("default") && !case.plain() {
                 continue;
             }
             let mut hashes = Vec::new();

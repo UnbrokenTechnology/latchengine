@@ -15,6 +15,8 @@ pub enum ResolverError {
     TooManyRows { rows: usize },
     #[error("a diameter must be positive and, with the contact margin, at most {max}; got {0}", max = super::SphereParams::LARGEST)]
     BadDiameter(i32),
+    #[error("the float kernels need the CPU's standard float mode on this thread: round to nearest, subnormals kept")]
+    FloatMode,
     #[error("order_free needs a Key on every grain")]
     MissingKey,
     #[error("border copies need ResolverConfig::order_free")]

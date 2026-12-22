@@ -23,6 +23,10 @@ default = ["metrics"]  # Enable metrics by default in dev
 metrics = ["latch_metrics/metrics"]  # Forward to latch_metrics
 # Step-by-step timing of the order-free tick for examples/physics_bench (docs/perf).
 tick_profile = []
+# EXPERIMENT: floats inside the default solver's sweeps (docs/float-inside.md).
+# Sets ResolverConfig's default kernel; both kernels are always compiled.
+float_inside = []
+float_inside_f32 = []
 
 [dev-dependencies]
 rayon = { workspace = true }
