@@ -380,7 +380,10 @@ fn relax_from_one_side<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model
     for (k, &j) in related.iter().enumerate() {
         let (other, it) = (&bodies[j as usize], &before.states[j as usize]);
         let other_sleeps = other.asleep && !it.struck;
-        if sleeps && (other_sleeps || other.is_still()) {
+        // Two bodies that stay asleep do nothing to each other. One that was
+        // struck in this tick moves: the other must see its push, or the
+        // struck one would give up momentum that nobody takes (issue #63).
+        if sleeps && (other_sleeps || (other.immovable && other.disp == [0; 3])) {
             continue;
         }
         let mut pair = PairState {
