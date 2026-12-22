@@ -3,7 +3,7 @@
 //! momentum twice. The partition lasts only for this initial estimate.
 
 use super::body::Body;
-use super::fine::{along as fine_along, fine, length as fine_length, quotient, to_fixed, Fine3, FINE, FINE_BITS};
+use crate::fine::{along as fine_along, fine, length as fine_length, quotient, to_fixed, Fine3, FINE, FINE_BITS};
 use super::light_body::is_light_for;
 use super::relations::reach;
 use super::solver::{PassState, Scene};

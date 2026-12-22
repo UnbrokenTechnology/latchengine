@@ -6,7 +6,7 @@
 //! costs about `n` steps. All arithmetic is on whole numbers: the same bits on
 //! every server.
 
-use super::fine::{product, quotient, Fine3, FINE_BITS};
+use crate::fine::{product, quotient, Fine3, FINE_BITS};
 use super::link_groups::Joined;
 use crate::fixed::{dot, round_shift_wide, Fixed3, UNIT_BITS};
 

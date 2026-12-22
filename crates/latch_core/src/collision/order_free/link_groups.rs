@@ -9,7 +9,7 @@
 //! holds one body of it needs copies of all of it.
 
 use super::body::Body;
-use super::fine::{along, direction, fine, length, to_fixed, product, quotient, wide_dot, Fine3, FINE, FINE_BITS};
+use crate::fine::{along, direction, fine, length, to_fixed, product, quotient, wide_dot, Fine3, FINE, FINE_BITS};
 use super::link_solve::{LinkMatrix, EASE_BITS};
 use super::solver::PassState;
 use crate::fixed::{add, from_units, round_div, round_shift, sqrt_wide, sub, Fixed3, UNIT, UNIT_BITS};

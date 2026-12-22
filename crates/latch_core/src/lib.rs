@@ -11,6 +11,7 @@ pub mod collision;
 pub mod ecs;
 pub mod events;
 pub mod feedback;
+mod fine;
 mod fixed;
 mod fraction;
 pub use fraction::Fraction;

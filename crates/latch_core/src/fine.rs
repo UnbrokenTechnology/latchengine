@@ -1,53 +1,96 @@
-//! Lengths in 2^24ths of a unit, for the systems of equations.
+//! Finer numbers for systems of equations and for the level.
 //!
-//! A mass a million times another needs steps a million times smaller than
-//! the 1/256 unit the passes keep: the heavy one moves by that little, and
-//! its share of a push must still be right. Products are `i128`; what leaves
-//! these systems is rounded once to `Fixed3`.
+//! - A length is 1/2^24 of an engine unit in an `i64` ([`Fine3`]). A mass a
+//!   million times another needs steps a million times smaller than the 1/256
+//!   unit of the contact passes ([`crate::fixed`]): the heavy one moves by
+//!   that little, and its share of a push must still be right. The level needs
+//!   them because errors on a long slope must stay below a step of the result.
+//!   The whole world (2^32 units across) takes 56 of the 63 bits.
+//! - An axis of a level box, and a moment of a sweep, is a [`AXIS`]th
+//!   (1/2^60): a box can be kilometres long, and its far corner must not move
+//!   when its axes are rounded.
+//!
+//! Products are `i128`. What leaves for the contact passes is rounded once to
+//! `Fixed3`, what leaves the level once to whole units.
 
 use crate::fixed::{round_shift, round_shift_wide, sqrt_wide, unit, Fixed3, LENGTH_BITS, UNIT, UNIT_BITS};
 
-pub(super) type Fine3 = [i64; 3];
+pub(crate) type Fine3 = [i64; 3];
 
-pub(super) const FINE_BITS: u32 = 24;
+pub(crate) const FINE_BITS: u32 = 24;
 /// One engine unit.
-pub(super) const FINE: i64 = 1 << FINE_BITS;
+pub(crate) const FINE: i64 = 1 << FINE_BITS;
+
+/// Fractional bits of an axis or a moment.
+pub(crate) const AXIS_BITS: u32 = 60;
+/// Length of an axis, the whole sweep.
+pub(crate) const AXIS: i64 = 1 << AXIS_BITS;
 
 #[inline]
-pub(super) fn fine(v: Fixed3) -> Fine3 {
+pub(crate) fn fine(v: Fixed3) -> Fine3 {
     v.map(|c| c << (FINE_BITS - LENGTH_BITS))
 }
 
 #[inline]
-pub(super) fn to_fixed(v: Fine3) -> Fixed3 {
+pub(crate) fn to_fixed(v: Fine3) -> Fixed3 {
     v.map(|c| round_shift(c, FINE_BITS - LENGTH_BITS))
 }
 
 #[inline]
-pub(super) fn wide_dot(a: [i64; 3], b: [i64; 3]) -> i128 {
+pub(crate) fn wide_dot(a: [i64; 3], b: [i64; 3]) -> i128 {
     let by = |k: usize| i128::from(a[k]) * i128::from(b[k]);
     by(0) + by(1) + by(2)
 }
 
 /// Length of `v` along the unit vector `n`.
 #[inline]
-pub(super) fn along(n: Fixed3, v: Fine3) -> i64 {
+pub(crate) fn along(n: Fixed3, v: Fine3) -> i64 {
     round_shift_wide(wide_dot(n, v), UNIT_BITS)
 }
 
 /// Length of `v`, good to its last place or two.
-pub(super) fn length(v: Fine3) -> i64 {
-    let sq = wide_dot(v, v);
-    if sq == 0 {
+#[inline]
+pub(crate) fn length(v: [i64; 3]) -> i64 {
+    root(wide_dot(v, v))
+}
+
+/// Square root, good to its last place or two.
+pub(crate) fn root(sq: i128) -> i64 {
+    if sq <= 0 {
         return 0;
     }
     let near = i128::from(sqrt_wide(sq)).max(1);
     (near + (sq - near * near) / (2 * near)) as i64
 }
 
+/// `v * share`, `share` in [`AXIS`]ths: also a part of an axis.
+#[inline]
+pub(crate) fn share_of(v: i64, share: i64) -> i64 {
+    round_shift_wide(i128::from(v) * i128::from(share), AXIS_BITS)
+}
+
+/// The axis `n` times the length `far`; also a path at the moment `far`.
+#[inline]
+pub(crate) fn along_axis(n: [i64; 3], far: i64) -> Fine3 {
+    n.map(|c| share_of(c, far))
+}
+
+/// Length of `v` along the axis `n`, or the cosine between two axes.
+#[inline]
+pub(crate) fn on_axis(v: [i64; 3], n: [i64; 3]) -> i64 {
+    round_shift_wide(wide_dot(v, n), AXIS_BITS)
+}
+
+/// The axis along `v`; `None` if nothing is left of it.
+#[inline]
+pub(crate) fn axis(v: [i64; 3]) -> Option<[i64; 3]> {
+    let long = i128::from(length(v));
+    (long > 0).then(|| v.map(|c| ((i128::from(c) << AXIS_BITS) / long) as i64))
+}
+
 /// Unit vector along `v`. Two joined centres in one point have no
 /// direction: any will do.
-pub(super) fn direction(v: Fine3) -> Fixed3 {
+pub(crate) fn direction(v: Fine3) -> Fixed3 {
     // Scaled so that the largest coordinate has 30 bits.
     let bits = 64 - (v[0].unsigned_abs() | v[1].unsigned_abs() | v[2].unsigned_abs()).leading_zeros();
     let scaled = if bits > 30 { v.map(|c| round_shift(c, bits - 30)) } else { v.map(|c| c << (30 - bits)) };
@@ -57,7 +100,7 @@ pub(super) fn direction(v: Fine3) -> Fixed3 {
 /// `num * 2^bits / den`; `den` must be positive. Where the product would not
 /// fit, low bits of `den` make room.
 #[inline]
-pub(super) fn quotient(num: i128, den: i128, bits: u32) -> i128 {
+pub(crate) fn quotient(num: i128, den: i128, bits: u32) -> i128 {
     let room = (num.unsigned_abs().leading_zeros() - 1).min(bits);
     (num << room) / (den >> (bits - room)).max(1)
 }
@@ -66,7 +109,7 @@ pub(super) fn quotient(num: i128, den: i128, bits: u32) -> i128 {
 /// bigger term's low bits make room; what is still too big stops at the end
 /// of the range.
 #[inline]
-pub(super) fn product(a: i128, b: i128, bits: u32) -> i128 {
+pub(crate) fn product(a: i128, b: i128, bits: u32) -> i128 {
     let used = |v: i128| 128 - v.unsigned_abs().leading_zeros();
     let (big, small) = if used(a) >= used(b) { (a, b) } else { (b, a) };
     let drop = (used(big) + used(small)).saturating_sub(126).min(bits);

@@ -99,7 +99,7 @@ impl Face {
         let normal = axes.col(i) * axes.col(i).y.signum();
         let (u, v) = ((i + 1) % 3, (i + 2) % 3);
         Self {
-            bottom: s.bounds().lo.y / SCALE,
+            bottom: s.bounds().corners().0.y / SCALE,
             centre: (p + normal * half[i]) / SCALE,
             normal,
             u: axes.col(u),
@@ -166,9 +166,9 @@ impl Terrain {
     }
 
     fn index_box(&mut self, index: usize, shape: LevelBox, insert: bool) {
-        let bounds = Solid::new(index as u64, shape).bounds();
-        let low = cell(bounds.lo / SCALE - V::splat(EPS));
-        let high = cell(bounds.hi / SCALE + V::splat(EPS));
+        let (low, high) = Solid::new(index as u64, shape).bounds().corners();
+        let low = cell(low / SCALE - V::splat(EPS));
+        let high = cell(high / SCALE + V::splat(EPS));
         let update = |entries: &mut Vec<usize>| {
             if insert {
                 entries.push(index)
@@ -258,11 +258,11 @@ impl Terrain {
                 }
             }
             for &index in &self.large {
-                let bounds = Solid::new(index as u64, self.boxes[index]).bounds();
-                if cell(bounds.lo / SCALE - V::splat(EPS))
+                let (low, high) = Solid::new(index as u64, self.boxes[index]).bounds().corners();
+                if cell(low / SCALE - V::splat(EPS))
                     .cmple(key + IVec3::ONE)
                     .all()
-                    && cell(bounds.hi / SCALE + V::splat(EPS))
+                    && cell(high / SCALE + V::splat(EPS))
                         .cmpge(key - IVec3::ONE)
                         .all()
                 {
@@ -330,10 +330,10 @@ impl Patch {
         let lo = p.y - below - EPS;
         let hi = p.y + above + EPS;
         self.index.visit(
-            Bounds {
-                lo: (p - V::Y * below - V::splat(EPS)) * SCALE,
-                hi: (p + V::Y * above + V::splat(EPS)) * SCALE,
-            },
+            Bounds::from_units(
+                (p - V::Y * below - V::splat(EPS)) * SCALE,
+                (p + V::Y * above + V::splat(EPS)) * SCALE,
+            ),
             |s| {
                 if let Some(y) = self.faces[s.id() as usize].height(p) {
                     if y >= lo && y <= hi && best.is_none_or(|(h, _)| y > h) {

@@ -81,12 +81,9 @@ fn walk(
         let half = 90000. - radius * 100000.;
         let reach = DVec3::new(radius * 100000., 90000., radius * 100000.);
         index.visit(
-            Bounds {
-                lo: center - reach,
-                hi: center + reach,
-            },
+            Bounds::from_units(center - reach, center + reach),
             |solid| {
-                let gap = solid.contact(center, half, radius * 100000.).gap;
+                let gap = solid.gap(center, half, radius * 100000.);
                 assert!(gap >= -1., "penetration at {center:?}: {gap}");
             },
         );

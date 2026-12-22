@@ -4,13 +4,15 @@ mod footing;
 pub mod geometry;
 pub mod index;
 pub mod motion;
+pub mod report;
 
 pub use crate::level_system::movement;
 use crate::{
+    fine::{Fine3, FINE_BITS},
     units::{UnitError, UNITS_PER_METRE},
     Position,
 };
-use glam::{DQuat, DVec3};
+use glam::DQuat;
 
 const SCALE: f64 = UNITS_PER_METRE as f64;
 const SPHERE: i16 = 0;
@@ -19,7 +21,8 @@ const CAPSULE: i16 = 1;
 const ON_STEP_EDGE: i16 = 2;
 const UNSUPPORTED: i16 = 3;
 const SLEEP_TICKS: i16 = 30;
-const NORMAL: f64 = 1_000_000_000.0;
+/// Length of a stored normal or rotation.
+pub const NORMAL: i32 = 1_000_000_000;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LevelError {
@@ -60,8 +63,12 @@ impl LevelBox {
         Ok(Self {
             center: Position::metres(x, y, z)?,
             size,
-            rotation: [0, 0, 0, NORMAL as i32],
+            rotation: [0, 0, 0, NORMAL],
         })
+    }
+    /// Centre and side lengths (above zero) in stored units, not turned.
+    pub(crate) fn upright(center: Position, [x, y, z]: [i32; 3]) -> Self {
+        Self { center, size: Position { x, y, z }, rotation: [0, 0, 0, NORMAL] }
     }
     /// Centre, side lengths and rotation (x, y, z, w) as stored.
     pub(crate) fn parts(&self) -> ([i32; 3], [i32; 3], [i32; 4]) {
@@ -72,7 +79,7 @@ impl LevelBox {
     /// and z (more than it does if the box is rotated).
     pub fn extent(&self) -> (Position, [i32; 3]) {
         let half = [self.size.x, self.size.y, self.size.z].map(|side| side / 2 + 1);
-        let reach = if self.rotation == [0, 0, 0, NORMAL as i32] {
+        let reach = if self.rotation == [0, 0, 0, NORMAL] {
             half
         } else {
             // Longer than half the diagonal, whatever the angle.
@@ -91,16 +98,17 @@ impl LevelBox {
         let q = DQuat::from_xyzw(0., 0., sz, cz)
             * DQuat::from_xyzw(0., sy, 0., cy)
             * DQuat::from_xyzw(sx, 0., 0., cx);
-        self.rotation = q.to_array().map(|a| (a * NORMAL).round() as i32);
+        self.rotation = q.to_array().map(|a| (a * f64::from(NORMAL)).round() as i32);
         Ok(self)
     }
 }
 
-/// Support at the end of the last completed tick. Positive Y is up.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Support at the end of the last completed tick. Positive Y is up, and the
+/// normal is in [`NORMAL`]ths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Ground<Id = u64> {
     pub body: Id,
-    pub normal: [f64; 3],
+    pub normal: [i32; 3],
 }
 
 /// Upright collider and its contact state. Pair with Position (the centre)
@@ -199,7 +207,7 @@ impl Body {
             return Err(LevelError::Setting);
         }
         self.rest = 0;
-        self.slope = (crate::math::sin_cos_degrees(degrees).1 * NORMAL).round().max(1.) as i32;
+        self.slope = (crate::math::sin_cos_degrees(degrees).1 * f64::from(NORMAL)).round().max(1.) as i32;
         Ok(self)
     }
     /// May the character stand, turn, sleep or take off here?
@@ -214,7 +222,7 @@ impl Body {
     pub fn ground(self) -> Option<Ground> {
         (self.normal != [0; 3]).then(|| Ground {
             body: self.support,
-            normal: self.normal.map(|a| a as f64 / NORMAL),
+            normal: self.normal,
         })
     }
     /// First blocking contact of the tick, preferring an obstacle over a floor.
@@ -222,17 +230,10 @@ impl Body {
     pub fn hit(self) -> Option<motion::Hit> {
         (self.obstacle_normal != [0; 3]).then(|| motion::Hit {
             body: self.obstacle,
-            normal: self.obstacle_normal.map(|a| a as f64 / NORMAL),
+            normal: self.obstacle_normal,
         })
     }
-    /// Authored radius and half height in metres, including rounded ends.
-    pub fn dimensions(self) -> (f64, f64) {
-        (
-            self.radius as f64 / SCALE,
-            (self.half_segment as f64 + self.radius as f64) / SCALE,
-        )
-    }
-    /// As `dimensions`, stored units: radius and half the straight part.
+    /// In stored units: radius and half the straight part.
     pub(crate) fn collider(&self) -> (i32, i32) {
         (self.radius, self.half_segment)
     }
@@ -241,6 +242,6 @@ impl Body {
     }
 }
 
-fn point(p: Position) -> DVec3 {
-    DVec3::new(p.x as f64, p.y as f64, p.z as f64)
+fn point(p: Position) -> Fine3 {
+    [p.x, p.y, p.z].map(|c| i64::from(c) << FINE_BITS)
 }

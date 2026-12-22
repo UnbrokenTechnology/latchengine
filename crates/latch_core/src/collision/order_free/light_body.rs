@@ -14,7 +14,7 @@
 //! the ground takes it, as in `PairState::momentum`.
 
 use super::body::Body;
-use super::fine::{along, fine, quotient, to_fixed, wide_dot, Fine3, FINE_BITS};
+use crate::fine::{along, fine, quotient, to_fixed, wide_dot, Fine3, FINE_BITS};
 use super::pair_push::{PairState, PUSH_BITS};
 use super::solver::PassState;
 use crate::collision::sphere_kernel::ContactModel;
@@ -353,7 +353,7 @@ fn solve_symmetric(h: [i128; 6], g: [i128; 3]) -> Fine3 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::fine::FINE;
+    use crate::fine::FINE;
     use super::*;
     use crate::fixed::unit;
 

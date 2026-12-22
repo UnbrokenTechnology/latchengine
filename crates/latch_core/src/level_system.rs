@@ -164,9 +164,8 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::level::geometry::Bounds;
+    use crate::level::geometry::{Bounds, UNIT_STEPS};
     use crate::units::UNITS_PER_METRE;
-    use glam::DVec3;
 
     #[test]
     fn a_static_tree_is_reused_and_only_intersecting_leaves_reach_the_solver() {
@@ -182,13 +181,13 @@ mod tests {
         tree.refresh(&w).unwrap();
         assert_eq!(tree.revisions.as_ptr(), nodes);
         let mut hits = Vec::new();
-        let area = |x| Bounds {
-            lo: DVec3::new(x * UNITS_PER_METRE as f64, 0., 0.),
-            hi: DVec3::new(x * UNITS_PER_METRE as f64, 0., 0.),
+        let area = |x: i64| {
+            let place = [x * i64::from(UNITS_PER_METRE) * UNIT_STEPS, 0, 0];
+            Bounds { lo: place, hi: place }
         };
-        tree.index.visit(area(1001.), |b| hits.push(b.id()));
+        tree.index.visit(area(1001), |b| hits.push(b.id()));
         assert!(hits.is_empty());
-        tree.index.visit(area(1000.), |b| hits.push(b.id()));
+        tree.index.visit(area(1000), |b| hits.push(b.id()));
         assert_eq!(hits, [500]);
     }
 }
