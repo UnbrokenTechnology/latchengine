@@ -1,7 +1,7 @@
 # Hilbert Curve Sharding (an idea to try)
 
 > **Status: an idea to try. Not decided, not implemented.**
-> The current server-authority design is in `.github/instructions/networking.instructions.md` (fixed ~192 m cells, consistent hash ring). That design still applies. This page records an alternative Steven wants to try, so it is not lost. Do not build it until it has been benchmarked and agreed.
+> The current server-authority design is in `.github/instructions/networking.instructions.md` (fixed ~192 m cells, consistent hash ring). That design still applies. This page records an alternative Steven wants to try, so it is not lost. Do not build it until it has been benchmarked and agreed. Use 2 has been [measured](#measured-ranges-against-a-hash-ring); Use 1 has not.
 
 ## Source
 
@@ -106,6 +106,39 @@ Differences:
 | Server joins/leaves | Ring moves few keys | Ranges would be split or merged (not yet described) |
 
 What could stay as it is: fixed tick, rollback, the snapshot → transfer → resume hand-off, gossip membership, Raft leader, combat bubbles. The idea changes how cells are assigned to servers. It does not change how one transfer works.
+
+## Measured: ranges against a hash ring
+
+`cargo run --release -p latch_net --example partition_bench -- run` (Dec 2026, [#27](https://github.com/UnbrokenTechnology/latchengine/issues/27)). A world of 3 x 3 km; four fifths of its bodies walk to one place (10 to 12.5 m/s), stand there one to the square metre for 48 s, and go home. Hand-overs and copies are counted, not estimated: `check` runs the same crowd through the real `BorderExchange`; every tick compared agrees.
+
+**Models, not engine code:** the ring (128 points per server), the ring that sheds (a server above 125% of the mean passes cells to the next one with room), the two Hilbert rules, and the crowd, whose bodies do not collide. Neighbours: two adjacent servers compare loads, as described above. Totals: each border also knows the load of the whole curve; cells still move between adjacent servers only. At most 5% of the mean load, or one cell, crosses a border per tick.
+
+One million bodies, margin 12.2 m (bodies of 0.8 m and equal mass), medians of three seeds. "Stay" is while the crowd stands. Late start: nothing moves while the crowd gathers, then ticks until the heaviest server is at most 1.25 times the mean.
+
+| Servers | Cells | Rule | Copies per tick, whole run | Copies per tick, stay | Heaviest / mean, stay | Late start: ticks |
+|---|---|---|---|---|---|---|
+| 16 | 192 m | ring | 242,000 | 243,000 | 2.80 | never |
+| | | ring that sheds | 250,000 | 261,000 | 1.25 | 8 |
+| | | Hilbert, neighbours | 104,000 | 163,000 | 1.46 | never |
+| | | Hilbert, totals | 102,000 | 166,000 | 1.32 | never |
+| 16 | 48 m | ring | 1,146,000 | 1,152,000 | 1.39 | never |
+| | | ring that sheds | 1,144,000 | 1,147,000 | 1.24 | 0 |
+| | | Hilbert, neighbours | 120,000 | 205,000 | 1.06 | 163 |
+| | | Hilbert, totals | 118,000 | 202,000 | 1.02 | 99 |
+| 64 | 48 m | ring | 1,236,000 | 1,242,000 | 2.01 | never |
+| | | ring that sheds | 1,236,000 | 1,244,000 | 1.25 | 119 |
+| | | Hilbert, neighbours | 249,000 | 403,000 | 1.59 | never |
+| | | Hilbert, totals | 248,000 | 411,000 | 1.13 | 139 |
+
+- With cells of the same size the ranges copied less than the ring that sheds in every run: 10,000, 100,000 and a million bodies, 4, 16 and 64 servers, cells of 192, 48 and 24 m. Against the plain ring one seed at 100,000 bodies and 192 m cells went the other way while the crowd stood (up to 8% more).
+- Small cells balance better. They cost the ring almost five times the copies here and the ranges about a fifth more.
+- A cell cannot be split. Where one cell of the crowd holds more than a server's share (192 m cells on 64 servers, or a small crowd that fits in a few cells), no rule balances it.
+- With 192 m cells on 16 servers the ring that sheds balances best: it can hand a cell to any server, a range only to its neighbour.
+- Neighbours alone (question 7) leave a slope of loads across 64 servers. A larger limit per tick did not help; smaller cells did. Totals mend it.
+- With 48 m cells, totals that follow the crowd all the time had nothing to catch up. After a late start the ring that sheds is usually quicker, because any server can pass cells to any other.
+- Cells do go back and forth where the cells are too big to balance: at worst 28% of cell moves were undone within a second (totals, 100,000 bodies, 64 servers, 192 m). At a million bodies and 48 m cells it was under 4%.
+
+Not measured: time per tick, network delay, bodies that collide, servers that join or leave.
 
 ## Open questions
 

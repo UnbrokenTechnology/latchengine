@@ -88,7 +88,7 @@ Idea, not built: "sub-tick processing for graph coloring" at borders for cross-e
 | How to store the 16 past states: a full snapshot per tick, copies of only the pages written, or deltas | **Built**, measured: copies of the columns written, into reused buffers; columns not written are shared. Per page and without a copy are **ideas** | [rollback.md](rollback.md#what-it-costs) |
 | A server knows from the tick clock that it is falling behind and sheds load to nearby servers (P2 replies) | **Idea** | – |
 | Servers join and leave like pods; work moves to new ones (P2) | **Idea**; gossip, Raft and the hash ring are in the networking doc, load-driven moves are not | [#27](https://github.com/UnbrokenTechnology/latchengine/issues/27) |
-| Assign servers contiguous Hilbert-curve ranges sized by entity count | **Idea** | [hilbert-curve-sharding.md](hilbert-curve-sharding.md), [#18](https://github.com/UnbrokenTechnology/latchengine/issues/18) |
+| Assign servers contiguous Hilbert-curve ranges sized by entity count | **Idea**, measured against a hash ring | [hilbert-curve-sharding.md](hilbert-curve-sharding.md), [#18](https://github.com/UnbrokenTechnology/latchengine/issues/18) |
 | Background work queue: about 1.5 ms per frame for pathfinding, streaming and AI; jobs yield with resume tokens; deterministic jobs run on snapshots and commit at the next tick | **Idea** from the first plan ("11.3 Work Queue"); only the budget survived, in the defaults table | – |
 | Optional state-hash challenges between nodes; per-session tokens | **Idea** from the first plan ("11.4") | – |
 
