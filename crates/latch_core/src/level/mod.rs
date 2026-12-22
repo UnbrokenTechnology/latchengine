@@ -10,7 +10,7 @@ use crate::{
     units::{UnitError, UNITS_PER_METRE},
     Position,
 };
-use glam::{DQuat, DVec3, EulerRot};
+use glam::{DQuat, DVec3};
 
 const SCALE: f64 = UNITS_PER_METRE as f64;
 const SPHERE: i16 = 0;
@@ -81,12 +81,11 @@ impl LevelBox {
         if ![x, y, z].iter().all(|a| a.is_finite()) {
             return Err(LevelError::Setting);
         }
-        let q = DQuat::from_euler(
-            EulerRot::ZYX,
-            z.to_radians(),
-            y.to_radians(),
-            x.to_radians(),
-        );
+        let half = |degrees: f64| crate::math::sin_cos_degrees(degrees / 2.);
+        let ((sx, cx), (sy, cy), (sz, cz)) = (half(x), half(y), half(z));
+        let q = DQuat::from_xyzw(0., 0., sz, cz)
+            * DQuat::from_xyzw(0., sy, 0., cy)
+            * DQuat::from_xyzw(sx, 0., 0., cx);
         self.rotation = q.to_array().map(|a| (a * NORMAL).round() as i32);
         Ok(self)
     }
@@ -172,7 +171,8 @@ impl Body {
     }
     /// Signed acceleration along Y in metres per second squared. Zero disables it.
     pub fn with_gravity(mut self, acceleration: f64) -> Result<Self, LevelError> {
-        let units = acceleration * SCALE * crate::time::TICK_DURATION.as_secs_f64().powi(2);
+        let tick = crate::time::TICK_DURATION.as_secs_f64();
+        let units = acceleration * SCALE * (tick * tick);
         if !(i32::MIN as f64..=i32::MAX as f64).contains(&units) {
             return Err(LevelError::Setting);
         }
@@ -194,7 +194,7 @@ impl Body {
             return Err(LevelError::Setting);
         }
         self.rest = 0;
-        self.slope = (degrees.to_radians().cos() * NORMAL).round().max(1.) as i32;
+        self.slope = (crate::math::sin_cos_degrees(degrees).1 * NORMAL).round().max(1.) as i32;
         Ok(self)
     }
     /// May the character stand, turn, sleep or take off here?

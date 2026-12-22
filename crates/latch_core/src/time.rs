@@ -14,8 +14,8 @@ pub const TICK_DURATION: Duration = Duration::from_millis(TICK_MS);
 /// Exactly 62.5. For reporting and presentation only.
 pub const TICK_RATE_HZ: f64 = 1_000.0 / TICK_MS as f64;
 /// Nearest f32 to 0.016 s, so not exact. Only for f32 code outside the
-/// simulation clock (presentation and the older examples until fixed-point
-/// simulation math lands, issue #36). The clock itself counts integer nanoseconds.
+/// simulation clock (shaders and the older examples). The clock itself counts
+/// integer nanoseconds.
 pub const TICK_DURATION_SECS: f32 = TICK_DURATION.as_secs_f32();
 pub const MAX_TICKS_PER_FRAME: u32 = 4;
 
@@ -133,12 +133,16 @@ impl Default for SimulationTime {
     }
 }
 
-/// Input event for a single tick
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// [`TickInput::mouse_x`] and `mouse_y` at the edge of the window.
+pub const MOUSE_EDGE: i32 = 1 << 16;
+
+/// Input event for a single tick. The mouse is measured from the middle of
+/// the window, in whole steps of 1 / [`MOUSE_EDGE`] of the way to its edge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TickInput {
     pub tick: u64,
-    pub mouse_x: f32,
-    pub mouse_y: f32,
+    pub mouse_x: i32,
+    pub mouse_y: i32,
     pub mouse_pressed: bool,
 }
 

@@ -35,7 +35,7 @@ pub fn measure_penetration<G: GrainComponents>(
                         continue;
                     }
                     let pj = positions[j as usize];
-                    let dist_sq: f64 = (0..3).map(|a| (f64::from(pi[a]) - f64::from(pj[a])).powi(2)).sum();
+                    let dist_sq: f64 = (0..3).map(|a| f64::from(pi[a]) - f64::from(pj[a])).map(|d| d * d).sum();
                     let overlap = d - dist_sq.sqrt();
                     if overlap > 0.0 {
                         report.overlapping_pairs += 1;

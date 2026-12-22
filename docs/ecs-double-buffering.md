@@ -187,7 +187,6 @@ Double-buffering is the sweet spot: deterministic + fast + reasonably simple.
 Verified with PoC 2 (moving triangles):
 - ✅ 5,000,000 entities @ 60 FPS
 - ✅ Parallel physics updates
-- ✅ Deterministic replays (1000 frames recorded/replayed identically)
 - ✅ RAM usage: ~480 MB (doubled component data is negligible)
 
 ## Future Optimizations

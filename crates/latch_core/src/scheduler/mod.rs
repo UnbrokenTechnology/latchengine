@@ -62,6 +62,7 @@ pub use chunk::Chunk;
 pub use entity_batch::EntityBatch;
 pub use entity_record::EntityRecord;
 pub use history::{History, ROLLBACK_TICKS};
+pub(crate) use key::mix;
 pub use key::{Key, KEY_COMPONENT_ID};
 pub use neighbours::{Neighbours, Proposal};
 pub use relation_owner::relation_owner;

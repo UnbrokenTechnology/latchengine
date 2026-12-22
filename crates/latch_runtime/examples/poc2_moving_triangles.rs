@@ -14,7 +14,9 @@
 use latch_core::define_component;
 use latch_core::ecs::{ComponentId, SystemDescriptor, SystemHandle, World};
 use latch_core::spawn;
-use latch_core::time::{InputRecorder, SimulationTime, TickInput, TICK_DURATION_SECS};
+use latch_core::time::{
+    InputRecorder, SimulationTime, TickInput, MOUSE_EDGE, TICK_DURATION_SECS,
+};
 use latch_metrics::{FrameTimer, SystemProfiler};
 
 use winit::{
@@ -771,7 +773,7 @@ struct App {
     physics: PhysicsSystem,
     time: SimulationTime,
     recorder: InputRecorder,
-    mouse_pos: (f32, f32),
+    mouse_pos: (i32, i32),
     mouse_pressed: bool,
     mode: Mode,
     frame_timer: FrameTimer,
@@ -840,7 +842,7 @@ impl App {
             physics,
             time: SimulationTime::new(),
             recorder,
-            mouse_pos: (0.0, 0.0),
+            mouse_pos: (0, 0),
             mouse_pressed: false,
             mode: Mode::Recording,
             frame_timer: FrameTimer::new(60),
@@ -1062,8 +1064,9 @@ impl ApplicationHandler for App {
                 if let Some(window) = &self.window {
                     let size = window.inner_size();
                     // Convert to NDC (-1 to 1)
-                    self.mouse_pos.0 = (position.x as f32 / size.width as f32) * 2.0 - 1.0;
-                    self.mouse_pos.1 = -((position.y as f32 / size.height as f32) * 2.0 - 1.0);
+                    let steps = |share: f64| ((share * 2.0 - 1.0) * f64::from(MOUSE_EDGE)) as i32;
+                    self.mouse_pos.0 = steps(position.x / f64::from(size.width));
+                    self.mouse_pos.1 = -steps(position.y / f64::from(size.height));
                 }
             }
             _ => {}
