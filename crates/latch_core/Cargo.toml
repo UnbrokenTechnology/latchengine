@@ -21,6 +21,8 @@ rayon = { workspace = true }
 [features]
 default = ["metrics"]  # Enable metrics by default in dev
 metrics = ["latch_metrics/metrics"]  # Forward to latch_metrics
+# Step-by-step timing of the order-free tick for examples/physics_bench (docs/perf).
+tick_profile = []
 
 [dev-dependencies]
 rayon = { workspace = true }
