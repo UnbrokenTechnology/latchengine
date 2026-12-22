@@ -94,6 +94,19 @@ const OUTSIDE_THE_STEP: &[Allowed] = &[
     ),
 ];
 
+/// EXPERIMENT (docs/float-inside.md): floats inside the default solver's
+/// sweeps. The kernel itself (`collision/float_kernel.rs`) is written over
+/// the trait `Real` and names no float; these are the two float types
+/// behind it and the scratch they are kept in. What they read and write is
+/// whole numbers.
+const FLOAT_INSIDE: &[Allowed] = &[
+    (
+        "latch_core/src/collision/real.rs",
+        &["HALF", "ONE", "ZERO", "float_mode_is_standard", "is_plain", "top"],
+    ),
+    ("latch_core/src/collision/region_buffer.rs", &["RegionBuffer"]),
+];
+
 /// What hands out such floats. A step that calls one has a float in it.
 const REPORTS: &[&str] = &["corners", "dimensions", "interpolation_alpha", "report"];
 
@@ -277,7 +290,7 @@ fn simulation_code_keeps_to_whole_numbers() {
         })
         .collect();
     let mut wrong = Vec::new();
-    let listed: BTreeMap<_, _> = [AUTHORING, OUTSIDE_THE_STEP].concat().into_iter().collect();
+    let listed: BTreeMap<_, _> = [AUTHORING, OUTSIDE_THE_STEP, FLOAT_INSIDE].concat().into_iter().collect();
     for (name, found) in &found {
         for line in &found.not_exact {
             wrong.push(format!("{name}: differs between platforms: {line}"));
