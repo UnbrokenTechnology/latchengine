@@ -8,6 +8,9 @@ use crate::{
     Body, Game, Key, Position, Velocity,
 };
 
+mod walker;
+pub use walker::{flat_motor, Walker, WalkerError};
+
 /// World-space strength in each horizontal direction. Jump is independent
 /// of movement. Both goals can be issued by any source.
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]

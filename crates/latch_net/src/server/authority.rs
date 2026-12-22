@@ -2,9 +2,9 @@
 
 use crate::intents::Sources;
 use crate::seat::Inlet;
+use crate::transport::{InputPacket, ServerEnd, StatePacket, TickEvents};
 use latch_core::scheduler::{SimError, Simulation};
 use latch_core::Game;
-use latch_net::transport::{InputPacket, ServerEnd, StatePacket, TickEvents};
 
 /// How far ahead of the next tick an input may be stamped: 64 ticks, about
 /// one second. A client cannot fill the server's memory with the future.
@@ -17,7 +17,7 @@ type Observer = Box<dyn FnMut(u64, &Simulation) + Send>;
 /// [`step`](Self::step) is one server tick: take the inputs that have
 /// arrived, run the tick, send the state. A late input goes through the
 /// game's rollback (`docs/rollback.md`). It has no clock and never waits;
-/// [`Server`](crate::server::Server) steps it in real time on its own thread.
+/// [`Server`](super::Server) steps it in real time on its own thread.
 pub struct Authority {
     pub game: Game,
     pub sources: Sources,

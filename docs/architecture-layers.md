@@ -6,11 +6,11 @@
 game or demo → runtime (desktop client, local bindings, Room)
                      → audio (device and mixer)
                      → render (read-only view) → core
-                     → services (sources, wire format, server) → net (transport) → core
-headless game        → services → net, core (clock, tick inputs, ECS, schedule, character, level)
+                     → net (sources, wire format, server, transport) → core
+headless game        → net, core (clock, tick inputs, ECS, schedule, character, level)
 ```
 
-Higher layers can use lower public parts directly. Render and services are peers. Neither owns the clock. Core can depend on foundational math, storage, metrics and environment support. No platform, renderer or runtime dependencies in the simulation or intent path. Camera orbit is local. A client resolves movement to world space before transmission.
+Higher layers can use lower public parts directly. Render and net are peers. Neither owns the simulation clock. Services holds only interfaces to external services (achievements, saves); no other crate needs it yet. Core can depend on foundational math, storage, metrics and environment support. No platform, renderer or runtime dependencies in the simulation or intent path. Camera orbit is local. A client resolves movement to world space before transmission.
 
 ## The boundary
 
@@ -20,7 +20,7 @@ A **queue of commands** fits several ordered casts in a tick. It also needs orde
 
 Sources read the same pre-tick state. One source owns each (actor, intent type). Possession replaces it at the next boundary, including scheduled changes during catch-up. Scheduled changes apply after immediate ones. The last assignment for that tick wins. Unassigned walkers start idle. Release, timeline gaps and missing packets mean neutral, never repeat last tick. An explicit queued component overrides the source for that tick. Record resolved values, including neutral and overrides. Replay after restore uses those values without sampling devices or AI again. AI callbacks must be pure functions of actor, tick, immutable configuration and simulation state. Put evolving memory in the simulation. Prediction may recompute deterministic AI from corrected state. Live source assignments are host policy outside the core snapshot.
 
-Jump requests takeoff once. A separate sustain goal asks for continued ascent. A short tap requests only takeoff. Sustain alone cannot trigger another jump. Core owns the three-byte goal and [character motor](../crates/latch_core/src/character.rs). Services implements the source and wire traits. The motor reads the last completed contact, applies acceleration and consumes at most one request. JumpState stores grace, buffer, takeoff latch and air jumps used in the actor snapshot and hash. The level pass sweeps the resulting velocity and resolves gravity and support. The optional return rule precedes both. No source implements physics.
+Jump requests takeoff once. A separate sustain goal asks for continued ascent. A short tap requests only takeoff. Sustain alone cannot trigger another jump. Core owns the three-byte goal and [character motor](../crates/latch_core/src/character.rs). Net implements the source and wire traits. The motor reads the last completed contact, applies acceleration and consumes at most one request. JumpState stores grace, buffer, takeoff latch and air jumps used in the actor snapshot and hash. The level pass sweeps the resulting velocity and resolves gravity and support. The optional return rule precedes both. No source implements physics.
 
 ## Facts and responses
 

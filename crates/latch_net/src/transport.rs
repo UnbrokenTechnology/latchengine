@@ -2,7 +2,7 @@
 //!
 //! A client sends the goals of its local players, each stamped with a tick;
 //! the server sends the state after each tick. Game code sees neither:
-//! `latch_services::server` holds one end and `latch_runtime::Player` the
+//! [`server`](crate::server) holds one end and `latch_runtime::Player` the
 //! other. [`in_process`](crate::in_process) joins them inside one program. A
 //! transport over a socket implements the same two traits.
 //!

@@ -1,7 +1,7 @@
 //! Two authoritative servers on their own threads and clocks, each with its
 //! own client, share the default game.
 
-use latch_core::character::CharacterSettings;
+use latch_core::character::{CharacterSettings, Locomotion};
 use latch_core::ecs::EntityBuilder;
 use latch_core::scheduler::{Schedule, Simulation, System, View, ROLLBACK_TICKS};
 use latch_core::{game::movement, Game, Key, LevelBox, Position, Velocity};
@@ -11,10 +11,8 @@ use latch_net::in_process::{self, peers, ClientSide};
 use latch_net::territory::Territory;
 use latch_net::transport::ClientEnd;
 use latch_net::NodeId;
-use latch_services::authority::Authority;
-use latch_services::character::Locomotion;
-use latch_services::intents::{Intent, Remote, Sources};
-use latch_services::server::Server;
+use latch_net::intents::{Intent, Remote, Sources};
+use latch_net::server::{Authority, Server};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

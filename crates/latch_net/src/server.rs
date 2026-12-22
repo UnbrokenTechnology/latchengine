@@ -1,12 +1,14 @@
 //! An authoritative game on its own thread and its own clock.
 
-use crate::authority::Authority;
 use latch_core::scheduler::{SimError, ROLLBACK_TICKS};
 use latch_core::time::{tick_at, tick_start_ms};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread::{Builder, JoinHandle};
 use std::time::{Duration, Instant};
+
+mod authority;
+pub use authority::{Authority, INPUT_AHEAD_TICKS};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServerError {

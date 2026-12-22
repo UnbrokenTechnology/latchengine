@@ -1,14 +1,6 @@
-//! The standard locomotion vocabulary and a replaceable flat motor.
-use crate::intents::{Intent, WireIntent};
-use latch_core::{ecs::EntityBuilder, scheduler::System, units::UnitError, Position, Velocity};
-
-pub use latch_core::character::{Jump, Locomotion};
-impl Intent for Locomotion {}
-impl WireIntent for Locomotion {
-    fn decode(bytes: &[u8]) -> Option<Self> {
-        Locomotion::decode(bytes)
-    }
-}
+//! A replaceable flat motor for the standard locomotion goal.
+use super::Locomotion;
+use crate::{ecs::EntityBuilder, scheduler::System, units::UnitError, Position, Velocity};
 
 /// Per-character settings converted to simulation units once.
 #[derive(Clone, Copy, Debug)]
@@ -17,7 +9,7 @@ pub struct Walker {
     speed: i32,
     radius: i32,
 }
-latch_core::define_component!(Walker { speed, radius }, "latch.Walker");
+crate::define_component!(Walker { speed, radius }, "latch.Walker");
 impl Default for Walker {
     fn default() -> Self {
         Self::new(2.5, 0.32).expect("valid walker defaults")

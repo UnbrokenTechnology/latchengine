@@ -16,16 +16,16 @@ pub use controls::{Binding, Controls};
 pub use devices::Devices;
 pub use gilrs::Button;
 pub use latch_core::{
-    character::CharacterSettings, game::Axis, Game, Key, LevelBox, Position, Velocity,
+    character::{flat_motor, CharacterSettings, Jump, Locomotion, Walker},
+    game::Axis,
+    Game, Key, LevelBox, Position, Velocity,
+};
+pub use latch_net::{
+    intents::{ai, Intent, Recording, Remote, Source, Sources, Timeline, WireIntent},
+    server::{Authority, Finished, Server, ServerError},
 };
 pub use latch_render::camera::{Camera, Lighting};
 pub use latch_render::scene::{Figure, Joint, Scene, Shape, Side};
-pub use latch_services::{
-    authority::Authority,
-    character::{flat_motor, Jump, Locomotion, Walker},
-    intents::{ai, Intent, Recording, Remote, Source, Sources, Timeline, WireIntent},
-    server::{Finished, Server, ServerError},
-};
 pub use player::Player;
 pub use room::Room;
 pub use winit::keyboard::KeyCode;

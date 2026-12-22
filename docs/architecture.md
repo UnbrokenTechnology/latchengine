@@ -26,7 +26,7 @@ These are logical responsibilities. The arrows below do not prescribe Rust depen
              ↓
 ┌────────────────────────────────────────┐
 │  Services Layer                        │
-│  (Save, Settings, Input, Telemetry)    │
+│  (Achievements, Save, Settings)        │
 └────────────┬───────────────────────────┘
              │
              ↓
@@ -39,6 +39,7 @@ These are logical responsibilities. The arrows below do not prescribe Rust depen
 
 ┌────────────────────────────────────────┐
 │  Network Authority Layer               │
+│  - Authoritative server, input sources │
 │  - Cell assignment                     │
 │  - Gossip/Raft                         │
 │  - Client-server sync                  │
@@ -87,11 +88,11 @@ Temporary high-frequency simulation regions spawned during combat. Merge back af
 |-------|---------|
 | `latch_core` | ECS, jobs, time, deterministic math |
 | `latch_render` | Rendering backends and abstraction |
-| `latch_net` | Transport between server and client; authority, cells, gossip |
+| `latch_net` | The authoritative server, input sources and seats, transport between server and client; authority, cells, gossip |
 | `latch_script` | QuickJS/WASM runtime, FFI layer |
 | `latch_asset` | Asset pipeline, loaders |
 | `latch_audio` | Audio playback, mixing |
-| `latch_services` | Input sources, the authoritative server, platform abstraction (saves, etc) |
+| `latch_services` | Interfaces to external services, one API for every platform (achievements, saves, settings); placeholders today |
 | `latch_runtime` | Minimal game player binary |
 | `latch_editor` | Editor GUI application |
 

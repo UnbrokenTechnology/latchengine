@@ -1,15 +1,20 @@
 //! Latch Network Layer
 //!
-//! The connection between a server and its clients, and between the servers
-//! of one world: cells, their owners, hand-over and border copies
-//! (`docs/border-exchange.md`). Finding and replacing servers is a stub.
+//! The authoritative server that every game runs, its input sources and
+//! seats, and its connection to clients (`docs/embedded-server.md`); and
+//! the connection between the servers of one world: cells, their owners,
+//! hand-over and border copies (`docs/border-exchange.md`). Finding and
+//! replacing servers is a stub.
 
 pub mod authority;
 pub mod cell;
 pub mod discovery;
 pub mod exchange;
 pub mod in_process;
+pub mod intents;
 pub mod placed;
+pub mod seat;
+pub mod server;
 pub mod territory;
 pub mod transport;
 

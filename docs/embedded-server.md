@@ -17,8 +17,8 @@ let end = server.stop()?; // joins the thread, returns the game
 
 | Part | Crate | Job |
 |---|---|---|
-| `Authority` | `latch_services` | The `Game`, its `Sources` and the connection. One `step`: take the inputs that arrived, run the tick, send the state. No clock, no thread |
-| `Server` | `latch_services` | Steps an `Authority` on its own thread: the tick due is `time::tick_at(ms since start)` |
+| `Authority` | `latch_net::server` | The `Game`, its `Sources` and the connection. One `step`: take the inputs that arrived, run the tick, send the state. No clock, no thread |
+| `Server` | `latch_net::server` | Steps an `Authority` on its own thread: the tick due is `time::tick_at(ms since start)` |
 | `ServerEnd`, `ClientEnd` | `latch_net::transport` | The connection, two small traits. `in_process::pair()` is the only implementation |
 | `Player` | `latch_runtime` | Devices, scene, sound and a `View`. It holds no `Game` |
 | `StateFrame`, `View` | `latch_core::scheduler` | The state of one tick boundary, immutable; and a client's copy of it, which has no systems and never ticks |
@@ -71,7 +71,7 @@ Known ways to make it cheaper, not built: the picture could read a `StateFrame` 
 
 ## Proof
 
-- `crates/latch_services/tests/server.rs`: inputs 0 to 16 ticks late (six seeds) give the hash of inputs on time at every tick; 17 late is refused and changes nothing; over a running server the client's state equals the server's at every tick it acknowledges; quick, stalled and slow clients side by side leave the tick rate alone; stop, drop, error and panic.
+- `crates/latch_net/tests/server.rs`: inputs 0 to 16 ticks late (six seeds) give the hash of inputs on time at every tick; 17 late is refused and changes nothing; over a running server the client's state equals the server's at every tick it acknowledges; quick, stalled and slow clients side by side leave the tick rate alone; stop, drop, error and panic.
 - `crates/latch_runtime/tests/embedded_server.rs`: keys go in at a `Player`, through a transport that delays each packet; same game, no sound twice; same game as `Client::advance`; a window at 8 Hz.
 - `crates/latch_core/tests/view.rs`: a `View` against a game that spawns and despawns every tick, with frames lost and ticks run again.
 - `latch --verify`: a real window on the server thread shows the 1,000 tick hashes of the headless run.

@@ -6,6 +6,7 @@
 //! releases and recorders set between ticks are applied again at the same
 //! tick boundary.
 use latch_core::{
+    character::Locomotion,
     ecs::{Component, ComponentId, Entity},
     scheduler::{SimError, Simulation, TickInputs, ROLLBACK_TICKS},
     Game, Key,
@@ -113,6 +114,14 @@ impl<T: Intent> Source<T> for Recording<T> {
 pub trait WireIntent: Intent {
     fn decode(bytes: &[u8]) -> Option<Self>;
 }
+
+impl Intent for Locomotion {}
+impl WireIntent for Locomotion {
+    fn decode(bytes: &[u8]) -> Option<Self> {
+        Locomotion::decode(bytes)
+    }
+}
+
 /// Intents of another machine, each stamped with its tick. A packet may
 /// come after its tick has run: the game then runs again from that tick,
 /// as long as the tick is one of the last 16. An older one changes nothing.
