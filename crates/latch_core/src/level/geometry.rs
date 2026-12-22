@@ -56,6 +56,8 @@ pub struct Solid {
     pub(super) axes: [[i64; 3]; 3],
     /// The world's x, y and z axes in the box.
     local: [[i64; 3]; 3],
+    /// Not turned at all: its own axes are the world's.
+    upright: bool,
     pub(super) half: Fine3,
 }
 
@@ -113,6 +115,7 @@ impl Solid {
             center,
             axes,
             local,
+            upright: axes == [[AXIS, 0, 0], UP, [0, 0, AXIS]],
             half,
         }
     }
@@ -120,11 +123,11 @@ impl Solid {
     /// The world's `v` along the box's own axes.
     #[inline]
     fn to_local(&self, v: [i64; 3]) -> [i64; 3] {
-        turned(&self.local, v)
+        if self.upright { v } else { turned(&self.local, v) }
     }
     #[inline]
     fn to_world(&self, v: [i64; 3]) -> [i64; 3] {
-        turned(&self.axes, v)
+        if self.upright { v } else { turned(&self.axes, v) }
     }
 
     /// Most upward face containing this surface point, including incident
@@ -241,6 +244,14 @@ impl Solid {
         let p = self.to_local(sub(position, self.center));
         let up = self.local[1];
         let delta = closest(p, up, segment, self.half);
+        // Off a face, not an edge or corner, there is nothing to work out.
+        if let Some(k) = (0..3).find(|&k| delta[k] != 0 && delta[(k + 1) % 3] == 0 && delta[(k + 2) % 3] == 0) {
+            let far = delta[k].abs();
+            if far > 1 {
+                let normal = self.axes[k].map(|c| c * delta[k].signum());
+                return Contact { id: self.id, gap: far - radius, normal };
+            }
+        }
         let far = length(delta);
         if far > 1 {
             let n = delta.map(|c| ((i128::from(c) << AXIS_BITS) / i128::from(far)) as i64);
