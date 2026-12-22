@@ -15,6 +15,7 @@
 
 use super::active::{Active, Tuning};
 use super::body::Body;
+use super::cell_order::sort_by_cell;
 use super::gather::{gather_bodies, gather_links};
 use super::light_body::Press;
 use super::link_groups::LinkGroups;
@@ -52,12 +53,14 @@ pub struct TickProfile {
     pub still: bool,
     /// Copy every sphere out of the world into a `Body`.
     pub gather_ns: u64,
+    /// Put the bodies in cell order.
+    pub order_ns: u64,
     /// Copy the links, group them, free motion of the groups.
     pub links_ns: u64,
     /// The "is anything awake" scan before the pair search, and choosing
     /// and copying the bodies that are solved (see `active`).
     pub still_scan_ns: u64,
-    /// Pair search: path boxes, grid entries, sort, pair tests, lists.
+    /// Pair search: path boxes, grids, pair tests, lists.
     pub pairs_ns: u64,
     /// The whole solve as the engine runs it.
     pub solve_ns: u64,
@@ -84,6 +87,7 @@ impl TickProfile {
     /// The steps the engine runs (without the extra solves of `split`).
     pub fn total_ns(&self) -> u64 {
         self.gather_ns
+            + self.order_ns
             + self.links_ns
             + self.still_scan_ns
             + self.pairs_ns
@@ -122,18 +126,21 @@ pub fn profiled_tick<G: GrainComponents>(
     let mut profile = TickProfile::default();
     let mut clock = Instant::now();
 
-    let TickMemory { bodies, archetypes, solve: buffers, solved, slot_of_row, .. } = &mut memory.0;
+    let TickMemory { bodies, archetypes, solve: buffers, solved, .. } = &mut memory.0;
     bodies.clear();
     archetypes.clear();
     gather_bodies::<G>(world, params, &[], bodies, archetypes)?;
     let owned = bodies.len();
     profile.gather_ns = lap(&mut clock);
 
-    let mut links = Vec::new();
-    gather_links(world, &mut links)?;
     if bodies.len() > u32::MAX as usize {
         return Err(ResolverError::TooManyRows { rows: bodies.len() });
     }
+    let place = sort_by_cell(bodies, owned);
+    profile.order_ns = lap(&mut clock);
+
+    let mut links = Vec::new();
+    gather_links(world, &mut links)?;
     let links = LinkGroups::build(links, bodies, params)?;
     profile.links_ns = lap(&mut clock);
 
@@ -235,9 +242,7 @@ pub fn profiled_tick<G: GrainComponents>(
             continue;
         };
         let rows = storage.entity_count();
-        slot_of_row.clear();
-        slot_of_row.extend(first as u32..(first + rows) as u32);
-        write_back::<G>(storage, solved, slot_of_row, config.writeback_tile_rows)?;
+        write_back::<G>(storage, solved, &place[first..first + rows], config.writeback_tile_rows)?;
     }
     profile.write_back_ns = lap(&mut clock);
 
@@ -246,7 +251,7 @@ pub fn profiled_tick<G: GrainComponents>(
     profile.still = still;
     clock = Instant::now();
     drop(active);
-    drop((kept, links));
+    drop((kept, links, place));
     memory.0.end_tick();
     profile.drop_ns = lap(&mut clock);
     Ok((stats, profile))

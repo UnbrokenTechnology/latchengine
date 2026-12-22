@@ -2,6 +2,7 @@
 
 use super::body::Body;
 use super::link_groups::LinkGroups;
+use super::pair_grid::{overlapping_pairs, CoarseBox};
 use crate::collision::capsule_distance::segment_distance_sq;
 use crate::fixed::{from_units, offset, ONE};
 use rayon::prelude::*;
@@ -121,66 +122,27 @@ impl PathBox {
         }
     }
 
-    fn longest_side(&self) -> i64 {
-        (0..3).map(|a| self.hi[a] - self.lo[a]).max().unwrap_or(0)
+    fn overlaps(&self, other: &Self) -> bool {
+        (0..3).all(|a| self.lo[a] <= other.hi[a] && other.lo[a] <= self.hi[a])
     }
 }
 
-type Cell = [i32; 3];
-
-/// No body is entered in more than about this many grid cells along an axis.
-const MOST_CELLS: i64 = 64;
-
-/// Side of the grid's cells: twice the average body, so that most bodies are
-/// in few cells and most cells hold few bodies, whatever the mix of sizes.
-fn cell_size(bodies: &[Body], boxes: &[PathBox], margin: u32) -> i64 {
-    let total: i64 = bodies.iter().map(|b| i64::from(b.diameter) + i64::from(margin)).sum();
-    let average = total / bodies.len().max(1) as i64;
-    let longest = boxes.iter().map(PathBox::longest_side).max().unwrap_or(0);
-    (average * 2).max(longest / MOST_CELLS).max(1)
-}
-
-fn cell_of(point: [i64; 3], cell_size: i64) -> Cell {
-    point.map(|v| v.div_euclid(cell_size) as i32)
-}
-
-/// Every body is entered in each grid cell its path box overlaps; a pair is
-/// tested in the one cell holding the low corner of the two boxes' overlap.
-/// So each pair is found exactly once, big and fast bodies need no special
-/// case, and the grid cannot change which pairs are found.
+/// The grid only proposes pairs; which of them are related is decided here,
+/// from the two bodies alone. The exact boxes are part of that: rounding in
+/// `paths_come_close` could let in a pair whose boxes just miss each other.
 fn close_pairs(bodies: &[Body], links: &LinkGroups, margin: u32) -> Vec<(u32, u32)> {
-    let boxes: Vec<PathBox> = bodies.par_iter().map(|b| PathBox::new(b, margin)).collect();
-    let cell_size = cell_size(bodies, &boxes, margin);
-    let mut entries: Vec<(Cell, u32)> = boxes
-        .par_iter()
-        .enumerate()
-        .flat_map_iter(|(i, b)| {
-            let (lo, hi) = (cell_of(b.lo, cell_size), cell_of(b.hi, cell_size));
-            (lo[1]..=hi[1]).flat_map(move |y| {
-                (lo[2]..=hi[2]).flat_map(move |z| (lo[0]..=hi[0]).map(move |x| ([y, z, x], i as u32)))
-            })
-        })
-        .collect();
-    entries.par_sort_unstable();
-    entries
-        .par_chunk_by(|a, b| a.0 == b.0)
-        .flat_map_iter(|cell| {
-            let [y, z, x] = cell[0].0;
-            let here = [x, y, z];
-            let boxes = &boxes;
-            cell.iter().enumerate().flat_map(move |(k, &(_, i))| {
-                cell[k + 1..].iter().filter_map(move |&(_, j)| {
-                    let (a, b) = (&boxes[i as usize], &boxes[j as usize]);
-                    let lo = [0, 1, 2].map(|c| a.lo[c].max(b.lo[c]));
-                    if (0..3).any(|c| lo[c] > a.hi[c].min(b.hi[c])) || cell_of(lo, cell_size) != here {
-                        return None;
-                    }
-                    let (a, b) = (&bodies[i as usize], &bodies[j as usize]);
-                    (!(a.immovable && b.immovable) && paths_come_close(a, b, contact(a, b, margin)) && !links.joins(i, j)).then_some((i, j))
-                })
-            })
-        })
-        .collect()
+    let coarse = |b: &Body| {
+        let PathBox { lo, hi } = PathBox::new(b, margin);
+        CoarseBox::around(lo, hi)
+    };
+    let boxes: Vec<CoarseBox> = bodies.par_iter().with_min_len(1_024).map(coarse).collect();
+    overlapping_pairs(&boxes, |i, j| {
+        let (a, b) = (&bodies[i as usize], &bodies[j as usize]);
+        !(a.immovable && b.immovable)
+            && PathBox::new(a, margin).overlaps(&PathBox::new(b, margin))
+            && paths_come_close(a, b, contact(a, b, margin))
+            && !links.joins(i, j)
+    })
 }
 
 /// The two paths come within `contact` of each other. Always computed from
@@ -189,4 +151,62 @@ fn paths_come_close(a: &Body, b: &Body, contact: i64) -> bool {
     let (a, b) = if a.key <= b.key { (a, b) } else { (b, a) };
     let start = offset(a.motion.pos, b.motion.pos);
     segment_distance_sq(start, from_units(a.disp), from_units(b.disp)) <= contact * contact
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::collision::{BoxWalls, GrainMotion, SleepParams, SphereBody, SphereParams};
+
+    fn next(state: &mut u64, bound: i32) -> i32 {
+        *state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        ((*state >> 33) % bound as u64) as i32
+    }
+
+    /// Whatever the grid does, exactly the pairs of the definition are
+    /// related, and each entry names its counterpart.
+    #[test]
+    fn exactly_the_pairs_whose_paths_come_close_are_related() {
+        const MARGIN: u32 = 500;
+        let params = SphereParams {
+            diameter: 2_000,
+            walls: BoxWalls::OPEN,
+            gravity: [0, -50, 0],
+            contact_margin: MARGIN as i32,
+            linear_damping: crate::Fraction::new(0.9),
+            tangent_friction: crate::Fraction::new(0.2),
+            sleep: SleepParams::OFF,
+        };
+        let links = LinkGroups::default();
+        let mut seed = 11;
+        for (room, fastest) in [(16_000, 100), (16_000, 30_000), (60_000, 3_000), (2_000_000, 30_000)] {
+            let bodies: Vec<Body> = (0..600)
+                .map(|i| {
+                    let pos = [0; 3].map(|_: i32| next(&mut seed, room) - room / 2);
+                    let vel = [0; 3].map(|_: i32| (next(&mut seed, 2 * fastest) - fastest) as i16);
+                    let diameter = [2_000, 2_000, 700, 9_000][i % 4];
+                    let mass = if i % 9 == 0 { SphereBody::IMMOVABLE } else { 1 };
+                    Body::new(i as u64, GrainMotion { pos, vel, ..GrainMotion::default() }, SphereBody { diameter, mass }, false, &params)
+                })
+                .collect();
+            let relations = Relations::find(&bodies, &links, MARGIN);
+            for (i, a) in bodies.iter().enumerate() {
+                let mut found = relations.of(i).to_vec();
+                found.sort_unstable();
+                let related = |b: &Body| {
+                    !(a.immovable && b.immovable)
+                        && PathBox::new(a, MARGIN).overlaps(&PathBox::new(b, MARGIN))
+                        && paths_come_close(a, b, contact(a, b, MARGIN))
+                };
+                let expected: Vec<u32> = (0..bodies.len()).filter(|&j| j != i && related(&bodies[j])).map(|j| j as u32).collect();
+                assert_eq!(found, expected, "body {i}, room {room}, speed {fastest}");
+                for (k, &j) in relations.of(i).iter().enumerate() {
+                    let entry = relations.first(i) + k;
+                    let theirs = relations.mirror(entry);
+                    assert_eq!(relations.mirror(theirs), entry);
+                    assert_eq!(relations.of(j as usize)[theirs - relations.first(j as usize)], i as u32);
+                }
+            }
+        }
+    }
 }

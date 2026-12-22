@@ -325,11 +325,12 @@ fn profile(o: &Options) {
         tp::PRESS_BYTES,
         tp::GRAIN_MOTION_BYTES
     );
-    println!("PROFILE,scene,bodies,threads,order,iterations,reach,pairs,moving,still,total_ms,gather_ms,links_ms,still_scan_ms,pairs_ms,solve_ms,wake_ms,finish_ms,stats_ms,write_back_ms,drop_ms,solve_setup_ms,solve_estimate_ms,solve_first_last_ms,solve_middle_ms");
+    println!("PROFILE,scene,bodies,threads,order,iterations,reach,pairs,moving,still,total_ms,gather_ms,order_ms,links_ms,still_scan_ms,pairs_ms,solve_ms,wake_ms,finish_ms,stats_ms,write_back_ms,drop_ms,solve_setup_ms,solve_estimate_ms,solve_first_last_ms,solve_middle_ms");
     let pools: Vec<rayon::ThreadPool> = o.threads.iter().map(|&t| pool(t)).collect();
-    let fields: [fn(&TickProfile) -> u64; 15] = [
+    let fields: [fn(&TickProfile) -> u64; 16] = [
         TickProfile::total_ns,
         |p| p.gather_ns,
+        |p| p.order_ns,
         |p| p.links_ns,
         |p| p.still_scan_ns,
         |p| p.pairs_ns,

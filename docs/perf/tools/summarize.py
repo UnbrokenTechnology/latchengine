@@ -118,6 +118,7 @@ def print_curve(rows, machine, title, file_filter):
 
 STEPS = [
     ("gather_ms", "copy bodies out of the world"),
+    ("order_ms", "put bodies in cell order"),
     ("links_ms", "links: group, free motion"),
     ("still_scan_ms", "anything awake?"),
     ("pairs_ms", "pair search"),
@@ -150,7 +151,7 @@ def print_profile(rows, machine):
         total = float(r["total_ms"]) or 1e-9
         solve = float(r["solve_ms"]) or 1e-9
         split = sum(float(r[p[0]]) for p in PARTS) or 1e-9
-        cells = [f"{100 * float(r[s[0]]) / total:.1f}%" for s in STEPS]
+        cells = [f"{100 * float(r.get(s[0], 0)) / total:.1f}%" for s in STEPS]
         # The parts were timed in separate runs: scale them to the solve's share.
         cells += [f"{100 * float(r[p[0]]) / split * solve / total:.1f}%" for p in PARTS]
         print(f"| {r['scene']} | {num(r['bodies'])} | {r['threads']} | {ms(r['total_ms'])} | " + " | ".join(cells) + " |")

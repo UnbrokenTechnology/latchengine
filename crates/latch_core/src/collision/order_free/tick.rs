@@ -2,6 +2,7 @@
 
 use super::active::{Active, Tuning};
 use super::body::Body;
+use super::cell_order::sort_by_cell;
 use super::gather::{gather_bodies, gather_links};
 use super::link_groups::LinkGroups;
 use super::memory::{SolveMemory, TickMemory};
@@ -30,7 +31,7 @@ impl OrderFreeTick<'_> {
     /// dropped. `memory` only spares the allocations: whatever it holds,
     /// the results are the same.
     pub fn run<G: GrainComponents>(&self, world: &mut World, copies: Option<&World>, memory: &mut TickMemory) -> Result<ResolverStats, ResolverError> {
-        let TickMemory { bodies, archetypes, solve, solved, slot_of_row, .. } = memory;
+        let TickMemory { bodies, archetypes, solve, solved, .. } = memory;
         bodies.clear();
         archetypes.clear();
         gather_bodies::<G>(world, self.params, self.wake_boxes, bodies, archetypes)?;
@@ -45,15 +46,14 @@ impl OrderFreeTick<'_> {
         if bodies.len() > u32::MAX as usize {
             return Err(ResolverError::TooManyRows { rows: bodies.len() });
         }
+        let place = sort_by_cell(bodies, owned);
         let links = LinkGroups::build(links, bodies, self.params)?;
         let mut stats = solve_bodies(bodies, links, owned, self.params, self.config, solve, solved);
         stats.halo_grains = bodies.len() - owned;
         for &(archetype, first) in &archetypes[..own_archetypes] {
             let Some(storage) = world.storage_mut(archetype) else { continue };
             let rows = storage.entity_count();
-            slot_of_row.clear();
-            slot_of_row.extend(first as u32..(first + rows) as u32);
-            write_back::<G>(storage, solved, slot_of_row, self.config.writeback_tile_rows)?;
+            write_back::<G>(storage, solved, &place[first..first + rows], self.config.writeback_tile_rows)?;
         }
         Ok(stats)
     }
