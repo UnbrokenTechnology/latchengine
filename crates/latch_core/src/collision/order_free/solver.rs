@@ -111,7 +111,6 @@ fn solve_in(scene: Scene, passes: usize, impact_reach: usize, visits: Visits, me
         pairs.clear();
     }
     let (pairs, found): (&PairTable, &mut Found) = (pairs, found);
-    let small = pairs.is_small();
     let (mut presses_before, mut presses) = empty_presses(presses, entries);
     for pass in 0..passes {
         let which = Pass { first: pass == 0, last: pass + 1 == passes };
@@ -122,10 +121,10 @@ fn solve_in(scene: Scene, passes: usize, impact_reach: usize, visits: Visits, me
             margin: i64::from(params.contact_margin.max(0)) * ONE,
             first: which.first,
             last: which.last,
-            any_struck: if small { before.iter().any(|state| state.struck) } else { before.par_iter().with_min_len(4 * TASK).any(|state| state.struck) },
+            any_struck: before.par_iter().with_min_len(4 * TASK).any(|state| state.struck),
         };
         pairs.visit_all(&before, &cx, found);
-        let read = Before { states: &before, presses: &presses_before[..], pairs, found: &*found };
+        let read = Before { states: &before, presses: &presses_before[..], pairs, found: &*found, any_struck: cx.any_struck };
         let relax_all = |(task, (states, presses)): (usize, (&mut [PassState], &mut [Press]))| {
             let first = task * TASK;
             let mut rest = presses;
@@ -142,9 +141,9 @@ fn solve_in(scene: Scene, passes: usize, impact_reach: usize, visits: Visits, me
             }
         };
         let tasks = tasks(&mut after, &mut presses[..], scene.relations);
-        // A small world stays on this thread: waking others costs more
-        // than its pass.
-        if small || tasks.len() <= 1 {
+        // A world of one task stays on this thread: waking others costs
+        // more than its pass.
+        if tasks.len() <= 1 {
             tasks.into_iter().enumerate().for_each(relax_all);
         } else {
             tasks.into_par_iter().enumerate().for_each(relax_all);
@@ -202,6 +201,8 @@ struct Before<'a> {
     /// What the visits to the pairs left of this pass.
     pairs: &'a PairTable,
     found: &'a Found,
+    /// Some body is struck (see `PassContext`).
+    any_struck: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -219,6 +220,11 @@ fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactMode
     let related = relations.of(i);
     press.fill(Press::default());
     if body.immovable || related.is_empty() {
+        return me;
+    }
+    // A sleeper among sleepers, and nothing struck anywhere: none of its
+    // relations takes part, so there is nothing to add up.
+    if !before.any_struck && before.pairs.among_sleepers(i) {
         return me;
     }
     let entry = relations.first(i);

@@ -189,7 +189,7 @@ impl PassMemory {
                 heads: vec![Head { bodies: [u32::MAX; 2], flags: u16::MAX }; pairs],
                 shapes: vec![shape; pairs],
                 refs: (0..entries).map(|_| AtomicU32::new(u32::MAX)).collect(),
-                small: true,
+                among_sleepers: vec![true; pairs],
             },
             found: Found { flags: vec![u16::MAX; pairs], outs: vec![out; pairs], rubs: vec![[[1 << 40; 3]; 2]; pairs] },
             presses: [vec![Press::GARBAGE; entries], vec![Press::GARBAGE; entries]],
@@ -325,22 +325,16 @@ pub(crate) struct PairTable {
     /// By entry of `Relations`: the pair, with [`SECOND`]. (Written once
     /// each, from all threads, when the table is built.)
     refs: Vec<AtomicU32>,
-    /// So little to do that waking other threads would cost more than the
-    /// passes (only scheduling, never the result).
-    small: bool,
+    /// By body: it sleeps, and so does every body it has a relation with.
+    among_sleepers: Vec<bool>,
 }
-
-/// A tick with at most this much to do stays on the calling thread: pairs
-/// that can act, plus a sixteenth of the bodies and of the pairs of sleepers.
-const SMALL: usize = 2 * TASK;
-
 
 impl PairTable {
     /// The table of `scene`'s relations, in the memory of an earlier one.
     pub fn build(&mut self, scene: Scene) {
         let Scene { bodies, relations, .. } = scene;
         let entries = relations.first(bodies.len());
-        let Self { owners, heads, shapes, refs, small } = self;
+        let Self { owners, heads, shapes, refs, among_sleepers } = self;
         // An entry owns its pair if the other body's entry comes later.
         let owns = |e: &u32| (*e as usize) < relations.mirror(*e as usize);
         let ends = |e: u32| [relations.other(relations.mirror(e as usize)), relations.other(e as usize)];
@@ -355,25 +349,19 @@ impl PairTable {
         owners.clear();
         heads.clear();
         shapes.clear();
-        // Half the entries own a pair: few entries, little to do.
-        if entries / 2 + bodies.len() / 16 <= SMALL {
-            owners.extend((0..entries as u32).filter(owns));
-            heads.extend(owners.iter().map(head));
-            shapes.extend(heads.iter().map(shape));
-            owners.iter().enumerate().for_each(refer);
-        } else {
-            owners.par_extend((0..entries as u32).into_par_iter().filter(owns));
-            owners.par_iter().with_min_len(TASK).map(head).collect_into_vec(heads);
-            heads.par_iter().with_min_len(TASK).map(shape).collect_into_vec(shapes);
-            owners.par_iter().with_min_len(TASK).enumerate().for_each(refer);
-        }
-        let asleep = heads.iter().filter(|head| head.flags & BOTH_ASLEEP == BOTH_ASLEEP).count();
-        *small = heads.len() - asleep + (asleep + bodies.len()) / 16 <= SMALL;
+        owners.par_extend((0..entries as u32).into_par_iter().filter(owns));
+        owners.par_iter().with_min_len(TASK).map(head).collect_into_vec(heads);
+        heads.par_iter().with_min_len(TASK).map(shape).collect_into_vec(shapes);
+        owners.par_iter().with_min_len(TASK).enumerate().for_each(refer);
+        let sleeps = |i: usize| bodies[i].asleep && relations.of(i).iter().all(|&j| bodies[j as usize].asleep);
+        (0..bodies.len()).into_par_iter().with_min_len(TASK).map(sleeps).collect_into_vec(among_sleepers);
     }
 
-    /// Whether the passes should stay on the calling thread.
-    pub fn is_small(&self) -> bool {
-        self.small
+    /// Whether body `i` sleeps among sleepers: until some body is struck,
+    /// none of its relations does anything.
+    #[inline]
+    pub fn among_sleepers(&self, i: usize) -> bool {
+        self.among_sleepers.get(i).copied().unwrap_or(false)
     }
 
     /// A table without pairs.
@@ -382,7 +370,7 @@ impl PairTable {
         self.heads.clear();
         self.shapes.clear();
         self.refs.clear();
-        self.small = false;
+        self.among_sleepers.clear();
     }
 
     pub fn len(&self) -> usize {
@@ -407,7 +395,8 @@ impl PairTable {
                 }
             }
         };
-        if self.small || self.len() <= TASK {
+        // One task stays on this thread: waking others costs more.
+        if self.len() <= TASK {
             flags.chunks_mut(TASK).zip(outs.chunks_mut(TASK)).zip(rubs.chunks_mut(TASK)).enumerate().for_each(task);
         } else {
             flags.par_chunks_mut(TASK).zip(outs.par_chunks_mut(TASK)).zip(rubs.par_chunks_mut(TASK)).enumerate().for_each(task);
