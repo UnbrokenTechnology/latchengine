@@ -240,6 +240,10 @@ def main():
         print_profile(rows["PROFILE"], machine)
     for machine in ("kevin", "mac"):
         print_rollback(rows["ROLLBACK"], machine)
+    # What each finished item of the plan changed: its own folder of logs, and
+    # its before/after section (tables by compare.py).
+    for section in sorted(glob.glob(os.path.join(folder, "*", "section.md"))):
+        print("\n" + open(section).read().rstrip())
 
 
 if __name__ == "__main__":

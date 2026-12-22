@@ -1,0 +1,5 @@
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 3 x repeats 1
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# mixed 1000000: built in 795 ms, warmed 150 ticks in 529912 ms
+CURVE,mixed,1000000,order_free,1,Shuffled,10,16,0,4634500,0,9,39961.8775,42035.5872,42035.5872,42035.5872,39961.8775,0.0,2527962.3,1697620,bb0a0c4620ea5d05
+CURVE,mixed,1000000,order_free,24,Shuffled,10,16,0,4634500,0,9,3862.2709,4085.4120,4085.4120,4085.4120,3862.2709,0.0,2530863.8,1836439,bb0a0c4620ea5d05
