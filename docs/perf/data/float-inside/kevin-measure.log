@@ -1,0 +1,40 @@
+ONE_TICK,tick 0,F32,grains elsewhere 71 of 3000,worst 4 units,worst speed 4 units/tick
+ONE_TICK,tick 0,F64,grains elsewhere 57 of 3000,worst 4 units,worst speed 3 units/tick
+ONE_TICK,tick 0,F32 against F64,grains elsewhere 29 of 3000,worst 3 units,worst speed 4 units/tick
+ONE_TICK,tick 20,F32,grains elsewhere 311 of 3000,worst 44 units,worst speed 69 units/tick
+ONE_TICK,tick 20,F64,grains elsewhere 349 of 3000,worst 38 units,worst speed 62 units/tick
+ONE_TICK,tick 20,F32 against F64,grains elsewhere 208 of 3000,worst 44 units,worst speed 69 units/tick
+ONE_TICK,tick 40,F32,grains elsewhere 476 of 3000,worst 45 units,worst speed 88 units/tick
+ONE_TICK,tick 40,F64,grains elsewhere 446 of 3000,worst 45 units,worst speed 88 units/tick
+ONE_TICK,tick 40,F32 against F64,grains elsewhere 293 of 3000,worst 34 units,worst speed 50 units/tick
+ONE_TICK,tick 60,F32,grains elsewhere 456 of 3000,worst 47 units,worst speed 79 units/tick
+ONE_TICK,tick 60,F64,grains elsewhere 475 of 3000,worst 47 units,worst speed 79 units/tick
+ONE_TICK,tick 60,F32 against F64,grains elsewhere 332 of 3000,worst 33 units,worst speed 47 units/tick
+ONE_TICK,tick 80,F32,grains elsewhere 387 of 3000,worst 27 units,worst speed 37 units/tick
+ONE_TICK,tick 80,F64,grains elsewhere 449 of 3000,worst 37 units,worst speed 52 units/tick
+ONE_TICK,tick 80,F32 against F64,grains elsewhere 287 of 3000,worst 37 units,worst speed 52 units/tick
+ONE_TICK,tick 100,F32,grains elsewhere 393 of 3000,worst 20 units,worst speed 27 units/tick
+ONE_TICK,tick 100,F64,grains elsewhere 435 of 3000,worst 27 units,worst speed 34 units/tick
+ONE_TICK,tick 100,F32 against F64,grains elsewhere 264 of 3000,worst 27 units,worst speed 34 units/tick
+ONE_TICK,tick 120,F32,grains elsewhere 366 of 3000,worst 25 units,worst speed 35 units/tick
+ONE_TICK,tick 120,F64,grains elsewhere 347 of 3000,worst 25 units,worst speed 35 units/tick
+ONE_TICK,tick 120,F32 against F64,grains elsewhere 194 of 3000,worst 17 units,worst speed 28 units/tick
+ONE_TICK,tick 140,F32,grains elsewhere 369 of 3000,worst 23 units,worst speed 27 units/tick
+ONE_TICK,tick 140,F64,grains elsewhere 349 of 3000,worst 20 units,worst speed 26 units/tick
+ONE_TICK,tick 140,F32 against F64,grains elsewhere 206 of 3000,worst 23 units,worst speed 27 units/tick
+ONE_TICK,tick 160,F32,grains elsewhere 282 of 3000,worst 23 units,worst speed 30 units/tick
+ONE_TICK,tick 160,F64,grains elsewhere 311 of 3000,worst 23 units,worst speed 28 units/tick
+ONE_TICK,tick 160,F32 against F64,grains elsewhere 191 of 3000,worst 23 units,worst speed 30 units/tick
+PILE,Fixed,top 16.35 D, worst overlap 3.54 %, overlapping pairs 3378, asleep 100.0 %, all asleep at tick Some(348)
+COLUMN,Fixed,top 199.50 D, worst overlap 0.00 %, overlapping pairs 0, asleep 0.0 %, closest spacing ever 2000 (touching = 2000), sideways drift 0 units, fastest grain at the end 0 units/tick
+PYRAMID,Fixed,top 16.99 D, worst overlap 0.50 %, overlapping pairs 148, asleep 0.0 %, fastest grain at the end 1 units/tick
+PILE,F32,top 16.44 D, worst overlap 4.22 %, overlapping pairs 3430, asleep 100.0 %, all asleep at tick Some(363)
+COLUMN,F32,top 199.50 D, worst overlap 0.00 %, overlapping pairs 0, asleep 0.0 %, closest spacing ever 2000 (touching = 2000), sideways drift 0 units, fastest grain at the end 0 units/tick
+PYRAMID,F32,top 16.99 D, worst overlap 0.50 %, overlapping pairs 146, asleep 0.0 %, fastest grain at the end 5 units/tick
+PILE,F64,top 16.87 D, worst overlap 4.43 %, overlapping pairs 3409, asleep 100.0 %, all asleep at tick Some(430)
+COLUMN,F64,top 199.50 D, worst overlap 0.00 %, overlapping pairs 0, asleep 0.0 %, closest spacing ever 2000 (touching = 2000), sideways drift 0 units, fastest grain at the end 0 units/tick
+PYRAMID,F64,top 16.99 D, worst overlap 0.50 %, overlapping pairs 144, asleep 0.0 %, fastest grain at the end 6 units/tick
+test measure_the_kernels_against_each_other ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 3.10s
+kevin_build: exit 0 after 14 s
+exit 0

@@ -1,0 +1,6 @@
+test the_three_kernels_give_three_different_piles ... ok
+test a_pile_far_from_the_origin_moves_exactly_like_one_at_the_origin ... ok
+test every_kernel_gives_the_recorded_bits_on_any_thread_count ... ok
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.87s
+kevin_build: exit 0 after 666 s
+exit 0

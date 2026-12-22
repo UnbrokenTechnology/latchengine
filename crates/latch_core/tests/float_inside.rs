@@ -200,3 +200,34 @@ fn measure_the_kernels_against_each_other() {
         println!("PYRAMID,{kernel:?},{}, fastest grain at the end {moving} units/tick", figures(&world, DIAMETER, 0));
     }
 }
+
+/// How long jittered piles take to fall asleep with each kernel, and what
+/// is still awake when they do not: prints `SLEEP` lines for the report.
+#[test]
+#[ignore = "measurement"]
+fn measure_how_piles_fall_asleep() {
+    const LIMIT: usize = 6_000;
+    for (cols, layers, jitter) in [(8, 20, 300), (8, 20, 100), (6, 30, 300), (12, 12, 400), (16, 8, 200), (10, 30, 300)] {
+        let grains = cols * cols * layers;
+        for kernel in [Kernel::Fixed, Kernel::F32, Kernel::F64] {
+            let mut world = world_with_rows_per_page(1 << 9);
+            let half_width = spawn_jittered(&mut world, grains, cols, jitter);
+            let params = common::limits_scene::params_for(DIAMETER, half_width);
+            let mut resolver = RegionResolver::new(params, ResolverConfig { kernel, ..ResolverConfig::default() });
+            let (mut asleep_at, mut awake_at_2000, mut awake_at_end) = (None, 0, 0);
+            for tick in 0..LIMIT {
+                let asleep = run_tick(&mut world, &mut resolver).asleep;
+                if tick + 1 == 2_000 {
+                    awake_at_2000 = grains - asleep;
+                }
+                awake_at_end = grains - asleep;
+                if asleep == grains {
+                    asleep_at = Some(tick);
+                    break;
+                }
+            }
+            let fastest = states_by_entity(&world).iter().map(|s| i32::from(s.2.x).abs().max(i32::from(s.2.y).abs()).max(i32::from(s.2.z).abs())).max().unwrap();
+            println!("SLEEP,{cols}x{cols}x{layers} jitter {jitter},{kernel:?},all asleep at {asleep_at:?},awake at 2000: {awake_at_2000},awake at the end: {awake_at_end},fastest grain {fastest} units/tick,{}", figures(&world, DIAMETER, grains - awake_at_end));
+        }
+    }
+}

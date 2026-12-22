@@ -1,0 +1,17 @@
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 30 x repeats 3
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# pile 100000: built in 1 ms, warmed 359 ticks in 29243 ms
+CURVE,pile_asleep,100000,default,1,Shuffled,5,16,0,9880,98029,0,17.2509,20.1724,21.6928,18.5561,15.4388,14.9,59.1,254,456e5be60ec1c465
+CURVE,pile_asleep,100000,default,24,Shuffled,5,16,0,9880,98029,0,3.3019,4.0718,4.3891,3.9292,3.1719,16.9,84.9,453,456e5be60ec1c465
+CURVE,pile_asleep,100000,default_f32,1,Shuffled,5,16,0,9317,98143,0,16.4677,20.2137,21.9133,17.0286,15.5619,21.1,57.9,213,a376c62e5f910cb4
+CURVE,pile_asleep,100000,default_f32,24,Shuffled,5,16,0,9317,98143,0,3.3772,3.9126,5.3140,3.7186,3.0678,16.1,88.1,359,a376c62e5f910cb4
+CURVE,pile_asleep,100000,default_f64,1,Shuffled,5,16,0,8840,98237,0,16.6260,20.7567,23.6970,17.9568,15.8638,15.6,57.6,199,5af3c903ea935dca
+CURVE,pile_asleep,100000,default_f64,24,Shuffled,5,16,0,8840,98237,0,3.4784,4.1980,6.6474,4.1980,3.2269,15.9,101.3,335,5af3c903ea935dca
+CURVE,pile_awake,100000,default,1,Shuffled,5,16,0,487378,0,26,270.5777,305.5224,310.8189,285.3893,255.3496,13.8,53.7,37,9dfef22b7fc81bf3
+CURVE,pile_awake,100000,default,24,Shuffled,5,16,0,487378,0,26,18.5273,20.9342,21.8320,19.6170,17.4051,11.9,67.1,38,9dfef22b7fc81bf3
+CURVE,pile_awake,100000,default_f32,1,Shuffled,5,16,0,487020,0,26,259.1736,284.2545,287.0619,262.7027,244.3754,10.9,53.7,37,099396b8f94fef21
+CURVE,pile_awake,100000,default_f32,24,Shuffled,5,16,0,487020,0,26,16.4078,19.0319,20.6025,16.8764,15.9055,9.7,71.1,38,099396b8f94fef21
+CURVE,pile_awake,100000,default_f64,1,Shuffled,5,16,0,487316,0,25,273.7904,316.8915,328.2663,277.1454,248.1551,18.7,53.7,37,5861472fcf06c17b
+CURVE,pile_awake,100000,default_f64,24,Shuffled,5,16,0,487316,0,25,17.5922,20.8436,23.7495,18.3048,16.6408,13.7,72.4,38,5861472fcf06c17b
+kevin_build: exit 0 after 348 s
+exit 0
