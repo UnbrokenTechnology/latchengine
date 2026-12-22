@@ -1,0 +1,177 @@
+kevin_build: sending 449 files (1.3 MB packed) to Kevin
+kevin_build: runs on Kevin (Windows x86-64): macOS-only and Metal code is not built or tested there; do a final local run when your change touches it.
+kevin_build (Kevin): synced to D:\kevin-build\worktree-src\UnbrokenTechnology__latchengine\job-9926-3d65d135b55f4457 in 1.4 s; running in slot 0
+    Finished `release` profile [optimized] target(s) in 0.06s
+RUN before
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 15 x repeats 3
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# pile 10000: built in 0 ms, warmed 232 ticks in 1667 ms
+CURVE,pile_asleep,10000,order_free,1,Shuffled,10,16,0,42513,9983,0,12.6461,13.9513,17.5312,12.5941,12.3622,3.4,8226.9,469,28c728e4d2dbc081
+CURVE,pile_asleep,10000,order_free,24,Shuffled,10,16,0,42513,9983,0,4.0283,4.4722,4.6342,4.1763,3.8425,13.2,8092.4,13793,28c728e4d2dbc081
+CURVE,pile_awake,10000,order_free,1,Shuffled,10,16,0,46225,0,27,70.2894,76.2103,79.3793,70.5444,69.8587,2.1,8315.6,919,7d0af461edef7838
+CURVE,pile_awake,10000,order_free,24,Shuffled,10,16,0,46225,0,27,8.6577,9.1370,10.2420,8.8324,8.3466,7.8,8214.7,14194,7d0af461edef7838
+# pile 20000: built in 0 ms, warmed 279 ticks in 3131 ms
+CURVE,pile_asleep,20000,order_free,1,Shuffled,10,16,0,84260,19978,0,27.2255,32.5844,35.0899,27.4067,27.0467,3.3,16468.1,790,0bfe3d6db0b77893
+CURVE,pile_asleep,20000,order_free,24,Shuffled,10,16,0,84260,19978,0,7.7259,8.3306,9.0238,7.9560,7.3605,6.6,16287.3,20865,0bfe3d6db0b77893
+CURVE,pile_awake,20000,order_free,1,Shuffled,10,16,0,92972,0,33,148.7844,167.6367,184.5901,148.9409,146.4839,4.6,16651.4,1718,e485b1fd48d3f24d
+CURVE,pile_awake,20000,order_free,24,Shuffled,10,16,0,92972,0,33,15.2678,16.2422,16.6990,15.4896,14.9850,3.4,16492.9,21478,e485b1fd48d3f24d
+# mixed 10000: built in 12 ms, warmed 150 ticks in 2136 ms
+CURVE,mixed,10000,order_free,1,Shuffled,10,16,0,42656,0,11,110.6436,119.5425,129.1214,110.8732,109.7582,5.2,21487.6,17023,ec51de5399ebfb19
+CURVE,mixed,10000,order_free,24,Shuffled,10,16,0,42656,0,11,16.8913,17.6671,18.1626,17.1577,16.5847,4.4,21543.7,31537,ec51de5399ebfb19
+# mixed 20000: built in 21 ms, warmed 150 ticks in 5305 ms
+CURVE,mixed,20000,order_free,1,Shuffled,10,16,0,90771,0,9,239.3478,255.1438,268.8783,240.6749,237.1020,2.5,44211.7,34286,b71fda1f4742f94c
+CURVE,mixed,20000,order_free,24,Shuffled,10,16,0,90771,0,9,33.3332,37.0241,38.3160,34.2563,32.4859,6.1,44299.2,55307,b71fda1f4742f94c
+# slide 10000: built in 12 ms, warmed 100 ticks in 1162 ms
+CURVE,slide,10000,order_free,1,Shuffled,10,16,0,40563,0,135,92.0172,100.0442,112.9510,92.2043,91.3122,4.4,19802.0,6875,7be5df3ae29c6250
+CURVE,slide,10000,order_free,24,Shuffled,10,16,0,40563,0,135,13.5716,14.2566,14.3685,13.7122,13.2402,5.3,19766.8,21516,7be5df3ae29c6250
+# slide 20000: built in 21 ms, warmed 100 ticks in 2797 ms
+CURVE,slide,20000,order_free,1,Shuffled,10,16,0,86252,4,121,205.8983,220.9030,243.0076,206.2671,203.1207,4.1,41178.5,15282,7a173b3bac411d79
+CURVE,slide,20000,order_free,24,Shuffled,10,16,0,86252,4,121,28.0107,28.9054,29.8154,28.1605,26.7837,5.5,41049.4,36632,7a173b3bac411d79
+# logs 10000: built in 0 ms, warmed 60 ticks in 1933 ms
+CURVE,logs,10000,order_free,1,Shuffled,10,16,4998,12664,0,539,37.5391,45.0611,54.3042,37.9542,37.4018,3.9,44885.0,443826,5bd6a416c3f74791
+CURVE,logs,10000,order_free,24,Shuffled,10,16,4998,12664,0,539,37.2214,38.9174,39.3234,37.3982,36.4945,4.5,44496.9,485850,5bd6a416c3f74791
+# logs 20000: built in 1 ms, warmed 60 ticks in 4021 ms
+CURVE,logs,20000,order_free,1,Shuffled,10,16,9999,25744,0,538,83.0143,92.1237,102.4403,83.0775,82.3252,6.4,89792.5,887536,a41d5e818cf84b54
+CURVE,logs,20000,order_free,24,Shuffled,10,16,9999,25744,0,538,69.4816,72.9982,75.7277,70.4487,68.3428,4.0,89180.8,957017,a41d5e818cf84b54
+# sparse 10000: built in 0 ms, warmed 10 ticks in 36 ms
+CURVE,sparse,10000,order_free,1,Shuffled,10,16,0,0,0,144,4.5493,4.6018,4.9279,4.5685,4.4856,2.2,6684.5,70,60f6214d278e36ae
+CURVE,sparse,10000,order_free,24,Shuffled,10,16,0,0,0,144,3.4033,3.8880,4.0230,3.4994,3.2084,13.8,6566.7,9359,60f6214d278e36ae
+# sparse 20000: built in 0 ms, warmed 10 ticks in 67 ms
+CURVE,sparse,20000,order_free,1,Shuffled,10,16,0,1,0,144,10.1589,10.5989,11.6489,10.1856,10.0262,2.2,13375.0,82,98f54cd4f20eaad9
+CURVE,sparse,20000,order_free,24,Shuffled,10,16,0,1,0,144,5.4720,6.0347,6.6034,5.4479,5.1687,13.3,13135.8,13237,98f54cd4f20eaad9
+# strewn 10000: built in 0 ms, warmed 5 ticks in 23 ms
+CURVE,strewn,10000,order_free,1,Shuffled,10,16,0,96,9465,7,5.0545,5.1455,5.2064,5.1163,5.0202,1.2,6869.9,218,2038137611a0df51
+CURVE,strewn,10000,order_free,24,Shuffled,10,16,0,96,9465,7,3.3872,3.9182,4.3210,3.5585,3.1004,15.9,6913.7,10233,2038137611a0df51
+# strewn 20000: built in 0 ms, warmed 5 ticks in 41 ms
+CURVE,strewn,20000,order_free,1,Shuffled,10,16,0,222,18854,7,11.1946,12.4022,16.1467,11.3164,11.1487,3.1,13729.8,366,6a9a68ccbe7c1d79
+CURVE,strewn,20000,order_free,24,Shuffled,10,16,0,222,18854,7,6.0840,6.8818,6.9560,6.2013,5.7290,11.5,13790.5,13983,6a9a68ccbe7c1d79
+RUN after
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 15 x repeats 3
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# pile 10000: built in 0 ms, warmed 232 ticks in 1592 ms
+CURVE,pile_asleep,10000,order_free,1,Shuffled,10,16,0,42513,9983,0,8.3908,8.6706,8.9196,8.4701,8.2833,3.0,8628.9,335,28c728e4d2dbc081
+CURVE,pile_asleep,10000,order_free,24,Shuffled,10,16,0,42513,9983,0,3.3618,3.7731,4.3481,3.5103,3.2128,8.8,8628.9,335,28c728e4d2dbc081
+CURVE,pile_awake,10000,order_free,1,Shuffled,10,16,0,46225,0,27,66.2177,73.1401,75.1084,66.3694,65.3943,6.2,8726.7,975,7d0af461edef7838
+CURVE,pile_awake,10000,order_free,24,Shuffled,10,16,0,46225,0,27,7.8571,8.4869,8.7352,8.0962,7.6360,5.8,8726.7,975,7d0af461edef7838
+# pile 20000: built in 0 ms, warmed 279 ticks in 2985 ms
+CURVE,pile_asleep,20000,order_free,1,Shuffled,10,16,0,84260,19978,0,16.6985,18.6546,20.6227,16.7076,16.4897,4.4,17190.4,419,0bfe3d6db0b77893
+CURVE,pile_asleep,20000,order_free,24,Shuffled,10,16,0,84260,19978,0,5.8925,6.5880,6.7318,6.0215,5.5000,12.6,17190.4,419,0bfe3d6db0b77893
+CURVE,pile_awake,20000,order_free,1,Shuffled,10,16,0,92972,0,33,133.1154,139.9927,142.6457,133.1526,129.7756,5.2,17411.5,1849,e485b1fd48d3f24d
+CURVE,pile_awake,20000,order_free,24,Shuffled,10,16,0,92972,0,33,13.2906,14.4735,14.7824,13.6654,12.9046,6.5,17411.5,1849,e485b1fd48d3f24d
+# mixed 10000: built in 12 ms, warmed 150 ticks in 2014 ms
+CURVE,mixed,10000,order_free,1,Shuffled,10,16,0,42656,0,11,105.6560,114.0008,114.9572,106.2797,104.7879,4.6,22305.2,17054,ec51de5399ebfb19
+CURVE,mixed,10000,order_free,24,Shuffled,10,16,0,42656,0,11,14.9725,16.1251,17.1117,15.0550,14.7630,5.3,22301.1,17251,ec51de5399ebfb19
+# mixed 20000: built in 22 ms, warmed 150 ticks in 4880 ms
+CURVE,mixed,20000,order_free,1,Shuffled,10,16,0,90771,0,9,219.7407,233.4592,239.8466,222.1417,218.0679,3.9,45870.4,34407,b71fda1f4742f94c
+CURVE,mixed,20000,order_free,24,Shuffled,10,16,0,90771,0,9,30.1665,32.7935,34.8443,31.0662,29.3655,5.1,45870.5,34823,b71fda1f4742f94c
+# slide 10000: built in 12 ms, warmed 100 ticks in 1088 ms
+CURVE,slide,10000,order_free,1,Shuffled,10,16,0,40563,0,135,87.2088,92.3672,95.9112,87.5427,86.7788,1.9,20498.5,6879,7be5df3ae29c6250
+CURVE,slide,10000,order_free,24,Shuffled,10,16,0,40563,0,135,11.8504,12.9452,13.1130,12.3768,11.6617,7.4,20503.4,7030,7be5df3ae29c6250
+# slide 20000: built in 21 ms, warmed 100 ticks in 2629 ms
+CURVE,slide,20000,order_free,1,Shuffled,10,16,0,86252,4,121,189.7124,197.7873,198.6723,188.3381,185.6476,4.2,42586.5,15331,7a173b3bac411d79
+CURVE,slide,20000,order_free,24,Shuffled,10,16,0,86252,4,121,24.7845,26.5395,26.6241,24.3355,23.9475,8.9,42577.1,15664,7a173b3bac411d79
+# logs 10000: built in 0 ms, warmed 60 ticks in 1833 ms
+CURVE,logs,10000,order_free,1,Shuffled,10,16,4998,12664,0,539,33.9925,39.3521,41.1103,33.9296,33.7570,2.4,45657.6,443886,5bd6a416c3f74791
+CURVE,logs,10000,order_free,24,Shuffled,10,16,4998,12664,0,539,34.1372,35.9728,36.9514,35.4789,33.2187,5.6,45211.1,472430,5bd6a416c3f74791
+# logs 20000: built in 0 ms, warmed 60 ticks in 3739 ms
+CURVE,logs,20000,order_free,1,Shuffled,10,16,9999,25744,0,538,72.9911,80.2997,97.1889,72.6608,71.4695,5.3,91284.8,887689,a41d5e818cf84b54
+CURVE,logs,20000,order_free,24,Shuffled,10,16,9999,25744,0,538,66.7430,70.0278,71.1907,67.6896,65.4926,5.2,90582.0,938074,a41d5e818cf84b54
+# sparse 10000: built in 0 ms, warmed 10 ticks in 31 ms
+CURVE,sparse,10000,order_free,1,Shuffled,10,16,0,0,0,144,3.8730,4.1306,4.5602,3.9083,3.8415,2.2,7756.1,156,60f6214d278e36ae
+CURVE,sparse,10000,order_free,24,Shuffled,10,16,0,0,0,144,2.3010,2.5169,2.9257,2.3594,2.2486,9.0,7756.1,156,60f6214d278e36ae
+# sparse 20000: built in 0 ms, warmed 10 ticks in 60 ms
+CURVE,sparse,20000,order_free,1,Shuffled,10,16,0,1,0,144,8.5945,8.8288,9.1114,8.6608,8.5234,2.3,15460.4,249,98f54cd4f20eaad9
+CURVE,sparse,20000,order_free,24,Shuffled,10,16,0,1,0,144,4.6988,5.0731,5.2383,4.7184,4.4873,8.9,15460.4,249,98f54cd4f20eaad9
+# strewn 10000: built in 0 ms, warmed 5 ticks in 20 ms
+CURVE,strewn,10000,order_free,1,Shuffled,10,16,0,96,9465,7,3.4682,3.5838,3.6199,3.5527,3.4339,2.6,7821.0,242,2038137611a0df51
+CURVE,strewn,10000,order_free,24,Shuffled,10,16,0,96,9465,7,2.3174,2.6894,2.7706,2.3906,2.2685,12.5,7821.0,242,2038137611a0df51
+# strewn 20000: built in 0 ms, warmed 5 ticks in 36 ms
+CURVE,strewn,20000,order_free,1,Shuffled,10,16,0,222,18854,7,7.9429,8.2704,10.8156,8.0899,7.8259,3.1,15591.6,433,6a9a68ccbe7c1d79
+CURVE,strewn,20000,order_free,24,Shuffled,10,16,0,222,18854,7,4.6821,5.1990,5.4995,4.9563,4.4684,11.0,15591.6,433,6a9a68ccbe7c1d79
+RUN after
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 15 x repeats 3
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# pile 10000: built in 0 ms, warmed 232 ticks in 1557 ms
+CURVE,pile_asleep,10000,order_free,1,Shuffled,10,16,0,42513,9983,0,8.1229,8.4338,11.5834,8.1073,7.9717,4.0,8628.9,335,28c728e4d2dbc081
+CURVE,pile_asleep,10000,order_free,24,Shuffled,10,16,0,42513,9983,0,3.5120,3.9172,4.0483,3.6912,3.3232,9.3,8628.9,335,28c728e4d2dbc081
+CURVE,pile_awake,10000,order_free,1,Shuffled,10,16,0,46225,0,27,65.3952,72.5729,78.9015,66.3859,64.5130,2.5,8726.7,975,7d0af461edef7838
+CURVE,pile_awake,10000,order_free,24,Shuffled,10,16,0,46225,0,27,7.5788,8.2727,8.4603,7.8045,7.5177,7.2,8726.7,975,7d0af461edef7838
+# pile 20000: built in 0 ms, warmed 279 ticks in 2936 ms
+CURVE,pile_asleep,20000,order_free,1,Shuffled,10,16,0,84260,19978,0,16.2468,17.4748,23.0764,16.4285,16.1110,2.7,17190.4,419,0bfe3d6db0b77893
+CURVE,pile_asleep,20000,order_free,24,Shuffled,10,16,0,84260,19978,0,5.8924,6.6865,7.5612,5.9008,5.6780,10.7,17190.4,419,0bfe3d6db0b77893
+CURVE,pile_awake,20000,order_free,1,Shuffled,10,16,0,92972,0,33,128.7275,140.6399,153.8912,129.2641,128.0648,3.0,17411.5,1849,e485b1fd48d3f24d
+CURVE,pile_awake,20000,order_free,24,Shuffled,10,16,0,92972,0,33,13.0068,14.1696,14.6985,13.2736,12.8336,7.3,17411.5,1849,e485b1fd48d3f24d
+# mixed 10000: built in 12 ms, warmed 150 ticks in 2008 ms
+CURVE,mixed,10000,order_free,1,Shuffled,10,16,0,42656,0,11,105.0644,114.2931,120.2663,111.9077,104.1788,5.9,22305.2,17054,ec51de5399ebfb19
+CURVE,mixed,10000,order_free,24,Shuffled,10,16,0,42656,0,11,15.0587,15.9523,16.4369,15.0755,14.6862,5.8,22301.1,17251,ec51de5399ebfb19
+# mixed 20000: built in 21 ms, warmed 150 ticks in 4896 ms
+CURVE,mixed,20000,order_free,1,Shuffled,10,16,0,90771,0,9,217.6949,227.7253,257.6246,221.8274,216.9241,2.5,45870.4,34407,b71fda1f4742f94c
+CURVE,mixed,20000,order_free,24,Shuffled,10,16,0,90771,0,9,30.2183,33.8599,34.3075,33.1832,29.2153,5.0,45870.6,34823,b71fda1f4742f94c
+# slide 10000: built in 12 ms, warmed 100 ticks in 1039 ms
+CURVE,slide,10000,order_free,1,Shuffled,10,16,0,40563,0,135,86.6397,92.7316,96.9661,86.6151,85.9966,3.1,20498.5,6879,7be5df3ae29c6250
+CURVE,slide,10000,order_free,24,Shuffled,10,16,0,40563,0,135,12.0693,13.4188,13.9330,12.6831,11.8399,7.0,20503.4,7030,7be5df3ae29c6250
+# slide 20000: built in 21 ms, warmed 100 ticks in 2626 ms
+CURVE,slide,20000,order_free,1,Shuffled,10,16,0,86252,4,121,187.4638,193.4452,197.2042,188.3510,183.2025,3.5,42586.5,15331,7a173b3bac411d79
+CURVE,slide,20000,order_free,24,Shuffled,10,16,0,86252,4,121,25.0536,26.5680,26.8665,25.2175,24.2072,6.0,42577.1,15664,7a173b3bac411d79
+# logs 10000: built in 0 ms, warmed 60 ticks in 1893 ms
+CURVE,logs,10000,order_free,1,Shuffled,10,16,4998,12664,0,539,33.1460,40.7891,43.8184,33.2808,32.9923,4.5,45657.6,443886,5bd6a416c3f74791
+CURVE,logs,10000,order_free,24,Shuffled,10,16,4998,12664,0,539,35.4452,37.6990,38.2813,37.0629,34.6101,5.5,45207.4,472472,5bd6a416c3f74791
+# logs 20000: built in 0 ms, warmed 60 ticks in 3838 ms
+CURVE,logs,20000,order_free,1,Shuffled,10,16,9999,25744,0,538,70.7537,80.5089,93.7010,73.7154,69.6816,9.2,91284.8,887689,a41d5e818cf84b54
+CURVE,logs,20000,order_free,24,Shuffled,10,16,9999,25744,0,538,69.2268,71.9564,74.2411,69.5993,67.4104,5.7,90586.3,938086,a41d5e818cf84b54
+# sparse 10000: built in 0 ms, warmed 10 ticks in 30 ms
+CURVE,sparse,10000,order_free,1,Shuffled,10,16,0,0,0,144,3.6233,3.7774,3.9542,3.6704,3.6012,1.9,7756.1,156,60f6214d278e36ae
+CURVE,sparse,10000,order_free,24,Shuffled,10,16,0,0,0,144,2.2693,2.5197,2.8681,2.2602,2.1498,15.4,7756.1,156,60f6214d278e36ae
+# sparse 20000: built in 0 ms, warmed 10 ticks in 64 ms
+CURVE,sparse,20000,order_free,1,Shuffled,10,16,0,1,0,144,8.2890,8.4538,8.6405,8.2704,8.1515,2.1,15460.4,249,98f54cd4f20eaad9
+CURVE,sparse,20000,order_free,24,Shuffled,10,16,0,1,0,144,4.6780,5.1151,5.2473,4.8132,4.5301,7.7,15460.4,249,98f54cd4f20eaad9
+# strewn 10000: built in 0 ms, warmed 5 ticks in 19 ms
+CURVE,strewn,10000,order_free,1,Shuffled,10,16,0,96,9465,7,3.2354,3.3000,3.4795,3.2526,3.2116,1.3,7821.0,242,2038137611a0df51
+CURVE,strewn,10000,order_free,24,Shuffled,10,16,0,96,9465,7,2.3300,2.5844,2.9291,2.3026,2.1622,9.2,7821.0,242,2038137611a0df51
+# strewn 20000: built in 0 ms, warmed 5 ticks in 36 ms
+CURVE,strewn,20000,order_free,1,Shuffled,10,16,0,222,18854,7,7.6412,8.0590,11.2395,7.7053,7.4582,4.0,15591.6,433,6a9a68ccbe7c1d79
+CURVE,strewn,20000,order_free,24,Shuffled,10,16,0,222,18854,7,4.7840,5.3868,5.7254,4.8528,4.5038,9.3,15591.6,433,6a9a68ccbe7c1d79
+RUN before
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 15 x repeats 3
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# pile 10000: built in 0 ms, warmed 232 ticks in 1588 ms
+CURVE,pile_asleep,10000,order_free,1,Shuffled,10,16,0,42513,9983,0,12.5281,13.4521,14.4529,12.7035,12.4405,2.3,8226.9,469,28c728e4d2dbc081
+CURVE,pile_asleep,10000,order_free,24,Shuffled,10,16,0,42513,9983,0,4.3067,4.7956,4.8335,4.7600,4.0415,11.1,8099.7,14354,28c728e4d2dbc081
+CURVE,pile_awake,10000,order_free,1,Shuffled,10,16,0,46225,0,27,70.6721,77.3534,78.9822,71.0836,70.1730,2.2,8315.6,919,7d0af461edef7838
+CURVE,pile_awake,10000,order_free,24,Shuffled,10,16,0,46225,0,27,8.7570,9.1479,9.2510,8.8479,8.4694,3.9,8208.9,14197,7d0af461edef7838
+# pile 20000: built in 0 ms, warmed 279 ticks in 3149 ms
+CURVE,pile_asleep,20000,order_free,1,Shuffled,10,16,0,84260,19978,0,27.2990,33.6987,35.0944,27.4119,27.2053,6.4,16468.1,790,0bfe3d6db0b77893
+CURVE,pile_asleep,20000,order_free,24,Shuffled,10,16,0,84260,19978,0,7.6067,8.4670,8.6083,7.7656,7.1745,10.8,16288.6,20403,0bfe3d6db0b77893
+CURVE,pile_awake,20000,order_free,1,Shuffled,10,16,0,92972,0,33,147.1881,157.1485,160.6777,148.8341,146.0815,4.4,16651.4,1718,e485b1fd48d3f24d
+CURVE,pile_awake,20000,order_free,24,Shuffled,10,16,0,92972,0,33,15.3433,16.3558,16.8202,15.6343,15.0301,4.8,16499.3,21940,e485b1fd48d3f24d
+# mixed 10000: built in 12 ms, warmed 150 ticks in 2194 ms
+CURVE,mixed,10000,order_free,1,Shuffled,10,16,0,42656,0,11,110.6910,118.7382,139.4123,110.7230,109.6307,4.7,21487.6,17023,ec51de5399ebfb19
+CURVE,mixed,10000,order_free,24,Shuffled,10,16,0,42656,0,11,16.8955,17.6895,18.2376,17.0636,16.4688,5.1,21548.5,31941,ec51de5399ebfb19
+# mixed 20000: built in 21 ms, warmed 150 ticks in 5288 ms
+CURVE,mixed,20000,order_free,1,Shuffled,10,16,0,90771,0,9,246.3777,287.2629,312.0537,247.1274,240.7566,8.5,44211.7,34286,b71fda1f4742f94c
+CURVE,mixed,20000,order_free,24,Shuffled,10,16,0,90771,0,9,33.4745,35.4326,37.0774,34.1918,32.5271,6.1,44296.0,55499,b71fda1f4742f94c
+# slide 10000: built in 13 ms, warmed 100 ticks in 1191 ms
+CURVE,slide,10000,order_free,1,Shuffled,10,16,0,40563,0,135,91.5294,100.8956,107.0124,94.2373,91.2768,2.4,19802.0,6875,7be5df3ae29c6250
+CURVE,slide,10000,order_free,24,Shuffled,10,16,0,40563,0,135,14.2487,14.6293,15.1290,13.9678,13.4330,6.5,19756.6,21200,7be5df3ae29c6250
+# slide 20000: built in 21 ms, warmed 100 ticks in 2791 ms
+CURVE,slide,20000,order_free,1,Shuffled,10,16,0,86252,4,121,208.4219,222.5500,227.9574,207.1327,203.4826,4.9,41178.5,15282,7a173b3bac411d79
+CURVE,slide,20000,order_free,24,Shuffled,10,16,0,86252,4,121,27.7746,29.9093,31.0016,28.0166,26.4716,6.8,41041.9,36357,7a173b3bac411d79
+# logs 10000: built in 0 ms, warmed 60 ticks in 1974 ms
+CURVE,logs,10000,order_free,1,Shuffled,10,16,4998,12664,0,539,38.0460,40.3753,47.7672,38.2218,37.8325,1.1,44885.0,443826,5bd6a416c3f74791
+CURVE,logs,10000,order_free,24,Shuffled,10,16,4998,12664,0,539,37.2097,39.8524,41.0731,37.2008,36.6172,6.5,44495.2,485839,5bd6a416c3f74791
+# logs 20000: built in 1 ms, warmed 60 ticks in 4100 ms
+CURVE,logs,20000,order_free,1,Shuffled,10,16,9999,25744,0,538,81.4004,95.6987,106.9481,80.5044,79.8037,7.6,89792.5,887536,a41d5e818cf84b54
+CURVE,logs,20000,order_free,24,Shuffled,10,16,9999,25744,0,538,70.1971,73.1355,73.5626,71.4266,68.8468,4.0,89168.4,957830,a41d5e818cf84b54
+# sparse 10000: built in 0 ms, warmed 10 ticks in 36 ms
+CURVE,sparse,10000,order_free,1,Shuffled,10,16,0,0,0,144,4.4785,5.6809,8.3866,4.5166,4.4196,4.1,6684.5,70,60f6214d278e36ae
+CURVE,sparse,10000,order_free,24,Shuffled,10,16,0,0,0,144,2.7862,3.7003,3.7520,2.9853,2.7281,23.5,6562.8,9636,60f6214d278e36ae
+# sparse 20000: built in 0 ms, warmed 10 ticks in 66 ms
+CURVE,sparse,20000,order_free,1,Shuffled,10,16,0,1,0,144,10.0991,10.7631,15.9186,10.1294,10.0129,2.3,13375.0,82,98f54cd4f20eaad9
+CURVE,sparse,20000,order_free,24,Shuffled,10,16,0,1,0,144,5.1772,6.0563,6.4709,5.6746,4.9078,8.9,13131.0,12780,98f54cd4f20eaad9
+# strewn 10000: built in 0 ms, warmed 5 ticks in 21 ms
+CURVE,strewn,10000,order_free,1,Shuffled,10,16,0,96,9465,7,5.0137,5.7485,5.9466,5.1020,4.9705,8.2,6869.9,218,2038137611a0df51
+CURVE,strewn,10000,order_free,24,Shuffled,10,16,0,96,9465,7,3.4577,3.8582,3.9211,3.5738,3.2302,16.4,6915.0,10546,2038137611a0df51
+# strewn 20000: built in 0 ms, warmed 5 ticks in 43 ms
+CURVE,strewn,20000,order_free,1,Shuffled,10,16,0,222,18854,7,11.2275,11.7185,12.3823,11.3539,11.1776,2.2,13729.8,366,6a9a68ccbe7c1d79
+CURVE,strewn,20000,order_free,24,Shuffled,10,16,0,222,18854,7,6.0224,6.9188,7.1190,6.1168,5.5141,16.0,13788.5,14004,6a9a68ccbe7c1d79
+kevin_build: exit 0 after 366 s

@@ -1,0 +1,123 @@
+kevin_build: sending 434 files (1.1 MB packed) to Kevin
+kevin_build: runs on Kevin (Windows x86-64): macOS-only and Metal code is not built or tested there; do a final local run when your change touches it.
+kevin_build (Kevin): synced to D:\kevin-build\worktree-src\UnbrokenTechnology__latchengine\job-9926-base-011b2f0f418db81d in 0.3 s; running in slot 1
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | repository = "https://github.com/yourusername/latchengine"
+   | ^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 1 warning
+    Updating crates.io index
+     Locking 332 packages to highest compatible versions
+      Adding cpal v0.15.3 (available: v0.18.2)
+      Adding glam v0.29.3 (available: v0.34.4)
+      Adding pollster v0.3.0 (available: v1.0.3)
+      Adding rquickjs v0.6.2 (available: v0.15.0)
+      Adding wasmi v0.51.5 (available: v2.0.6)
+      Adding wgpu v23.0.1 (available: v31.0.1)
+      Adding windows-sys v0.59.0 (available: v0.101.0)
+   Compiling crossbeam-utils v0.8.23
+   Compiling proc-macro2 v1.0.107
+   Compiling windows_x86_64_msvc v0.52.6
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling crossbeam-epoch v0.9.21
+   Compiling crossbeam-deque v0.8.8
+   Compiling rayon-core v1.13.0
+   Compiling thiserror v2.0.21
+   Compiling either v1.19.0
+   Compiling once_cell v1.21.4
+   Compiling glam v0.29.3
+   Compiling latch_metrics v0.1.0 (D:\kevin-build\worktree-src\UnbrokenTechnology__latchengine\job-9926-base-011b2f0f418db81d\crates\latch_metrics)
+   Compiling windows-targets v0.52.6
+   Compiling windows-sys v0.59.0
+   Compiling syn v3.0.10
+   Compiling latch_env v0.1.0 (D:\kevin-build\worktree-src\UnbrokenTechnology__latchengine\job-9926-base-011b2f0f418db81d\crates\latch_env)
+warning: unused import: `PROCESSOR_CACHE_TYPE`
+  --> crates\latch_env\src\memory.rs:39:9
+   |
+39 |         PROCESSOR_CACHE_TYPE, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+   |         ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `PROCESSOR_CACHE_TYPE`
+  --> crates\latch_env\src\memory.rs:77:9
+   |
+77 |         PROCESSOR_CACHE_TYPE, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+   |         ^^^^^^^^^^^^^^^^^^^^
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:55:43
+   |
+41 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+55 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+   |
+   = note: `#[warn(unused_unsafe)]` (part of `#[warn(unused)]`) on by default
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:64:43
+   |
+41 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+64 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:93:43
+   |
+79 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+93 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+
+warning: `latch_env` (lib) generated 5 warnings (run `cargo fix --lib -p latch_env` to apply 2 suggestions)
+   Compiling rayon v1.12.0
+   Compiling thiserror-impl v2.0.21
+   Compiling latch_core v0.1.0 (D:\kevin-build\worktree-src\UnbrokenTechnology__latchengine\job-9926-base-011b2f0f418db81d\crates\latch_core)
+    Finished `release` profile [optimized] target(s) in 32.12s
+     Running `D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9926-base-011b2f0f418db81d\release\examples\physics_bench.exe curve --scenes pile,mixed,slide --sizes 5000,20000,100000 --ticks 30 --repeats 3 --solvers order_free --order shuffled`
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 30 x repeats 3
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# pile 5000: built in 0 ms, warmed 234 ticks in 1233 ms
+CURVE,pile_asleep,5000,order_free,1,Shuffled,10,16,0,20639,4999,0,7.1946,7.6563,7.9363,7.3684,7.1175,5.1,4086.1,173,017870c921cd2627
+CURVE,pile_asleep,5000,order_free,24,Shuffled,10,16,0,20639,4999,0,2.5918,3.1356,3.3099,2.7376,2.2979,19.8,4017.1,7327,017870c921cd2627
+CURVE,pile_awake,5000,order_free,1,Shuffled,10,16,0,22700,0,18,46.1239,47.9051,48.3816,46.6362,45.4333,3.5,4147.4,502,be2f39e788cb1baa
+CURVE,pile_awake,5000,order_free,24,Shuffled,10,16,0,22700,0,18,6.6946,7.3919,7.8081,7.0261,6.5741,5.9,4100.9,7532,be2f39e788cb1baa
+# pile 20000: built in 0 ms, warmed 279 ticks in 3607 ms
+CURVE,pile_asleep,20000,order_free,1,Shuffled,10,16,0,84259,19996,0,37.7060,40.4869,41.1800,37.8894,37.0239,3.7,16453.7,560,b0b5fce355a98779
+CURVE,pile_asleep,20000,order_free,24,Shuffled,10,16,0,84259,19996,0,7.7573,8.3951,9.0542,7.9255,7.4001,9.3,16273.6,19425,b0b5fce355a98779
+CURVE,pile_awake,20000,order_free,1,Shuffled,10,16,0,95022,0,22,193.3005,205.2623,215.7199,197.2780,181.0203,9.3,16694.3,1724,45678eb6ab0ed557
+CURVE,pile_awake,20000,order_free,24,Shuffled,10,16,0,95022,0,22,17.4186,18.7750,20.3185,17.6084,16.9737,6.3,16556.6,20773,45678eb6ab0ed557
+# pile 100000: built in 1 ms, warmed 365 ticks in 22239 ms
+CURVE,pile_asleep,100000,order_free,1,Shuffled,10,16,0,446135,99959,0,247.7307,259.3113,264.1673,252.2126,221.7587,21.9,76314.9,3048,15da1a72d17aedd2
+CURVE,pile_asleep,100000,order_free,24,Shuffled,10,16,0,446135,99959,0,32.8570,35.5658,37.9839,33.1165,32.3831,6.0,77517.2,49292,15da1a72d17aedd2
+CURVE,pile_awake,100000,order_free,1,Shuffled,10,16,0,489280,0,25,1388.5790,1617.0389,1758.3517,1393.6499,1152.8422,23.2,77361.0,8058,2ee0ee8f0463e701
+CURVE,pile_awake,100000,order_free,24,Shuffled,10,16,0,489280,0,25,82.9568,96.5901,109.9097,89.6139,79.7431,9.0,79062.3,55270,2ee0ee8f0463e701
+# mixed 5000: built in 6 ms, warmed 150 ticks in 1560 ms
+CURVE,mixed,5000,order_free,1,Shuffled,10,16,0,21373,0,11,55.1910,69.9054,73.0520,55.7367,54.6716,22.6,10766.6,8661,b9bfcb7f4a96d110
+CURVE,mixed,5000,order_free,24,Shuffled,10,16,0,21373,0,11,12.0846,12.7535,13.3389,12.1613,11.7691,6.0,10809.7,17648,b9bfcb7f4a96d110
+# mixed 20000: built in 21 ms, warmed 150 ticks in 5307 ms
+CURVE,mixed,20000,order_free,1,Shuffled,10,16,0,90891,0,9,312.5243,356.4783,413.2110,308.5107,261.9900,24.2,44245.9,34378,a672b530b8c464ee
+CURVE,mixed,20000,order_free,24,Shuffled,10,16,0,90891,0,9,34.2277,61.0435,67.8950,34.4403,33.0988,62.2,44319.9,54662,a672b530b8c464ee
+# mixed 100000: built in 81 ms, warmed 150 ticks in 31471 ms
+CURVE,mixed,100000,order_free,1,Shuffled,10,16,0,462369,0,9,1706.9748,2117.0484,2323.5464,1816.0504,1590.6973,16.7,217774.3,160869,f03a123b153f050f
+CURVE,mixed,100000,order_free,24,Shuffled,10,16,0,462369,0,9,183.5293,192.7113,201.1678,183.6872,177.0092,5.1,217061.3,210158,f03a123b153f050f
+# slide 5000: built in 6 ms, warmed 100 ticks in 849 ms
+CURVE,slide,5000,order_free,1,Shuffled,10,16,0,19859,1,175,44.3306,57.1305,61.7073,44.7255,43.6813,18.4,9827.0,3714,151efdae30afb483
+CURVE,slide,5000,order_free,24,Shuffled,10,16,0,19859,1,175,9.8465,10.4483,10.9939,10.0562,9.3405,8.9,9814.0,12494,151efdae30afb483
+# slide 20000: built in 26 ms, warmed 100 ticks in 3296 ms
+CURVE,slide,20000,order_free,1,Shuffled,10,16,0,86708,2,125,312.2495,363.3904,376.7307,297.7445,282.5361,25.3,41232.0,15211,8727c4445c8aa5c1
+CURVE,slide,20000,order_free,24,Shuffled,10,16,0,86708,2,125,27.0757,29.2454,29.9099,27.2872,26.5182,8.0,41094.1,35644,8727c4445c8aa5c1
+# slide 100000: built in 86 ms, warmed 100 ticks in 18523 ms
+CURVE,slide,100000,order_free,1,Shuffled,10,16,0,464974,0,105,1964.6314,2964.9333,3733.4483,2123.6736,1845.0435,28.0,210552.5,78793,d4129dae94ebcd98
+CURVE,slide,100000,order_free,24,Shuffled,10,16,0,464974,0,105,172.0787,233.0377,266.9223,177.5013,156.3256,40.0,209844.8,125544,d4129dae94ebcd98
+kevin_build: exit 0 after 812 s

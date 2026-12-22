@@ -1,0 +1,103 @@
+kevin_build: sending 434 files (1.1 MB packed) to Kevin
+kevin_build: runs on Kevin (Windows x86-64): macOS-only and Metal code is not built or tested there; do a final local run when your change touches it.
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1800 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1739 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1679 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1619 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1559 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1498 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1437 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1377 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1317 s
+kevin_build (Kevin): synced to D:\kevin-build\worktree-src\UnbrokenTechnology__latchengine\job-9926-base-011b2f0f418db81d in 3.0 s; running in slot 1
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | repository = "https://github.com/yourusername/latchengine"
+   | ^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 1 warning
+warning: unused import: `PROCESSOR_CACHE_TYPE`
+  --> crates\latch_env\src\memory.rs:39:9
+   |
+39 |         PROCESSOR_CACHE_TYPE, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+   |         ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `PROCESSOR_CACHE_TYPE`
+  --> crates\latch_env\src\memory.rs:77:9
+   |
+77 |         PROCESSOR_CACHE_TYPE, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+   |         ^^^^^^^^^^^^^^^^^^^^
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:55:43
+   |
+41 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+55 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+   |
+   = note: `#[warn(unused_unsafe)]` (part of `#[warn(unused)]`) on by default
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:64:43
+   |
+41 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+64 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:93:43
+   |
+79 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+93 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+
+warning: `latch_env` (lib) generated 5 warnings (run `cargo fix --lib -p latch_env` to apply 2 suggestions)
+    Finished `release` profile [optimized] target(s) in 0.21s
+     Running `D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9926-base-011b2f0f418db81d\release\examples\physics_bench.exe curve --scenes pile,mixed,slide --sizes 5000,20000,100000 --ticks 30 --repeats 3 --solvers order_free --order spatial`
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 30 x repeats 3
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# pile 5000: built in 0 ms, warmed 234 ticks in 1242 ms
+CURVE,pile_asleep,5000,order_free,1,Spatial,10,16,0,20639,4999,0,4.8743,6.2395,13.1706,5.6513,4.7430,23.4,4084.8,152,017870c921cd2627
+CURVE,pile_asleep,5000,order_free,24,Spatial,10,16,0,20639,4999,0,2.2344,2.9816,3.1661,2.6667,2.1087,21.3,4037.2,8380,017870c921cd2627
+CURVE,pile_awake,5000,order_free,1,Spatial,10,16,0,22700,0,18,36.5150,41.8133,45.7550,40.3904,32.9815,19.2,4113.3,502,be2f39e788cb1baa
+CURVE,pile_awake,5000,order_free,24,Spatial,10,16,0,22700,0,18,6.7622,7.7588,11.2539,6.6962,6.4963,12.0,4118.0,8537,be2f39e788cb1baa
+# pile 20000: built in 0 ms, warmed 279 ticks in 3521 ms
+CURVE,pile_asleep,20000,order_free,1,Spatial,10,16,0,84259,19996,0,26.1270,33.0575,35.3449,29.9142,25.3206,18.3,16433.9,244,b0b5fce355a98779
+CURVE,pile_asleep,20000,order_free,24,Spatial,10,16,0,84259,19996,0,7.5643,8.1984,8.4299,7.7749,7.3246,5.8,16189.8,20706,b0b5fce355a98779
+CURVE,pile_awake,20000,order_free,1,Spatial,10,16,0,95022,0,22,161.9901,193.6239,224.2714,178.5583,147.5645,15.6,16693.8,1717,45678eb6ab0ed557
+CURVE,pile_awake,20000,order_free,24,Spatial,10,16,0,95022,0,22,15.4351,16.9222,22.4776,15.6779,15.0710,8.2,16492.4,21697,45678eb6ab0ed557
+# pile 100000: built in 1 ms, warmed 365 ticks in 24193 ms
+CURVE,pile_asleep,100000,order_free,1,Spatial,10,16,0,446135,99959,0,171.0838,187.3272,191.6461,181.8089,161.3276,9.0,76178.6,867,15da1a72d17aedd2
+CURVE,pile_asleep,100000,order_free,24,Spatial,10,16,0,446135,99959,0,34.7348,39.1181,41.9503,35.3328,32.6398,13.3,77313.1,47477,15da1a72d17aedd2
+CURVE,pile_awake,100000,order_free,1,Spatial,10,16,0,489280,0,25,811.9290,909.6266,936.8401,840.6235,777.2940,11.3,77360.3,8050,2ee0ee8f0463e701
+CURVE,pile_awake,100000,order_free,24,Spatial,10,16,0,489280,0,25,65.3918,69.9224,76.6459,65.9693,63.5224,4.2,79023.1,53182,2ee0ee8f0463e701
+# mixed 5000: built in 6 ms, warmed 150 ticks in 1604 ms
+CURVE,mixed,5000,order_free,1,Spatial,10,16,0,21373,0,11,54.2004,66.0829,67.2587,54.3178,53.1510,19.1,10724.7,8561,b9bfcb7f4a96d110
+CURVE,mixed,5000,order_free,24,Spatial,10,16,0,21373,0,11,12.2699,13.7189,15.4326,12.4997,12.0395,7.6,10755.8,17493,b9bfcb7f4a96d110
+# mixed 20000: built in 22 ms, warmed 150 ticks in 11502 ms
+CURVE,mixed,20000,order_free,1,Spatial,10,16,0,90891,0,9,238.4993,296.3877,299.5087,242.6345,231.3542,11.1,43676.1,34201,a672b530b8c464ee
+CURVE,mixed,20000,order_free,24,Spatial,10,16,0,90891,0,9,32.1182,33.8079,41.1731,32.4270,31.4049,4.4,44155.9,55095,a672b530b8c464ee
+# mixed 100000: built in 86 ms, warmed 150 ticks in 30407 ms
+CURVE,mixed,100000,order_free,1,Spatial,10,16,0,462369,0,9,1302.5230,1852.2019,2005.8654,1322.2011,1209.2962,35.4,217581.7,160338,f03a123b153f050f
+CURVE,mixed,100000,order_free,24,Spatial,10,16,0,462369,0,9,154.3101,168.9173,180.5318,162.6583,150.3121,7.0,217270.0,209339,f03a123b153f050f
+# slide 5000: built in 6 ms, warmed 100 ticks in 829 ms
+CURVE,slide,5000,order_free,1,Spatial,10,16,0,19859,1,175,53.0466,55.8252,57.7004,52.6387,48.5632,14.9,9818.6,3699,151efdae30afb483
+CURVE,slide,5000,order_free,24,Spatial,10,16,0,19859,1,175,9.2231,9.6802,9.9634,9.4654,9.0775,4.4,9799.8,11987,151efdae30afb483
+# slide 20000: built in 21 ms, warmed 100 ticks in 2856 ms
+CURVE,slide,20000,order_free,1,Spatial,10,16,0,86708,2,125,220.3311,248.6453,253.6304,223.4598,209.3985,12.9,41169.2,15054,8727c4445c8aa5c1
+CURVE,slide,20000,order_free,24,Spatial,10,16,0,86708,2,125,26.2046,27.9837,29.0804,26.4947,25.7542,5.4,40984.9,36254,8727c4445c8aa5c1
+# slide 100000: built in 86 ms, warmed 100 ticks in 17362 ms
+CURVE,slide,100000,order_free,1,Spatial,10,16,0,464974,0,105,1267.6854,1636.8535,1771.3469,1284.7805,1171.4476,29.0,210360.0,78363,d4129dae94ebcd98
+CURVE,slide,100000,order_free,24,Spatial,10,16,0,464974,0,105,138.0029,291.9733,317.1499,192.9154,135.1271,45.5,210126.4,123824,d4129dae94ebcd98
+kevin_build: exit 0 after 1100 s

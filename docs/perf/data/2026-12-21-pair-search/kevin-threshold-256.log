@@ -1,0 +1,322 @@
+kevin_build: sending 447 files (1.2 MB packed) to Kevin
+kevin_build: runs on Kevin (Windows x86-64): macOS-only and Metal code is not built or tested there; do a final local run when your change touches it.
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 3400 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 3339 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 3279 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 3219 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 3159 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 3099 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 3039 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2978 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2918 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2858 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2798 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2738 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2677 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2617 s
+kevin_build (Kevin): synced to D:\kevin-build\worktree-src\UnbrokenTechnology__latchengine\job-9926-3d65d135b55f4457 in 1.7 s; running in slot 1
+RUN before
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+CURVE,mixed,100,order_free,1,Shuffled,10,16,0,132,0,2,0.1695,0.2580,0.9391,0.1773,0.1639,29.0,116.3,166,d0598b0b46b06ef4
+CURVE,mixed,100,order_free,24,Shuffled,10,16,0,132,0,2,0.4225,1.2918,2.2889,0.8993,0.3887,64.2,121.0,421,d0598b0b46b06ef4
+CURVE,mixed,500,order_free,1,Shuffled,10,16,0,1941,0,8,5.5479,7.0707,7.9706,5.9425,5.1145,17.6,972.6,935,510b7f85fbee6556
+CURVE,mixed,500,order_free,24,Shuffled,10,16,0,1941,0,8,6.5518,8.3311,9.6085,6.8243,5.9385,24.4,994.4,2157,510b7f85fbee6556
+CURVE,pile_asleep,100,order_free,1,Shuffled,10,16,0,0,100,0,0.0148,0.0152,0.0271,0.0150,0.0147,2.0,43.1,31,584f27baa08f1891
+CURVE,pile_asleep,100,order_free,24,Shuffled,10,16,0,0,100,0,0.0515,0.7251,1.0847,0.0548,0.0477,79.1,43.1,31,584f27baa08f1891
+CURVE,pile_awake,100,order_free,1,Shuffled,10,16,0,335,0,4,0.4066,0.5332,1.2240,0.4163,0.3323,31.6,75.5,106,94637ae718e9136e
+CURVE,pile_awake,100,order_free,24,Shuffled,10,16,0,335,0,4,0.6244,1.4480,2.5017,0.7097,0.5669,93.7,79.5,358,94637ae718e9136e
+CURVE,pile_asleep,500,order_free,1,Shuffled,10,16,0,0,500,0,0.0741,0.6354,1.1902,0.5720,0.0710,11.8,256.0,56,f07940d85c2c4c71
+CURVE,pile_asleep,500,order_free,24,Shuffled,10,16,0,0,500,0,0.2384,1.6200,2.7503,1.0447,0.2161,41.5,264.1,468,f07940d85c2c4c71
+CURVE,pile_awake,500,order_free,1,Shuffled,10,16,0,2104,0,9,3.1020,4.0128,10.0236,3.2476,3.0730,9.0,393.3,125,176b85360e9e389a
+CURVE,pile_awake,500,order_free,24,Shuffled,10,16,0,2104,0,9,4.0177,4.4136,4.8637,4.2558,3.5070,18.6,392.7,1418,176b85360e9e389a
+RUN after
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+CURVE,mixed,100,order_free,1,Shuffled,10,16,0,132,0,2,0.1859,0.1922,0.2057,0.1916,0.1843,1.4,111.3,177,d0598b0b46b06ef4
+CURVE,mixed,100,order_free,24,Shuffled,10,16,0,132,0,2,0.3528,0.4264,0.5428,0.3713,0.3250,16.4,111.3,177,d0598b0b46b06ef4
+CURVE,mixed,500,order_free,1,Shuffled,10,16,0,1941,0,8,5.7574,5.9893,10.8492,5.9179,4.7275,24.9,1013.2,927,510b7f85fbee6556
+CURVE,mixed,500,order_free,24,Shuffled,10,16,0,1941,0,8,6.3910,7.2208,7.6321,7.0092,5.9663,14.8,1013.2,927,510b7f85fbee6556
+CURVE,pile_asleep,100,order_free,1,Shuffled,10,16,0,0,100,0,0.0155,0.0157,0.0241,0.0156,0.0154,1.3,43.1,31,584f27baa08f1891
+CURVE,pile_asleep,100,order_free,24,Shuffled,10,16,0,0,100,0,0.0533,0.0734,0.0976,0.0582,0.0495,19.6,43.1,31,584f27baa08f1891
+CURVE,pile_awake,100,order_free,1,Shuffled,10,16,0,335,0,4,0.3944,0.4292,0.6140,0.4272,0.3908,1.4,69.2,90,94637ae718e9136e
+CURVE,pile_awake,100,order_free,24,Shuffled,10,16,0,335,0,4,0.5765,0.7351,1.3841,0.6197,0.5489,14.7,69.2,90,94637ae718e9136e
+CURVE,pile_asleep,500,order_free,1,Shuffled,10,16,0,0,500,0,0.0801,0.2946,0.3047,0.2946,0.0798,0.9,301.7,50,f07940d85c2c4c71
+CURVE,pile_asleep,500,order_free,24,Shuffled,10,16,0,0,500,0,0.2914,0.6273,0.7102,0.6054,0.2744,12.7,301.7,50,f07940d85c2c4c71
+CURVE,pile_awake,500,order_free,1,Shuffled,10,16,0,2104,0,9,2.8661,3.4746,5.1540,3.0269,2.8288,2.1,385.8,101,176b85360e9e389a
+CURVE,pile_awake,500,order_free,24,Shuffled,10,16,0,2104,0,9,4.0508,4.5356,5.1710,4.3390,3.7377,13.5,385.8,101,176b85360e9e389a
+RUN after
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+CURVE,mixed,100,order_free,1,Shuffled,10,16,0,132,0,2,0.1836,0.1922,0.1982,0.1919,0.1826,1.4,111.3,177,d0598b0b46b06ef4
+CURVE,mixed,100,order_free,24,Shuffled,10,16,0,132,0,2,0.3407,0.4066,0.4629,0.3787,0.3069,16.7,111.3,177,d0598b0b46b06ef4
+CURVE,mixed,500,order_free,1,Shuffled,10,16,0,1941,0,8,5.7793,5.9844,10.9307,5.9203,4.9238,19.8,1013.2,927,510b7f85fbee6556
+CURVE,mixed,500,order_free,24,Shuffled,10,16,0,1941,0,8,6.2771,7.0078,7.3604,6.8169,5.6855,16.0,1013.2,927,510b7f85fbee6556
+CURVE,pile_asleep,100,order_free,1,Shuffled,10,16,0,0,100,0,0.0154,0.0157,0.0220,0.0155,0.0154,0.6,43.1,31,584f27baa08f1891
+CURVE,pile_asleep,100,order_free,24,Shuffled,10,16,0,0,100,0,0.0505,0.0606,0.2094,0.0518,0.0476,14.6,43.1,31,584f27baa08f1891
+CURVE,pile_awake,100,order_free,1,Shuffled,10,16,0,335,0,4,0.3933,0.4265,2.3736,0.3917,0.3291,28.0,69.2,90,94637ae718e9136e
+CURVE,pile_awake,100,order_free,24,Shuffled,10,16,0,335,0,4,0.5584,0.6681,1.0299,0.6084,0.5080,22.1,69.2,90,94637ae718e9136e
+CURVE,pile_asleep,500,order_free,1,Shuffled,10,16,0,0,500,0,0.0815,0.2586,0.3309,0.2546,0.0811,2.4,301.7,50,f07940d85c2c4c71
+CURVE,pile_asleep,500,order_free,24,Shuffled,10,16,0,0,500,0,0.2863,0.6266,0.7853,0.5251,0.2688,25.8,301.7,50,f07940d85c2c4c71
+CURVE,pile_awake,500,order_free,1,Shuffled,10,16,0,2104,0,9,3.0205,3.7766,6.6778,3.4996,2.8932,26.3,385.8,101,176b85360e9e389a
+CURVE,pile_awake,500,order_free,24,Shuffled,10,16,0,2104,0,9,3.9007,4.4554,4.6997,4.3334,3.5268,18.1,385.8,101,176b85360e9e389a
+RUN before
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+CURVE,mixed,100,order_free,1,Shuffled,10,16,0,132,0,2,0.2058,0.2200,0.2297,0.2224,0.2046,1.9,116.3,166,d0598b0b46b06ef4
+CURVE,mixed,100,order_free,24,Shuffled,10,16,0,132,0,2,0.4006,0.4750,0.5477,0.4248,0.3796,11.0,121.2,437,d0598b0b46b06ef4
+CURVE,mixed,500,order_free,1,Shuffled,10,16,0,1941,0,8,4.9580,5.7623,8.8130,5.0470,4.9013,2.1,972.6,935,510b7f85fbee6556
+CURVE,mixed,500,order_free,24,Shuffled,10,16,0,1941,0,8,6.2545,7.0055,9.5993,6.6513,5.6900,13.6,996.2,2240,510b7f85fbee6556
+CURVE,pile_asleep,100,order_free,1,Shuffled,10,16,0,0,100,0,0.0159,0.0162,0.0226,0.0159,0.0158,0.6,43.1,31,584f27baa08f1891
+CURVE,pile_asleep,100,order_free,24,Shuffled,10,16,0,0,100,0,0.0506,0.0598,0.2633,0.0526,0.0468,14.2,43.1,31,584f27baa08f1891
+CURVE,pile_awake,100,order_free,1,Shuffled,10,16,0,335,0,4,0.3905,0.4482,0.4628,0.4171,0.3257,30.6,75.5,106,94637ae718e9136e
+CURVE,pile_awake,100,order_free,24,Shuffled,10,16,0,335,0,4,0.5988,0.7314,1.4218,0.6748,0.5490,20.9,79.7,368,94637ae718e9136e
+CURVE,pile_asleep,500,order_free,1,Shuffled,10,16,0,0,500,0,0.0770,0.5068,0.6039,0.4938,0.0769,1.8,256.0,56,f07940d85c2c4c71
+CURVE,pile_asleep,500,order_free,24,Shuffled,10,16,0,0,500,0,0.2514,0.9312,1.3859,0.7236,0.2188,36.6,264.7,504,f07940d85c2c4c71
+CURVE,pile_awake,500,order_free,1,Shuffled,10,16,0,2104,0,9,3.0966,3.9064,6.1465,3.2291,3.0373,2.8,393.3,125,176b85360e9e389a
+CURVE,pile_awake,500,order_free,24,Shuffled,10,16,0,2104,0,9,4.0220,4.4795,4.8753,4.3676,3.4724,19.3,392.8,1422,176b85360e9e389a
+RUN before
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+CURVE,mixed,100,order_free,1,Shuffled,10,16,0,132,0,2,0.2075,0.2191,0.2250,0.2226,0.2052,1.6,116.3,166,d0598b0b46b06ef4
+CURVE,mixed,100,order_free,24,Shuffled,10,16,0,132,0,2,0.3820,0.4525,0.5302,0.4151,0.3470,16.6,121.2,438,d0598b0b46b06ef4
+CURVE,mixed,500,order_free,1,Shuffled,10,16,0,1941,0,8,4.9263,6.0557,11.9716,5.0554,4.8771,7.3,972.6,935,510b7f85fbee6556
+CURVE,mixed,500,order_free,24,Shuffled,10,16,0,1941,0,8,6.2927,6.9662,7.5864,6.5467,5.4790,17.2,996.2,2237,510b7f85fbee6556
+CURVE,pile_asleep,100,order_free,1,Shuffled,10,16,0,0,100,0,0.0155,0.0157,0.0221,0.0156,0.0154,1.3,43.1,31,584f27baa08f1891
+CURVE,pile_asleep,100,order_free,24,Shuffled,10,16,0,0,100,0,0.0510,0.0684,0.1606,0.0525,0.0482,17.3,43.1,31,584f27baa08f1891
+CURVE,pile_awake,100,order_free,1,Shuffled,10,16,0,335,0,4,0.4054,0.4525,1.2331,0.3461,0.3270,30.3,75.5,106,94637ae718e9136e
+CURVE,pile_awake,100,order_free,24,Shuffled,10,16,0,335,0,4,0.5897,0.6831,0.7403,0.6200,0.5500,16.8,79.7,368,94637ae718e9136e
+CURVE,pile_asleep,500,order_free,1,Shuffled,10,16,0,0,500,0,0.0760,0.6132,0.7677,0.5682,0.0706,9.8,256.0,56,f07940d85c2c4c71
+CURVE,pile_asleep,500,order_free,24,Shuffled,10,16,0,0,500,0,0.2125,0.7731,1.0945,0.6934,0.1906,22.7,264.7,505,f07940d85c2c4c71
+CURVE,pile_awake,500,order_free,1,Shuffled,10,16,0,2104,0,9,3.1396,3.9502,9.3370,3.2314,3.0385,2.9,393.3,125,176b85360e9e389a
+CURVE,pile_awake,500,order_free,24,Shuffled,10,16,0,2104,0,9,3.9933,4.4989,4.6721,4.2059,3.6135,14.8,392.7,1418,176b85360e9e389a
+RUN after
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+CURVE,mixed,100,order_free,1,Shuffled,10,16,0,132,0,2,0.1840,0.1983,0.2328,0.1903,0.1826,1.9,111.3,177,d0598b0b46b06ef4
+CURVE,mixed,100,order_free,24,Shuffled,10,16,0,132,0,2,0.3390,0.4665,0.5403,0.3526,0.2946,26.0,111.3,177,d0598b0b46b06ef4
+CURVE,mixed,500,order_free,1,Shuffled,10,16,0,1941,0,8,4.8182,5.1183,7.7229,4.9364,4.7564,2.3,1013.2,927,510b7f85fbee6556
+CURVE,mixed,500,order_free,24,Shuffled,10,16,0,1941,0,8,6.3631,7.0701,7.5165,6.6425,5.7765,18.2,1013.2,927,510b7f85fbee6556
+CURVE,pile_asleep,100,order_free,1,Shuffled,10,16,0,0,100,0,0.0153,0.0155,0.0230,0.0154,0.0152,0.7,43.1,31,584f27baa08f1891
+CURVE,pile_asleep,100,order_free,24,Shuffled,10,16,0,0,100,0,0.0516,0.0636,0.1397,0.0529,0.0479,16.0,43.1,31,584f27baa08f1891
+CURVE,pile_awake,100,order_free,1,Shuffled,10,16,0,335,0,4,0.3715,0.4244,0.5943,0.3254,0.3075,30.4,69.2,90,94637ae718e9136e
+CURVE,pile_awake,100,order_free,24,Shuffled,10,16,0,335,0,4,0.5642,0.6690,0.9501,0.5876,0.4919,25.6,69.2,90,94637ae718e9136e
+CURVE,pile_asleep,500,order_free,1,Shuffled,10,16,0,0,500,0,0.0818,0.2626,0.2949,0.2561,0.0813,2.2,301.7,50,f07940d85c2c4c71
+CURVE,pile_asleep,500,order_free,24,Shuffled,10,16,0,0,500,0,0.2984,0.7638,1.3168,0.6133,0.2784,34.7,301.7,50,f07940d85c2c4c71
+CURVE,pile_awake,500,order_free,1,Shuffled,10,16,0,2104,0,9,2.8413,3.0671,3.7414,3.0346,2.8117,2.2,385.8,101,176b85360e9e389a
+CURVE,pile_awake,500,order_free,24,Shuffled,10,16,0,2104,0,9,3.8878,4.4104,5.0119,4.3395,3.5118,17.9,385.8,101,176b85360e9e389a
+RUN after
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+CURVE,mixed,100,order_free,1,Shuffled,10,16,0,132,0,2,0.1848,0.1930,0.2187,0.1900,0.1826,1.8,111.3,177,d0598b0b46b06ef4
+CURVE,mixed,100,order_free,24,Shuffled,10,16,0,132,0,2,0.3595,0.4334,0.5313,0.3872,0.3309,17.6,111.3,177,d0598b0b46b06ef4
+CURVE,mixed,500,order_free,1,Shuffled,10,16,0,1941,0,8,4.8087,5.0690,9.2762,4.9247,4.7342,3.0,1013.2,927,510b7f85fbee6556
+CURVE,mixed,500,order_free,24,Shuffled,10,16,0,1941,0,8,6.1221,6.8972,7.4570,6.5696,5.6445,14.4,1013.2,927,510b7f85fbee6556
+CURVE,pile_asleep,100,order_free,1,Shuffled,10,16,0,0,100,0,0.0154,0.0156,0.0223,0.0154,0.0154,0.6,43.1,31,584f27baa08f1891
+CURVE,pile_asleep,100,order_free,24,Shuffled,10,16,0,0,100,0,0.0528,0.0784,0.2098,0.0554,0.0496,18.7,43.1,31,584f27baa08f1891
+CURVE,pile_awake,100,order_free,1,Shuffled,10,16,0,335,0,4,0.3105,0.3327,0.3735,0.3336,0.3048,3.1,69.2,90,94637ae718e9136e
+CURVE,pile_awake,100,order_free,24,Shuffled,10,16,0,335,0,4,0.5834,0.6995,1.4643,0.6239,0.5459,15.1,69.2,90,94637ae718e9136e
+CURVE,pile_asleep,500,order_free,1,Shuffled,10,16,0,0,500,0,0.0820,0.2847,0.3540,0.2556,0.0815,4.0,301.7,50,f07940d85c2c4c71
+CURVE,pile_asleep,500,order_free,24,Shuffled,10,16,0,0,500,0,0.3216,0.7251,0.9223,0.6429,0.2825,30.1,301.7,50,f07940d85c2c4c71
+CURVE,pile_awake,500,order_free,1,Shuffled,10,16,0,2104,0,9,2.9193,3.7601,3.8121,3.0290,2.8386,26.9,385.8,101,176b85360e9e389a
+CURVE,pile_awake,500,order_free,24,Shuffled,10,16,0,2104,0,9,4.0315,4.4717,5.0435,4.2757,3.5470,18.2,385.8,101,176b85360e9e389a
+RUN before
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+CURVE,mixed,100,order_free,1,Shuffled,10,16,0,132,0,2,0.2065,0.2196,0.3642,0.2121,0.1665,27.8,116.3,166,d0598b0b46b06ef4
+CURVE,mixed,100,order_free,24,Shuffled,10,16,0,132,0,2,0.4009,0.4802,0.5203,0.4274,0.3765,12.2,121.2,438,d0598b0b46b06ef4
+CURVE,mixed,500,order_free,1,Shuffled,10,16,0,1941,0,8,4.9511,5.9411,11.6681,5.0803,4.8751,3.0,972.6,935,510b7f85fbee6556
+CURVE,mixed,500,order_free,24,Shuffled,10,16,0,1941,0,8,6.3399,6.9631,7.4252,6.7151,5.6319,15.3,996.1,2237,510b7f85fbee6556
+CURVE,pile_asleep,100,order_free,1,Shuffled,10,16,0,0,100,0,0.0154,0.0165,0.0329,0.0155,0.0154,1.3,43.1,31,584f27baa08f1891
+CURVE,pile_asleep,100,order_free,24,Shuffled,10,16,0,0,100,0,0.0515,0.0739,0.1724,0.0521,0.0486,17.9,43.1,31,584f27baa08f1891
+CURVE,pile_awake,100,order_free,1,Shuffled,10,16,0,335,0,4,0.3517,0.4496,0.6037,0.3979,0.3233,30.4,75.5,106,94637ae718e9136e
+CURVE,pile_awake,100,order_free,24,Shuffled,10,16,0,335,0,4,0.6009,0.7347,0.9244,0.6445,0.5525,18.3,79.7,368,94637ae718e9136e
+CURVE,pile_asleep,500,order_free,1,Shuffled,10,16,0,0,500,0,0.0767,0.6027,0.6062,0.5208,0.0704,18.5,256.0,56,f07940d85c2c4c71
+CURVE,pile_asleep,500,order_free,24,Shuffled,10,16,0,0,500,0,0.2359,0.7485,0.9791,0.6472,0.2226,24.5,264.7,506,f07940d85c2c4c71
+CURVE,pile_awake,500,order_free,1,Shuffled,10,16,0,2104,0,9,3.0836,4.1033,8.7376,3.2569,3.0455,6.0,393.3,125,176b85360e9e389a
+CURVE,pile_awake,500,order_free,24,Shuffled,10,16,0,2104,0,9,3.9493,4.4303,5.0973,4.1602,3.3999,17.9,392.7,1417,176b85360e9e389a
+RUN before
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+CURVE,mixed,100,order_free,1,Shuffled,10,16,0,132,0,2,0.2147,0.2298,0.5142,0.2298,0.2120,1.3,116.3,166,d0598b0b46b06ef4
+CURVE,mixed,100,order_free,24,Shuffled,10,16,0,132,0,2,0.3806,0.4752,0.5582,0.4419,0.3494,21.2,121.2,437,d0598b0b46b06ef4
+CURVE,mixed,500,order_free,1,Shuffled,10,16,0,1941,0,8,5.9095,6.1779,9.8382,6.0511,4.9260,22.6,972.6,935,510b7f85fbee6556
+CURVE,mixed,500,order_free,24,Shuffled,10,16,0,1941,0,8,6.0627,6.8551,7.4473,6.4571,5.4617,16.1,996.2,2235,510b7f85fbee6556
+CURVE,pile_asleep,100,order_free,1,Shuffled,10,16,0,0,100,0,0.0155,0.0164,0.0235,0.0155,0.0154,1.3,43.1,31,584f27baa08f1891
+CURVE,pile_asleep,100,order_free,24,Shuffled,10,16,0,0,100,0,0.0500,0.0717,0.1360,0.0559,0.0467,15.0,43.1,31,584f27baa08f1891
+CURVE,pile_awake,100,order_free,1,Shuffled,10,16,0,335,0,4,0.4319,0.4675,0.7762,0.4656,0.4290,1.2,75.5,106,94637ae718e9136e
+CURVE,pile_awake,100,order_free,24,Shuffled,10,16,0,335,0,4,0.5892,0.7119,1.9097,0.6455,0.5381,24.5,79.7,367,94637ae718e9136e
+CURVE,pile_asleep,500,order_free,1,Shuffled,10,16,0,0,500,0,0.0710,0.6286,0.7831,0.6033,0.0705,1.1,256.0,56,f07940d85c2c4c71
+CURVE,pile_asleep,500,order_free,24,Shuffled,10,16,0,0,500,0,0.2378,0.7639,0.9450,0.6689,0.1931,28.3,264.6,502,f07940d85c2c4c71
+CURVE,pile_awake,500,order_free,1,Shuffled,10,16,0,2104,0,9,3.1149,3.9343,7.3897,3.2377,3.0823,3.4,393.3,125,176b85360e9e389a
+CURVE,pile_awake,500,order_free,24,Shuffled,10,16,0,2104,0,9,3.8790,4.4196,4.7485,4.2021,3.3928,21.9,392.7,1413,176b85360e9e389a
+RUN after
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+CURVE,mixed,100,order_free,1,Shuffled,10,16,0,132,0,2,0.1835,0.1931,0.2195,0.1879,0.1805,2.9,111.3,177,d0598b0b46b06ef4
+CURVE,mixed,100,order_free,24,Shuffled,10,16,0,132,0,2,0.3254,0.3760,0.5768,0.3574,0.2790,26.7,111.3,177,d0598b0b46b06ef4
+CURVE,mixed,500,order_free,1,Shuffled,10,16,0,1941,0,8,4.8879,5.9459,11.1196,4.9883,4.7879,20.9,1013.2,927,510b7f85fbee6556
+CURVE,mixed,500,order_free,24,Shuffled,10,16,0,1941,0,8,6.1540,7.0857,7.9026,6.6379,5.6326,14.8,1013.2,927,510b7f85fbee6556
+CURVE,pile_asleep,100,order_free,1,Shuffled,10,16,0,0,100,0,0.0153,0.0158,0.0840,0.0153,0.0152,1.3,43.1,31,584f27baa08f1891
+CURVE,pile_asleep,100,order_free,24,Shuffled,10,16,0,0,100,0,0.0524,0.0666,0.1448,0.0559,0.0488,17.8,43.1,31,584f27baa08f1891
+CURVE,pile_awake,100,order_free,1,Shuffled,10,16,0,335,0,4,0.3917,0.4251,1.0155,0.3337,0.3023,31.0,69.2,90,94637ae718e9136e
+CURVE,pile_awake,100,order_free,24,Shuffled,10,16,0,335,0,4,0.5635,0.6778,0.7418,0.6209,0.5054,25.4,69.2,90,94637ae718e9136e
+CURVE,pile_asleep,500,order_free,1,Shuffled,10,16,0,0,500,0,0.0816,0.2590,0.3816,0.2540,0.0812,2.0,301.7,50,f07940d85c2c4c71
+CURVE,pile_asleep,500,order_free,24,Shuffled,10,16,0,0,500,0,0.2793,0.6671,1.0153,0.5912,0.2639,20.3,301.7,50,f07940d85c2c4c71
+CURVE,pile_awake,500,order_free,1,Shuffled,10,16,0,2104,0,9,2.8527,3.6997,9.3658,3.0296,2.8174,3.0,385.8,101,176b85360e9e389a
+CURVE,pile_awake,500,order_free,24,Shuffled,10,16,0,2104,0,9,3.9789,4.4941,5.0301,4.3708,3.5441,17.9,385.8,101,176b85360e9e389a
+RUN after
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+CURVE,mixed,100,order_free,1,Shuffled,10,16,0,132,0,2,0.1833,0.1911,0.2029,0.1898,0.1816,1.6,111.3,177,d0598b0b46b06ef4
+CURVE,mixed,100,order_free,24,Shuffled,10,16,0,132,0,2,0.3504,0.3905,0.5979,0.3611,0.3282,14.4,111.3,177,d0598b0b46b06ef4
+CURVE,mixed,500,order_free,1,Shuffled,10,16,0,1941,0,8,4.8246,5.8527,12.7615,4.9527,4.7051,23.0,1013.2,927,510b7f85fbee6556
+CURVE,mixed,500,order_free,24,Shuffled,10,16,0,1941,0,8,6.3066,7.0766,7.5819,6.9501,5.6715,17.8,1013.2,927,510b7f85fbee6556
+CURVE,pile_asleep,100,order_free,1,Shuffled,10,16,0,0,100,0,0.0144,0.0147,0.0189,0.0144,0.0143,2.1,43.1,31,584f27baa08f1891
+CURVE,pile_asleep,100,order_free,24,Shuffled,10,16,0,0,100,0,0.0517,0.0616,0.1400,0.0528,0.0484,15.4,43.1,31,584f27baa08f1891
+CURVE,pile_awake,100,order_free,1,Shuffled,10,16,0,335,0,4,0.3104,0.4225,0.4971,0.3308,0.3058,29.5,69.2,90,94637ae718e9136e
+CURVE,pile_awake,100,order_free,24,Shuffled,10,16,0,335,0,4,0.5875,0.7458,1.6855,0.6241,0.5508,16.8,69.2,90,94637ae718e9136e
+CURVE,pile_asleep,500,order_free,1,Shuffled,10,16,0,0,500,0,0.0799,0.2986,0.3892,0.2941,0.0793,1.4,301.7,50,f07940d85c2c4c71
+CURVE,pile_asleep,500,order_free,24,Shuffled,10,16,0,0,500,0,0.3068,0.6572,0.7704,0.6119,0.2738,18.8,301.7,50,f07940d85c2c4c71
+CURVE,pile_awake,500,order_free,1,Shuffled,10,16,0,2104,0,9,2.9812,3.7756,9.9017,3.5055,2.8481,26.4,385.8,101,176b85360e9e389a
+CURVE,pile_awake,500,order_free,24,Shuffled,10,16,0,2104,0,9,3.9673,4.4283,5.1003,4.3485,3.5258,16.2,385.8,101,176b85360e9e389a
+RUN before
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+CURVE,mixed,100,order_free,1,Shuffled,10,16,0,132,0,2,0.2073,0.2265,0.2825,0.2265,0.2066,1.7,116.3,166,d0598b0b46b06ef4
+CURVE,mixed,100,order_free,24,Shuffled,10,16,0,132,0,2,0.3988,0.4724,0.6413,0.4144,0.3724,14.9,121.2,437,d0598b0b46b06ef4
+CURVE,mixed,500,order_free,1,Shuffled,10,16,0,1941,0,8,5.0487,6.1132,10.7084,6.0315,4.8969,21.6,972.6,935,510b7f85fbee6556
+CURVE,mixed,500,order_free,24,Shuffled,10,16,0,1941,0,8,6.1427,7.0677,7.2902,6.8531,5.5758,16.2,996.2,2238,510b7f85fbee6556
+CURVE,pile_asleep,100,order_free,1,Shuffled,10,16,0,0,100,0,0.0152,0.0155,0.0217,0.0153,0.0151,0.7,43.1,31,584f27baa08f1891
+CURVE,pile_asleep,100,order_free,24,Shuffled,10,16,0,0,100,0,0.0516,0.0764,0.1886,0.0563,0.0486,14.9,43.1,31,584f27baa08f1891
+CURVE,pile_awake,100,order_free,1,Shuffled,10,16,0,335,0,4,0.4126,0.4480,1.1182,0.3483,0.3257,30.5,75.5,106,94637ae718e9136e
+CURVE,pile_awake,100,order_free,24,Shuffled,10,16,0,335,0,4,0.6067,0.7199,0.8236,0.6544,0.5728,14.2,79.7,368,94637ae718e9136e
+CURVE,pile_asleep,500,order_free,1,Shuffled,10,16,0,0,500,0,0.0768,0.5140,0.6752,0.4983,0.0765,1.5,256.0,56,f07940d85c2c4c71
+CURVE,pile_asleep,500,order_free,24,Shuffled,10,16,0,0,500,0,0.2404,0.7811,1.1097,0.7371,0.2206,28.1,264.7,502,f07940d85c2c4c71
+CURVE,pile_awake,500,order_free,1,Shuffled,10,16,0,2104,0,9,3.1722,4.0066,6.6145,3.2780,3.0538,27.3,393.3,125,176b85360e9e389a
+CURVE,pile_awake,500,order_free,24,Shuffled,10,16,0,2104,0,9,3.9784,4.4644,4.8492,4.2722,3.4376,19.9,392.7,1420,176b85360e9e389a
+RUN before
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+CURVE,mixed,100,order_free,1,Shuffled,10,16,0,132,0,2,0.1622,0.2085,0.2438,0.1686,0.1596,27.8,116.3,166,d0598b0b46b06ef4
+CURVE,mixed,100,order_free,24,Shuffled,10,16,0,132,0,2,0.4003,0.4604,0.5153,0.4283,0.3786,13.4,121.2,437,d0598b0b46b06ef4
+CURVE,mixed,500,order_free,1,Shuffled,10,16,0,1941,0,8,4.9544,6.0690,9.4449,5.0451,4.8675,21.4,972.6,935,510b7f85fbee6556
+CURVE,mixed,500,order_free,24,Shuffled,10,16,0,1941,0,8,6.1588,6.9957,7.7629,6.4720,5.5544,17.4,996.3,2243,510b7f85fbee6556
+CURVE,pile_asleep,100,order_free,1,Shuffled,10,16,0,0,100,0,0.0147,0.0150,0.0193,0.0148,0.0146,0.7,43.1,31,584f27baa08f1891
+CURVE,pile_asleep,100,order_free,24,Shuffled,10,16,0,0,100,0,0.0522,0.0646,0.2050,0.0532,0.0484,14.9,43.1,31,584f27baa08f1891
+CURVE,pile_awake,100,order_free,1,Shuffled,10,16,0,335,0,4,0.3251,0.4225,1.2845,0.3464,0.3199,29.3,75.5,106,94637ae718e9136e
+CURVE,pile_awake,100,order_free,24,Shuffled,10,16,0,335,0,4,0.6087,0.6924,1.5967,0.6643,0.5761,10.8,79.7,368,94637ae718e9136e
+CURVE,pile_asleep,500,order_free,1,Shuffled,10,16,0,0,500,0,0.0767,0.5080,0.5823,0.4956,0.0764,1.2,256.0,56,f07940d85c2c4c71
+CURVE,pile_asleep,500,order_free,24,Shuffled,10,16,0,0,500,0,0.2432,0.8851,1.6604,0.7114,0.2282,28.0,264.7,506,f07940d85c2c4c71
+CURVE,pile_awake,500,order_free,1,Shuffled,10,16,0,2104,0,9,3.8931,4.1208,4.3192,4.1242,3.8799,0.6,393.3,125,176b85360e9e389a
+CURVE,pile_awake,500,order_free,24,Shuffled,10,16,0,2104,0,9,4.0330,4.4449,4.7302,4.3000,3.5783,15.8,392.6,1417,176b85360e9e389a
+RUN after
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+CURVE,mixed,100,order_free,1,Shuffled,10,16,0,132,0,2,0.1827,0.1923,0.1990,0.1895,0.1802,2.4,111.3,177,d0598b0b46b06ef4
+CURVE,mixed,100,order_free,24,Shuffled,10,16,0,132,0,2,0.3048,0.3898,0.5098,0.3542,0.2706,25.9,111.3,177,d0598b0b46b06ef4
+CURVE,mixed,500,order_free,1,Shuffled,10,16,0,1941,0,8,4.8218,5.8741,7.9065,4.8976,4.7384,3.9,1013.2,927,510b7f85fbee6556
+CURVE,mixed,500,order_free,24,Shuffled,10,16,0,1941,0,8,6.4471,7.2485,7.6558,6.6731,5.8901,15.3,1013.2,927,510b7f85fbee6556
+CURVE,pile_asleep,100,order_free,1,Shuffled,10,16,0,0,100,0,0.0144,0.0157,0.0187,0.0156,0.0142,2.1,43.1,31,584f27baa08f1891
+CURVE,pile_asleep,100,order_free,24,Shuffled,10,16,0,0,100,0,0.0540,0.0817,0.1771,0.0577,0.0497,22.7,43.1,31,584f27baa08f1891
+CURVE,pile_awake,100,order_free,1,Shuffled,10,16,0,335,0,4,0.3908,0.4404,1.9728,0.4216,0.3230,28.0,69.2,90,94637ae718e9136e
+CURVE,pile_awake,100,order_free,24,Shuffled,10,16,0,335,0,4,0.5535,0.6943,1.1985,0.5951,0.4726,30.3,69.2,90,94637ae718e9136e
+CURVE,pile_asleep,500,order_free,1,Shuffled,10,16,0,0,500,0,0.0792,0.2906,0.3712,0.2888,0.0790,0.7,301.7,50,f07940d85c2c4c71
+CURVE,pile_asleep,500,order_free,24,Shuffled,10,16,0,0,500,0,0.2959,0.6759,0.8504,0.6215,0.2737,27.1,301.7,50,f07940d85c2c4c71
+CURVE,pile_awake,500,order_free,1,Shuffled,10,16,0,2104,0,9,2.8354,3.0634,3.5474,3.0259,2.8250,2.1,385.8,101,176b85360e9e389a
+CURVE,pile_awake,500,order_free,24,Shuffled,10,16,0,2104,0,9,3.9615,4.5002,5.0006,4.4101,3.6312,15.3,385.8,101,176b85360e9e389a
+RUN after
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+CURVE,mixed,100,order_free,1,Shuffled,10,16,0,132,0,2,0.1480,0.1972,0.2455,0.1460,0.1399,32.9,111.3,177,d0598b0b46b06ef4
+CURVE,mixed,100,order_free,24,Shuffled,10,16,0,132,0,2,0.3580,0.4105,0.4455,0.3781,0.3370,10.2,111.3,177,d0598b0b46b06ef4
+CURVE,mixed,500,order_free,1,Shuffled,10,16,0,1941,0,8,5.4319,5.9180,10.4304,5.7274,4.8286,20.5,1013.2,927,510b7f85fbee6556
+CURVE,mixed,500,order_free,24,Shuffled,10,16,0,1941,0,8,6.1151,7.1401,8.2385,6.6173,5.6684,14.5,1013.2,927,510b7f85fbee6556
+CURVE,pile_asleep,100,order_free,1,Shuffled,10,16,0,0,100,0,0.0143,0.0145,0.0206,0.0144,0.0142,0.7,43.1,31,584f27baa08f1891
+CURVE,pile_asleep,100,order_free,24,Shuffled,10,16,0,0,100,0,0.0512,0.0644,0.3428,0.0541,0.0481,15.6,43.1,31,584f27baa08f1891
+CURVE,pile_awake,100,order_free,1,Shuffled,10,16,0,335,0,4,0.3940,0.4313,0.6280,0.4118,0.3798,1.8,69.2,90,94637ae718e9136e
+CURVE,pile_awake,100,order_free,24,Shuffled,10,16,0,335,0,4,0.5816,0.6965,1.0071,0.6290,0.5539,14.4,69.2,90,94637ae718e9136e
+CURVE,pile_asleep,500,order_free,1,Shuffled,10,16,0,0,500,0,0.0795,0.2932,0.3565,0.2906,0.0793,0.7,301.7,50,f07940d85c2c4c71
+CURVE,pile_asleep,500,order_free,24,Shuffled,10,16,0,0,500,0,0.2946,0.6488,0.7429,0.5982,0.2805,16.2,301.7,50,f07940d85c2c4c71
+CURVE,pile_awake,500,order_free,1,Shuffled,10,16,0,2104,0,9,3.0188,3.7640,6.7303,3.0146,2.8436,26.4,385.8,101,176b85360e9e389a
+CURVE,pile_awake,500,order_free,24,Shuffled,10,16,0,2104,0,9,4.0062,4.4035,4.5692,4.1287,3.6079,16.5,385.8,101,176b85360e9e389a
+RUN before
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+CURVE,mixed,100,order_free,1,Shuffled,10,16,0,132,0,2,0.1632,0.1745,0.2734,0.1713,0.1603,2.9,116.3,166,d0598b0b46b06ef4
+CURVE,mixed,100,order_free,24,Shuffled,10,16,0,132,0,2,0.3992,0.4889,0.6696,0.4297,0.3764,15.7,121.2,437,d0598b0b46b06ef4
+CURVE,mixed,500,order_free,1,Shuffled,10,16,0,1941,0,8,5.9781,6.9513,8.3915,6.1250,4.9777,21.9,972.6,935,510b7f85fbee6556
+CURVE,mixed,500,order_free,24,Shuffled,10,16,0,1941,0,8,6.4218,8.0383,9.5868,7.4398,6.0006,21.5,995.2,2195,510b7f85fbee6556
+CURVE,pile_asleep,100,order_free,1,Shuffled,10,16,0,0,100,0,0.0147,0.0149,0.0235,0.0149,0.0147,0.7,43.1,31,584f27baa08f1891
+CURVE,pile_asleep,100,order_free,24,Shuffled,10,16,0,0,100,0,0.0503,0.1034,0.8131,0.0529,0.0471,62.3,43.1,31,584f27baa08f1891
+CURVE,pile_awake,100,order_free,1,Shuffled,10,16,0,335,0,4,0.4179,0.5864,0.9762,0.4540,0.3334,29.2,75.5,106,94637ae718e9136e
+CURVE,pile_awake,100,order_free,24,Shuffled,10,16,0,335,0,4,0.6436,1.4572,2.3305,0.7770,0.5627,84.4,79.6,362,94637ae718e9136e
+CURVE,pile_asleep,500,order_free,1,Shuffled,10,16,0,0,500,0,0.0785,0.6546,1.3434,0.6260,0.0763,14.7,256.0,56,f07940d85c2c4c71
+CURVE,pile_asleep,500,order_free,24,Shuffled,10,16,0,0,500,0,0.2258,1.1588,2.3736,0.7435,0.1724,151.6,264.5,486,f07940d85c2c4c71
+CURVE,pile_awake,500,order_free,1,Shuffled,10,16,0,2104,0,9,3.7028,4.7112,5.7824,4.3928,3.1853,26.0,393.3,125,176b85360e9e389a
+CURVE,pile_awake,500,order_free,24,Shuffled,10,16,0,2104,0,9,4.2554,5.7111,6.6324,4.7142,3.8038,30.7,391.9,1332,176b85360e9e389a
+RUN before
+# physics_bench profile: 24 logical cores, windows x86_64, ticks 60 x repeats 5
+SIZES,body_bytes,104,pass_state_bytes,136,press_bytes,64,grain_motion_bytes,20
+PROFILE,scene,bodies,threads,order,iterations,reach,pairs,moving,still,total_ms,gather_ms,links_ms,still_scan_ms,pairs_ms,solve_ms,wake_ms,finish_ms,stats_ms,write_back_ms,drop_ms,solve_setup_ms,solve_estimate_ms,solve_first_last_ms,solve_middle_ms
+# mixed 100: built in 0 ms, warmed 150 ticks in 64 ms
+PROFILE,mixed,100,1,Shuffled,10,16,132,100,false,0.1565,0.0020,0.0000,0.0000,0.0394,0.1112,0.0000,0.0025,0.0001,0.0004,0.0002,0.0010,0.0045,0.0234,0.0868
+PROFILE,mixed,100,24,Shuffled,10,16,132,100,false,0.3643,0.0032,0.0001,0.0000,0.1032,0.1908,0.0001,0.0498,0.0001,0.0009,0.0005,0.0137,0.0021,0.0271,0.1147
+# mixed 500: built in 0 ms, warmed 150 ticks in 789 ms
+PROFILE,mixed,500,1,Shuffled,10,16,1941,500,false,4.9109,0.0110,0.0002,0.0001,0.3421,4.4793,0.0003,0.0145,0.0003,0.0017,0.0013,0.0098,0.1766,0.6952,3.4983
+PROFILE,mixed,500,24,Shuffled,10,16,1941,500,false,5.5768,0.0155,0.0002,0.0002,0.3303,4.7368,0.0002,0.0919,0.0005,0.0017,0.0014,0.0540,0.0804,0.7168,3.2688
+# pile 100: built in 0 ms, warmed 163 ticks in 77 ms
+PROFILE,pile_asleep,100,1,Shuffled,10,16,0,0,true,0.0142,0.0016,0.0000,0.0000,0.0000,0.0111,0.0004,0.0005,0.0000,0.0003,0.0000,0.0005,0.0000,0.0021,0.0085
+PROFILE,pile_asleep,100,24,Shuffled,10,16,0,0,true,0.0179,0.0020,0.0000,0.0000,0.0000,0.0131,0.0005,0.0015,0.0001,0.0004,0.0001,0.0020,0.0000,0.0000,0.0037
+PROFILE,pile_awake,100,1,Shuffled,10,16,335,100,false,0.3179,0.0022,0.0000,0.0000,0.0575,0.2504,0.0001,0.0026,0.0000,0.0004,0.0002,0.0010,0.0000,0.0626,0.1958
+PROFILE,pile_awake,100,24,Shuffled,10,16,335,100,false,0.5792,0.0033,0.0001,0.0000,0.1061,0.3781,0.0002,0.0549,0.0001,0.0011,0.0008,0.0221,0.0000,0.0762,0.2306
+# pile 500: built in 0 ms, warmed 219 ticks in 401 ms
+PROFILE,pile_asleep,500,1,Shuffled,10,16,0,0,true,0.0722,0.0074,0.0000,0.0002,0.0001,0.0570,0.0018,0.0030,0.0003,0.0007,0.0003,0.0030,0.0000,0.0108,0.0432
+PROFILE,pile_asleep,500,24,Shuffled,10,16,0,0,true,0.1010,0.0097,0.0001,0.0003,0.0001,0.0639,0.0020,0.0052,0.0004,0.0012,0.0008,0.0057,0.0000,0.0046,0.0427
+PROFILE,pile_awake,500,1,Shuffled,10,16,2104,500,false,2.9973,0.0079,0.0000,0.0001,0.4089,2.5629,0.0001,0.0130,0.0002,0.0008,0.0006,0.0060,0.0000,0.5524,1.9962
+PROFILE,pile_awake,500,24,Shuffled,10,16,2104,500,false,3.5898,0.0131,0.0002,0.0002,0.3572,2.9219,0.0003,0.1202,0.0005,0.0019,0.0015,0.0604,0.0000,0.5779,2.1367
+RUN after
+# physics_bench profile: 24 logical cores, windows x86_64, ticks 60 x repeats 5
+SIZES,body_bytes,104,pass_state_bytes,136,press_bytes,64,grain_motion_bytes,20
+PROFILE,scene,bodies,threads,order,iterations,reach,pairs,moving,still,total_ms,gather_ms,order_ms,links_ms,still_scan_ms,pairs_ms,solve_ms,wake_ms,finish_ms,stats_ms,write_back_ms,drop_ms,solve_setup_ms,solve_estimate_ms,solve_first_last_ms,solve_middle_ms
+# mixed 100: built in 0 ms, warmed 150 ticks in 45 ms
+PROFILE,mixed,100,1,Shuffled,10,16,132,100,false,0.1278,0.0019,0.0000,0.0000,0.0000,0.0159,0.1061,0.0000,0.0024,0.0000,0.0003,0.0002,0.0009,0.0040,0.0224,0.0829
+PROFILE,mixed,100,24,Shuffled,10,16,132,100,false,0.3033,0.0032,0.0001,0.0001,0.0000,0.0244,0.2109,0.0001,0.0532,0.0001,0.0008,0.0006,0.0563,0.0000,0.0315,0.1479
+# mixed 500: built in 1 ms, warmed 150 ticks in 776 ms
+PROFILE,mixed,500,1,Shuffled,10,16,1941,500,false,4.5700,0.0115,0.0122,0.0001,0.0001,0.1990,4.2968,0.0003,0.0132,0.0002,0.0009,0.0009,0.0125,0.0587,0.6956,3.3772
+PROFILE,mixed,500,24,Shuffled,10,16,1941,500,false,5.5401,0.0142,0.1055,0.0003,0.0007,0.2140,4.6938,0.0004,0.1889,0.0004,0.0017,0.0018,0.1577,0.0000,0.6476,3.2410
+# pile 100: built in 0 ms, warmed 163 ticks in 52 ms
+PROFILE,pile_asleep,100,1,Shuffled,10,16,0,0,true,0.0153,0.0018,0.0000,0.0000,0.0000,0.0000,0.0115,0.0004,0.0007,0.0000,0.0003,0.0001,0.0007,0.0000,0.0039,0.0068
+PROFILE,pile_asleep,100,24,Shuffled,10,16,0,0,true,0.0458,0.0020,0.0000,0.0000,0.0000,0.0000,0.0314,0.0004,0.0094,0.0001,0.0004,0.0001,0.0206,0.0000,0.0000,0.0051
+PROFILE,pile_awake,100,1,Shuffled,10,16,335,100,false,0.2816,0.0019,0.0000,0.0000,0.0000,0.0228,0.2531,0.0000,0.0025,0.0000,0.0002,0.0002,0.0009,0.0000,0.0648,0.1970
+PROFILE,pile_awake,100,24,Shuffled,10,16,335,100,false,0.4950,0.0032,0.0001,0.0001,0.0000,0.0311,0.3910,0.0002,0.0579,0.0002,0.0008,0.0007,0.0675,0.0000,0.0818,0.2902
+# pile 500: built in 0 ms, warmed 219 ticks in 321 ms
+PROFILE,pile_asleep,500,1,Shuffled,10,16,0,0,true,0.0796,0.0070,0.0080,0.0000,0.0002,0.0001,0.0564,0.0015,0.0025,0.0002,0.0006,0.0002,0.0027,0.0000,0.0151,0.0341
+PROFILE,pile_asleep,500,24,Shuffled,10,16,0,0,true,0.2995,0.0098,0.0637,0.0001,0.0010,0.0001,0.1412,0.0019,0.0593,0.0004,0.0010,0.0007,0.0398,0.0000,0.0077,0.0440
+PROFILE,pile_awake,500,1,Shuffled,10,16,2104,500,false,2.7719,0.0078,0.0106,0.0000,0.0001,0.1559,2.5823,0.0001,0.0127,0.0002,0.0007,0.0006,0.0060,0.0000,0.5575,2.0127
+PROFILE,pile_awake,500,24,Shuffled,10,16,2104,500,false,3.6319,0.0124,0.0805,0.0002,0.0008,0.1769,2.9972,0.0003,0.1076,0.0005,0.0015,0.0013,0.0912,0.0000,0.5958,2.2251
+RUN after
+# physics_bench profile: 24 logical cores, windows x86_64, ticks 60 x repeats 5
+SIZES,body_bytes,104,pass_state_bytes,136,press_bytes,64,grain_motion_bytes,20
+PROFILE,scene,bodies,threads,order,iterations,reach,pairs,moving,still,total_ms,gather_ms,order_ms,links_ms,still_scan_ms,pairs_ms,solve_ms,wake_ms,finish_ms,stats_ms,write_back_ms,drop_ms,solve_setup_ms,solve_estimate_ms,solve_first_last_ms,solve_middle_ms
+# mixed 100: built in 0 ms, warmed 150 ticks in 45 ms
+PROFILE,mixed,100,1,Shuffled,10,16,132,100,false,0.1279,0.0019,0.0000,0.0000,0.0000,0.0159,0.1067,0.0000,0.0024,0.0000,0.0003,0.0002,0.0010,0.0040,0.0215,0.0846
+PROFILE,mixed,100,24,Shuffled,10,16,132,100,false,0.2994,0.0033,0.0001,0.0001,0.0000,0.0249,0.2084,0.0001,0.0534,0.0001,0.0008,0.0006,0.0581,0.0000,0.0317,0.1441
+# mixed 500: built in 1 ms, warmed 150 ticks in 776 ms
+PROFILE,mixed,500,1,Shuffled,10,16,1941,500,false,4.5730,0.0106,0.0114,0.0001,0.0001,0.1971,4.3096,0.0002,0.0132,0.0002,0.0009,0.0008,0.0104,0.0540,0.6945,3.3994
+PROFILE,mixed,500,24,Shuffled,10,16,1941,500,false,5.5048,0.0121,0.1028,0.0003,0.0008,0.2167,4.7237,0.0002,0.1908,0.0004,0.0017,0.0016,0.1493,0.0000,0.7007,3.2960
+# pile 100: built in 0 ms, warmed 163 ticks in 53 ms
+PROFILE,pile_asleep,100,1,Shuffled,10,16,0,0,true,0.0153,0.0019,0.0000,0.0000,0.0000,0.0000,0.0115,0.0004,0.0007,0.0000,0.0003,0.0001,0.0006,0.0000,0.0022,0.0086
+PROFILE,pile_asleep,100,24,Shuffled,10,16,0,0,true,0.0462,0.0020,0.0000,0.0000,0.0000,0.0000,0.0317,0.0005,0.0100,0.0001,0.0004,0.0001,0.0202,0.0000,0.0000,0.0051
+PROFILE,pile_awake,100,1,Shuffled,10,16,335,100,false,0.2821,0.0019,0.0000,0.0000,0.0000,0.0229,0.2531,0.0000,0.0025,0.0000,0.0002,0.0002,0.0010,0.0000,0.0638,0.1962
+PROFILE,pile_awake,100,24,Shuffled,10,16,335,100,false,0.5060,0.0032,0.0001,0.0001,0.0000,0.0311,0.3969,0.0002,0.0582,0.0001,0.0008,0.0007,0.0683,0.0000,0.0816,0.2933
+# pile 500: built in 0 ms, warmed 219 ticks in 319 ms
+PROFILE,pile_asleep,500,1,Shuffled,10,16,0,0,true,0.0803,0.0071,0.0079,0.0000,0.0002,0.0001,0.0566,0.0015,0.0025,0.0002,0.0006,0.0002,0.0028,0.0000,0.0109,0.0428
+PROFILE,pile_asleep,500,24,Shuffled,10,16,0,0,true,0.3042,0.0100,0.0676,0.0001,0.0009,0.0001,0.1419,0.0019,0.0601,0.0005,0.0011,0.0007,0.0404,0.0000,0.0088,0.0437
+PROFILE,pile_awake,500,1,Shuffled,10,16,2104,500,false,2.7513,0.0077,0.0106,0.0000,0.0001,0.1554,2.5616,0.0001,0.0125,0.0002,0.0007,0.0005,0.0058,0.0000,0.5483,1.9999
+PROFILE,pile_awake,500,24,Shuffled,10,16,2104,500,false,3.6211,0.0114,0.0827,0.0002,0.0008,0.1774,2.9928,0.0002,0.1271,0.0005,0.0015,0.0015,0.0917,0.0000,0.5992,2.1830
+RUN before
+# physics_bench profile: 24 logical cores, windows x86_64, ticks 60 x repeats 5
+SIZES,body_bytes,104,pass_state_bytes,136,press_bytes,64,grain_motion_bytes,20
+PROFILE,scene,bodies,threads,order,iterations,reach,pairs,moving,still,total_ms,gather_ms,links_ms,still_scan_ms,pairs_ms,solve_ms,wake_ms,finish_ms,stats_ms,write_back_ms,drop_ms,solve_setup_ms,solve_estimate_ms,solve_first_last_ms,solve_middle_ms
+# mixed 100: built in 0 ms, warmed 150 ticks in 53 ms
+PROFILE,mixed,100,1,Shuffled,10,16,132,100,false,0.1488,0.0019,0.0000,0.0000,0.0369,0.1064,0.0000,0.0024,0.0000,0.0003,0.0003,0.0009,0.0041,0.0219,0.0845
+PROFILE,mixed,100,24,Shuffled,10,16,132,100,false,0.3974,0.0033,0.0000,0.0000,0.1172,0.2091,0.0001,0.0529,0.0001,0.0009,0.0006,0.0141,0.0014,0.0310,0.1516
+# mixed 500: built in 1 ms, warmed 150 ticks in 743 ms
+PROFILE,mixed,500,1,Shuffled,10,16,1941,500,false,4.6466,0.0082,0.0000,0.0001,0.3218,4.2964,0.0001,0.0131,0.0002,0.0009,0.0005,0.0086,0.0867,0.6768,3.3674
+PROFILE,mixed,500,24,Shuffled,10,16,1941,500,false,5.5915,0.0117,0.0002,0.0002,0.4171,4.7011,0.0002,0.1458,0.0004,0.0020,0.0015,0.0755,0.0000,0.7238,3.3171
+# pile 100: built in 0 ms, warmed 163 ticks in 59 ms
+PROFILE,pile_asleep,100,1,Shuffled,10,16,0,0,true,0.0151,0.0018,0.0000,0.0000,0.0000,0.0114,0.0004,0.0007,0.0000,0.0003,0.0001,0.0006,0.0000,0.0021,0.0085
+PROFILE,pile_asleep,100,24,Shuffled,10,16,0,0,true,0.0463,0.0019,0.0000,0.0000,0.0000,0.0314,0.0004,0.0099,0.0001,0.0004,0.0001,0.0206,0.0000,0.0000,0.0047
+PROFILE,pile_awake,100,1,Shuffled,10,16,335,100,false,0.3051,0.0018,0.0000,0.0000,0.0544,0.2451,0.0000,0.0025,0.0000,0.0003,0.0002,0.0010,0.0000,0.0613,0.1928
+PROFILE,pile_awake,100,24,Shuffled,10,16,335,100,false,0.5707,0.0031,0.0001,0.0000,0.1092,0.3795,0.0002,0.0575,0.0001,0.0009,0.0007,0.0216,0.0000,0.0766,0.2756
+# pile 500: built in 0 ms, warmed 219 ticks in 335 ms
+PROFILE,pile_asleep,500,1,Shuffled,10,16,0,0,true,0.0710,0.0074,0.0000,0.0003,0.0001,0.0565,0.0019,0.0033,0.0003,0.0006,0.0003,0.0029,0.0000,0.0107,0.0429
+PROFILE,pile_asleep,500,24,Shuffled,10,16,0,0,true,0.2225,0.0100,0.0001,0.0003,0.0001,0.1423,0.0019,0.0599,0.0004,0.0013,0.0007,0.0447,0.0000,0.0096,0.0422
+PROFILE,pile_awake,500,1,Shuffled,10,16,2104,500,false,2.9847,0.0077,0.0000,0.0001,0.4079,2.5538,0.0001,0.0130,0.0002,0.0008,0.0006,0.0058,0.0000,0.5494,2.0020
+PROFILE,pile_awake,500,24,Shuffled,10,16,2104,500,false,3.6955,0.0129,0.0002,0.0002,0.3809,2.9710,0.0003,0.1081,0.0005,0.0018,0.0015,0.0629,0.0000,0.5848,2.1561
+kevin_build: exit 0 after 956 s

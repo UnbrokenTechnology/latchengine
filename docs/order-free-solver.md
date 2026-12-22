@@ -28,6 +28,8 @@ A body pushed by several others at once would overshoot if each push acted alone
 
 All arithmetic is fixed point ([same-bits.md](same-bits.md)). Rounding is to the nearest value with halves away from zero, so both sides of a relation round to opposite pushes. A sphere's diameter and the contact margin together are at most 40 m (`SphereParams::LARGEST`); beyond that the resolver returns an error.
 
+The solver's own arrays are not in storage order. From 1,024 bodies on, after copying the bodies out of the world, it sorts them along a curve through the cells of a grid (`cell_order.rs`), its own and a neighbour's copies apart, so that bodies near each other in space are near in memory, and writes the results back through the same index. That order comes from the positions at the start of the tick. It cannot change a result, because no order can. The pair search (`pair_grid.rs`) puts each body in one cell of a grid for its size, looks into the cells around it, and tests every pair it finds with the same rule as always, so the grid cannot change which pairs are related.
+
 The solver's own arrays are not in storage order. After copying the bodies out of the world it sorts them along a curve through the cells of a grid (`cell_order.rs`), its own and a neighbour's copies apart, so that bodies near each other in space are near in memory, and writes the results back through the same index. That order comes from the positions at the start of the tick. It cannot change a result, because no order can. The pair search (`pair_grid.rs`) puts each body in one cell of a grid for its size, looks into the cells around it, and tests every pair it finds with the same rule as always, so the grid cannot change which pairs are related.
 
 ## Places and momentum

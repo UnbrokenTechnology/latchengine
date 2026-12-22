@@ -28,6 +28,8 @@ Status: `open` (nobody), `claimed`, `in review`, `merged`, `dropped`. The letter
 
 
 | A pair search, S spatial row order | `collision/order_free/relations.rs`, new `cell_order.rs` and `pair_grid.rs`, the copy-out order | claimed | `karen/perf-pair-search-order` | Karen job 9926 | 2026-12-21 |
+
+| A pair search, S spatial row order | `collision/order_free/relations.rs`, new `cell_order.rs` and `pair_grid.rs`, the copy-out order | in review | `karen/perf-pair-search-order` | Karen job 9926 | 2026-12-21 |
 | B pass kernel | `collision/order_free/solver.rs`, `pair_push.rs`, `light_body.rs` | open, after fixed point lands | | | |
 | C sleeping costs nothing | `collision/order_free/tick.rs`, `wake.rs` (+ a new file) | open | | | |
 | D tick memory | `collision/order_free/gather.rs`, `body.rs`, `collision/grain_writeback.rs`, `region_resolver.rs` (the `run_order_free` part) | in review | `karen/perf-tick-memory` | Karen job 9927 | 2026-12-21 |
@@ -210,3 +212,25 @@ Measured again on 22 Dec after the rebase onto #103 (whole-number solver); the f
 - `tick.rs`, small: one call after `bodies.len() > u32::MAX` is checked and before `LinkGroups::build` (links hold body indices, so the order must be fixed before them), and `write_back` gets `&place[first..first + rows]` instead of a fresh `slot_of_row`. `profile.rs` the same, with its own step `order_ms`.
 - For item 4 (D): `sort_by_cell` allocates the sorted copy of the bodies (104 bytes each), two arrays of 16 bytes per body and `place`. At 20,000 bodies the sort takes 0.33 ms and the copy 0.59 ms, on 1 and on 24 threads alike, so the copy is probably mostly fresh pages: keep a second `Vec<Body>` and swap.
 - For item 2 (C): body indices after the call are in cell order, not storage order. An active set can be a plain ascending list of indices and stays near in memory. `Relations::find` takes any slice of bodies.
+
+### 2026-12-22, item 3 (A and S), Karen job 9926: results
+
+Commit `901b4c5` against `fc34c77`, Kevin. All sizes, the commands and what "after" is at each size: RESULTS.md, "item 3"; raw lines in `data/2026-12-21-pair-search/`.
+
+- **Tick time**, median `quiet_ms`: at 20,000 bodies 9 to 40% less on 1 thread, 1 to 23% less on 24; at 100,000, 12 to 41% less on 1 thread, 9 to 25% less on 24.
+- **Hash:** unchanged in every case, before and after, on 1 and 24 threads, and on arm64 against the recorded hashes. The set of pairs is the same as before and the order of the bodies cannot reach a result, so no recording changed.
+- Where it comes from (steps table in RESULTS.md): the search takes 40 to 84% less time at 20,000 bodies on 1 thread. The order costs about 0.9 ms there and pays in the passes only when the bodies no longer fit the caches: `solve` takes 15 to 30% less at 100,000 on 1 thread in the scenes with many contacts, 3 to 10% less at 20,000.
+
+**When item 2 (C) and this one are both merged: sort the part, not the world.** With C a sleeping pile of 20,000 ticks in about 2 ms, and this order costs 0.8 to 0.9 ms if every body is sorted. Move the `sort_by_cell` call to the bodies C selects (`solve_part`), and pass the new places to `LinkGroups::renumber`, which C adds. My gain in `pile_asleep` and C's are the same time saved twice: do not add them up.
+
+**For item 4 (D):** git reports conflicts with your branch in `mod.rs`, `profile.rs` and `tick.rs`. Fresh memory is most likely what is left of the order step: keep the sorted `Vec<Body>`, the two arrays of 16 bytes per body and `place`; then the arrays of the grid and of `Relations`.
+
+**For item 1 (B, G):** from 1,024 bodies on, neighbours in space are now near in the index too (Morton order, owned bodies first, then copies). Below that, bodies are in storage order. Building the lists of `Relations` from the pairs still runs on one thread.
+
+**Learned:**
+- Threads that fall asleep cost more than small steps save. At 500 bodies on 24 threads the order step took 0.06 to 0.10 ms against 0.01 on one thread, hence the 1,024 (`kevin-threshold-256.log`). With 512 bodies per search task the search ran on one thread there and `mixed` and `slide` ticked 4 to 6% slower in all; with 128 they are level (`kevin-task-512.log`). `with_min_len` does not help a step that has no such limit: look for a bare `par_iter`.
+- One-thread steps over all bodies show at 100,000: the bounds of the order and filling the grid took about 6 ms until they ran on all threads.
+- Two runs a side mislead on 24 threads: `mixed` at 20,000 read +11% with 2 and -6% with 8. Small sleeping worlds jump between two levels, up to 3 times apart. Take turns in one slot and use medians.
+- `--ticks 30` runs 33 ticks (3 are skipped but hashed): the recorded hashes in RESULTS.md need `--ticks 30`.
+
+**Dead end:** cells of half the size with more cells looked at: clearly slower. Cells of 9/8 of the usual body's box were slightly better than 10/8 in piles.
