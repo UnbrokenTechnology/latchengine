@@ -3,6 +3,7 @@
 use super::body::Body;
 use super::light_body::{is_light_for, Heavier, Light, Press};
 use super::link_groups::LinkGroups;
+use super::memory::{unset, SolveMemory};
 use super::pair_pass::{empty_presses, Found, PairTable, PassContext, PassMemory};
 use super::pair_push::{first_pushes, together, PairState, Side, Wish, PUSH};
 use super::record::{self, Mark};
@@ -53,12 +54,31 @@ pub(crate) struct PassState {
     pub(super) stopped: bool,
 }
 
+#[cfg(test)]
+impl PassState {
+    /// What a tick could never leave behind: read by mistake, it shows.
+    pub const GARBAGE: Self = Self {
+        shift: [77_777; 3],
+        end: [-99_999; 3],
+        off: [55_555; 3],
+        pressed: [33_333; 3],
+        by_heavier: [-11_111; 3],
+        lifted: true,
+        end_pushes: 9,
+        off_pushes: 7,
+        touched: true,
+        struck: true,
+        held: true,
+        stopped: true,
+    };
+}
+
 /// The state after the last pass and after the one before it.
-pub(crate) struct Solved {
-    pub last: Vec<PassState>,
-    pub before_last: Vec<PassState>,
+pub(crate) struct Solved<'m> {
+    pub last: &'m [PassState],
+    pub before_last: &'m [PassState],
     /// Every body's impact record as this tick leaves it.
-    pub marks: Vec<Mark>,
+    pub marks: &'m [Mark],
 }
 
 /// The tick's bodies and what connects them.
@@ -72,9 +92,10 @@ pub(crate) struct Scene<'a> {
 
 /// Run `passes` passes. After pass `k` a body's state depends on the bodies
 /// at most `k` relations away from the initial impact estimates. A linked group counts
-/// as one body.
-pub(crate) fn solve(scene: Scene, config: &ResolverConfig) -> Solved {
-    solve_by(scene, config, Visits::Once)
+/// as one body. The solve works in `memory`, whatever an earlier tick left
+/// there.
+pub(crate) fn solve<'m>(scene: Scene, config: &ResolverConfig, memory: &'m mut SolveMemory) -> Solved<'m> {
+    solve_by(scene, config, Visits::Once, memory)
 }
 
 /// How a pass gets at a relation's pushes.
@@ -87,41 +108,38 @@ enum Visits {
     FromEachSide,
 }
 
-fn solve_by(scene: Scene, config: &ResolverConfig, visits: Visits) -> Solved {
-    // The passes work in the memory of an earlier tick.
-    let mut memory = PassMemory::take();
-    let solved = solve_in(scene, config, visits, &mut memory);
-    memory.give_back();
-    solved
-}
-
-/// The solve in `memory`, whatever an earlier tick left there.
-fn solve_in(scene: Scene, config: &ResolverConfig, visits: Visits, memory: &mut PassMemory) -> Solved {
+fn solve_by<'m>(scene: Scene, config: &ResolverConfig, visits: Visits, memory: &'m mut SolveMemory) -> Solved<'m> {
     let (passes, impact_reach) = (config.iterations, config.impact_reach);
     let Scene { bodies, links, params, .. } = scene;
     let model = contact_model(params);
-    let mut before: Vec<PassState> =
-        bodies.par_iter().map(|b| PassState { end: from_units(b.disp), off: b.off, ..PassState::default() }).collect();
-    let mut after = before.clone();
+    let SolveMemory { states: [before, after], marks, impact, pass: PassMemory { pairs, found, presses } } = memory;
+    // `after` is not set: every pass writes all of it before it is read.
+    let (mut before, mut after) = (unset(before, bodies.len()), unset(after, bodies.len()));
+    let start = |b: &Body| PassState { end: from_units(b.disp), off: b.off, ..PassState::default() };
+    before.par_iter_mut().zip(bodies).with_min_len(TASK).for_each(|(state, b)| *state = start(b));
+    if passes == 0 {
+        after.copy_from_slice(before);
+    }
     // One entry per body and relation, if any pair is unequal enough.
     let unequal = |i: usize| scene.relations.of(i).iter().any(|&j| is_light_for(&bodies[i], &bodies[j as usize]));
     let entries = if (0..bodies.len()).into_par_iter().any(unequal) { scene.relations.first(bodies.len()) } else { 0 };
     // Records of earlier impacts, cut down to what still touches. Only an
     // impact estimate writes one, so a world without any skips all of this.
     let recorded = bodies.par_iter().with_min_len(4 * TASK).any(|b| b.motion.record.behind != 0);
-    let mut marks: Vec<Mark> =
-        if recorded { (0..bodies.len()).into_par_iter().map(|i| record::carried(i, scene)).collect() } else { vec![Mark::default(); bodies.len()] };
+    let marks = unset(marks, bodies.len());
+    let carried = |i: usize| if recorded { record::carried(i, scene) } else { Mark::default() };
+    marks.par_iter_mut().enumerate().with_min_len(TASK).for_each(|(i, mark)| *mark = carried(i));
     // Without unequal bodies that touch and without records no estimate does
     // anything. Both are asked: `entries` looks at all bodies here, also at
     // ones another server does not hold, and must not decide what becomes
     // of a push that is on its way.
     let seeded = (entries > 0 || recorded) && impact_reach > 0;
     if seeded {
-        super::impact::seed(scene, &mut before, &mut marks, impact_reach, config.impact_holds);
+        super::impact::seed(scene, before, marks, impact_reach, config.impact_holds, impact);
     }
+    let marks = &*marks;
     let holding = (recorded || seeded) && marks.par_iter().with_min_len(4 * TASK).any(|m| m.held != [0; 3]);
-    let held_marks = holding.then_some(&marks[..]);
-    let PassMemory { pairs, found, presses } = memory;
+    let held_marks = holding.then_some(marks);
     // Whether some body is struck: before the passes only the impact
     // estimate says so; then the passes keep it up (any thread may be the
     // one that says so; it is one answer).
@@ -152,8 +170,8 @@ fn solve_in(scene: Scene, config: &ResolverConfig, visits: Visits, memory: &mut 
             any_struck,
         };
         let struck_now = AtomicBool::new(false);
-        pairs.visit_all(&before, &cx, found);
-        let read = Before { states: &before, presses: &presses_before[..], pairs, found: &*found, any_struck: cx.any_struck, marks: held_marks };
+        pairs.visit_all(before, &cx, found);
+        let read = Before { states: before, presses: &presses_before[..], pairs, found: &*found, any_struck: cx.any_struck, marks: held_marks };
         let relax_all = |(task, (states, presses)): (usize, (&mut [PassState], &mut [Press]))| {
             let first = task * TASK;
             let mut rest = presses;
@@ -172,7 +190,7 @@ fn solve_in(scene: Scene, config: &ResolverConfig, visits: Visits, memory: &mut 
                 }
             }
         };
-        let tasks = tasks(&mut after, &mut presses[..], scene.relations);
+        let tasks = tasks(after, &mut presses[..], scene.relations);
         // A world of one task stays on this thread: waking others costs
         // more than its pass.
         if tasks.len() <= 1 {
@@ -185,7 +203,7 @@ fn solve_in(scene: Scene, config: &ResolverConfig, visits: Visits, memory: &mut 
         // Links come last, so contacts never leave a chain stretched. A
         // group is solved as if it were one body: its members' neighbours
         // were read before this pass, so nothing travels farther.
-        for (i, pull) in links.pulls(bodies, &after) {
+        for (i, pull) in links.pulls(bodies, after) {
             let state = &mut after[i as usize];
             let moved = PassState {
                 shift: add(state.shift, pull.start),
@@ -541,7 +559,7 @@ fn inside_walls(body: &Body, offset: Fixed3) -> Fixed3 {
     })
 }
 
-impl Solved {
+impl Solved<'_> {
     /// Body `i` at the end of the tick. A dormant body woken here stays
     /// where it is until the next tick.
     pub fn finish(&self, i: usize, scene: Scene, woken: Wake) -> GrainMotion {
@@ -693,12 +711,13 @@ mod tests {
         let links = LinkGroups::default();
         let relations = Relations::find(&bodies, &links, 500);
         let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params: &params };
-        let mut state = Solved { last: vec![PassState::default(); 2], before_last: vec![PassState::default(); 2], marks: vec![Mark::default(); 2] };
+        let mut last = [PassState::default(); 2];
         // Three units to spare. Both see a stationary neighbour in the
         // previous pass. Rounding 1.5 units inward twice costs four.
         for (step, sleeps) in [(3 * ONE / 2, false), (ONE, true)] {
             for (i, direction) in [1, -1].into_iter().enumerate() {
-                state.last[i].end = [direction * step, 0, 0];
+                last[i].end = [direction * step, 0, 0];
+                let state = Solved { last: &last, before_last: &[PassState::default(); 2], marks: &[Mark::default(); 2] };
                 assert_eq!(state.finish(i, scene, Wake::None).rest == params.sleep.ticks, sleeps);
             }
         }
@@ -763,15 +782,17 @@ mod tests {
                 let passes = [10, 10, 1, 2, 3][tick % 5];
                 let reach = [16, 0][tick % 2];
                 let config = ResolverConfig { iterations: passes, impact_reach: reach, ..ResolverConfig::default() };
-                let once = solve_by(scene, &config, Visits::Once);
-                let twice = solve_by(scene, &config, Visits::FromEachSide);
+                let (mut memory, mut memory_twice) = (SolveMemory::default(), SolveMemory::default());
+                let once = solve_by(scene, &config, Visits::Once, &mut memory);
+                let twice = solve_by(scene, &config, Visits::FromEachSide, &mut memory_twice);
                 assert!(once.last == twice.last, "{name}, tick {tick}: the last pass differs");
                 assert!(once.marks == twice.marks, "{name}, tick {tick}: the records differ");
                 assert!(once.before_last == twice.before_last, "{name}, tick {tick}: the pass before the last differs");
                 if tick % 3 == 0 {
                     // The same in memory that holds no tick's leftovers.
                     let (pairs, entries) = (relations.pair_count() as usize, relations.first(bodies.len()));
-                    let dirty = solve_in(scene, &config, Visits::Once, &mut PassMemory::garbage(pairs * (tick % 2), entries * (tick % 2)));
+                    let mut garbage = SolveMemory { pass: PassMemory::garbage(pairs * (tick % 2), entries * (tick % 2)), ..SolveMemory::default() };
+                    let dirty = solve(scene, &config, &mut garbage);
                     assert!(dirty.last == once.last && dirty.before_last == once.before_last, "{name}, tick {tick}: garbage was read");
                 }
                 slept += bodies.iter().filter(|b| b.asleep).count();
@@ -822,12 +843,13 @@ mod tests {
             let relations = Relations::find(&bodies, &links, 500);
             let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params: &params };
             let config = ResolverConfig { iterations: [10, 1, 2][tick % 3], impact_reach: [16, 0][tick % 2], ..ResolverConfig::default() };
-            let fresh = solve_in(scene, &config, Visits::Once, &mut PassMemory::default());
+            let mut memory = SolveMemory::default();
+            let fresh = solve(scene, &config, &mut memory);
             let (pairs, entries) = (relations.pair_count() as usize, relations.first(bodies.len()));
             // Too small, just right, too big; then the same memory again.
-            let mut memory = PassMemory::garbage(pairs * (tick % 3) / 2, entries * (tick % 3) / 2);
+            let mut dirty_memory = SolveMemory { pass: PassMemory::garbage(pairs * (tick % 3) / 2, entries * (tick % 3) / 2), ..SolveMemory::default() };
             for _ in 0..2 {
-                let dirty = solve_in(scene, &config, Visits::Once, &mut memory);
+                let dirty = solve(scene, &config, &mut dirty_memory);
                 assert!(dirty.last == fresh.last && dirty.before_last == fresh.before_last, "tick {tick}");
             }
             acted += fresh.last.iter().filter(|s| s.off_pushes > 0).count();
@@ -843,7 +865,7 @@ mod tests {
         let relations = Relations::find(&bodies, &links, 500);
         let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params };
         let last = PassState { end: off, off, touched: true, ..PassState::default() };
-        Solved { last: vec![last], before_last: vec![PassState::default()], marks: vec![Mark::default()] }.finish(0, scene, Wake::None)
+        Solved { last: &[last], before_last: &[PassState::default()], marks: &[Mark::default()] }.finish(0, scene, Wake::None)
     }
 
     fn space(linear_damping: f64, sleep: SleepParams) -> SphereParams {

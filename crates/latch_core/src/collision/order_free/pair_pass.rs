@@ -15,7 +15,7 @@
 //! kept small, and what a pair that does nothing needs (its bodies, its
 //! flags) lies apart from the rest: a pile asleep touches 12 bytes per pair
 //! of the table and writes 2. The vectors are kept from tick to tick
-//! ([`PassMemory`]): fresh memory for them every tick cost more than the
+//! ([`PassMemory`], in `memory::SolveMemory`): fresh memory for them every tick cost more than the
 //! passes of a pile asleep.
 
 use super::body::Body;
@@ -30,7 +30,6 @@ use crate::collision::sweep_toi::first_touch;
 use crate::fixed::{add, along, along_by, dot, length_and_unit, offset, part, ratio, scale, sub, unit, Fixed3, ONE, UNIT, UNIT_BITS};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, PoisonError};
 
 /// Pairs per parallel task (only scheduling, never the result).
 const TASK: usize = 1024;
@@ -154,27 +153,6 @@ pub(crate) struct PassMemory {
     /// What light bodies leave their heavier neighbours, by entry of
     /// `Relations`, before and after the pass.
     pub presses: [Vec<Press>; 2],
-}
-
-/// Memories not in use. A tick takes one and gives it back, so that a
-/// world's ticks do not ask for fresh memory every time (which also has to
-/// be cleared and mapped in, on one thread).
-static SPARE: Mutex<Vec<PassMemory>> = Mutex::new(Vec::new());
-
-/// Not more than this many are kept (worlds solved at the same time).
-const MOST_SPARE: usize = 4;
-
-impl PassMemory {
-    pub fn take() -> Self {
-        SPARE.lock().unwrap_or_else(PoisonError::into_inner).pop().unwrap_or_default()
-    }
-
-    pub fn give_back(self) {
-        let mut spare = SPARE.lock().unwrap_or_else(PoisonError::into_inner);
-        if spare.len() < MOST_SPARE {
-            spare.push(self);
-        }
-    }
 }
 
 #[cfg(test)]

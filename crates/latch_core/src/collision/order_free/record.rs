@@ -51,6 +51,23 @@ pub(crate) struct Mark {
     pub age: u32,
 }
 
+#[cfg(test)]
+impl Mark {
+    /// What a tick could never leave behind: read by mistake, it shows.
+    pub const GARBAGE: Self = Self {
+        behind: 77_777,
+        load: 88_888,
+        group: 1,
+        fresh: true,
+        ahead: 99_999,
+        held: [55_555; 3],
+        budget: 1 << 40,
+        front: 3,
+        pace: [44_444; 3],
+        age: 5,
+    };
+}
+
 /// The most ticks momentum may be held, out of every body's velocity. In
 /// the tick in which a record's `Mark::age` reaches this, the estimate
 /// hands what it holds to the bodies around (as far as the energy that

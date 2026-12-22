@@ -6,6 +6,7 @@
 
 use super::body::Body;
 use super::light_body::is_light;
+use super::memory::filled;
 use super::record::{follows, is_calm, mass_of, pushed_by, seen, Mark, HELD_TICKS};
 use super::relations::reach;
 use super::solver::{PassState, Scene};
@@ -194,9 +195,37 @@ fn advance(
     (time + delay <= UNIT).then_some((time + delay, transmitted, true))
 }
 
+/// What the search for the groups works in, one entry per body or per root,
+/// kept from tick to tick. Everything is set again before it is read. (The
+/// groups themselves are solved at the same time, each in memory of its own.)
+#[derive(Default)]
+pub(crate) struct ImpactMemory {
+    owner: Vec<usize>,
+    layer: Vec<usize>,
+    local: Vec<usize>,
+    load: Vec<i64>,
+    arrival: Vec<i64>,
+    across_gap: Vec<Option<usize>>,
+    /// The first one per root is in use.
+    groups: Vec<Vec<usize>>,
+    front: Vec<usize>,
+    next: Vec<usize>,
+}
+
+#[cfg(test)]
+impl ImpactMemory {
+    pub fn scribble(&mut self) {
+        let Self { owner, layer, local, load, arrival, across_gap, groups, front, next } = self;
+        [owner, layer, local, front, next].into_iter().for_each(|v| v.fill(1));
+        [load, arrival].into_iter().for_each(|v| v.fill(777));
+        across_gap.fill(Some(1));
+        groups.iter_mut().for_each(|g| *g = vec![2, 1, 0]);
+    }
+}
+
 /// `records`: `ResolverConfig::impact_holds`. Without it no estimate keeps
 /// an impact record, so none is ever read either.
-pub(super) fn seed(scene: Scene, states: &mut [PassState], marks: &mut [Mark], impact_reach: usize, records: bool) {
+pub(super) fn seed(scene: Scene, states: &mut [PassState], marks: &mut [Mark], impact_reach: usize, records: bool, memory: &mut ImpactMemory) {
     let roots = strikes(scene, marks);
     if roots.is_empty() {
         return;
@@ -205,14 +234,18 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], marks: &mut [Mark], i
     // front precede those of the next, regardless of neighbour list order.
     let Scene { bodies, relations, params, .. } = scene;
     let margin = params.contact_margin;
-    let mut owner = vec![usize::MAX; bodies.len()];
-    let mut groups: Vec<Vec<usize>> = Vec::new();
-    let mut front: Vec<usize> = Vec::new();
-    let mut layer = vec![usize::MAX; bodies.len()];
-    let mut load = vec![0; bodies.len()];
-    let mut arrival = vec![0; bodies.len()];
-    let mut across_gap = vec![None; bodies.len()];
-    groups.resize(roots.len(), Vec::new());
+    let count = bodies.len();
+    let owner = filled(&mut memory.owner, count, usize::MAX);
+    let layer = filled(&mut memory.layer, count, usize::MAX);
+    let load = filled(&mut memory.load, count, 0);
+    let arrival = filled(&mut memory.arrival, count, 0);
+    let across_gap = filled(&mut memory.across_gap, count, None);
+    if memory.groups.len() < roots.len() {
+        memory.groups.resize_with(roots.len(), Vec::new);
+    }
+    let groups = &mut memory.groups[..roots.len()];
+    groups.iter_mut().for_each(Vec::clear);
+    let (front, next) = (&mut memory.front, &mut memory.next);
     // With impact records there are three searches, each over the
     // bodies the one before left. First the strikes that are more than
     // rounding (`Root::meets`): they take in what is held near them, so one
@@ -243,8 +276,8 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], marks: &mut [Mark], i
             if front.is_empty() {
                 break;
             }
-            let mut next = Vec::new();
-            for i in std::mem::take(&mut front) {
+            next.clear();
+            for &i in front.iter() {
                 let k = owner[i];
                 for &j in relations.of(i) {
                     let j = j as usize;
@@ -299,11 +332,11 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], marks: &mut [Mark], i
                     next.push(j);
                 }
             }
-            front = next;
+            std::mem::swap(front, next);
         }
     }
-    let mut local = vec![usize::MAX; bodies.len()];
-    for group in &mut groups {
+    let local = filled(&mut memory.local, count, usize::MAX);
+    for group in groups.iter_mut() {
         group.sort_unstable_by_key(|&i| bodies[i].key);
         for (l, &i) in group.iter().enumerate() {
             local[i] = l;
@@ -312,6 +345,7 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], marks: &mut [Mark], i
     // No body is in two groups, and an estimate reads no other estimate's
     // results, so they can be solved at the same time.
     let marks_before = &*marks;
+    let (owner, local, across_gap) = (&*owner, &*local, &*across_gap);
     let solve = |(k, group): (usize, &Vec<usize>)| {
         // Only a calm group counts pushers outside it and keeps records,
         // and not one whose strike goes along gravity (within 60 degrees):
@@ -354,7 +388,7 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], marks: &mut [Mark], i
             return Vec::new();
         }
         let near = |j: usize| (owner[j] == k).then(|| local[j]);
-        let estimate = Group { members: group, across_gap: &across_gap, whole: &whole, root, number: k as u32 + 1, records: records && calm, attempt: Attempt::Whole };
+        let estimate = Group { members: group, across_gap, whole: &whole, root, number: k as u32 + 1, records: records && calm, attempt: Attempt::Whole };
         // An estimate that would leave its bodies and what they hold with
         // more energy than they had changes nothing. It is done again with
         // nothing given up for the bodies ahead and only as much handed on
