@@ -1,0 +1,115 @@
+kevin_build: sending 451 files (1.2 MB packed) to Kevin
+kevin_build: runs on Kevin (Windows x86-64): macOS-only and Metal code is not built or tested there; do a final local run when your change touches it.
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 3000 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2939 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2879 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2819 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2759 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2699 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2639 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2578 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2518 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2458 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2398 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2338 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2278 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2217 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2157 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2097 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2037 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1977 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1917 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1856 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1796 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1736 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1676 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1616 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1556 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1495 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1435 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1375 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1315 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1255 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1195 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1134 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1074 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1014 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 954 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 894 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 834 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 773 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 713 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 653 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 593 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 533 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 473 s
+kevin_build (Kevin): synced to D:\kevin-build\worktree-src\UnbrokenTechnology__latchengine\job-9927-e4c161c5f514842c in 2.8 s; running in slot 0
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | repository = "https://github.com/yourusername/latchengine"
+   | ^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 1 warning
+warning: unused import: `PROCESSOR_CACHE_TYPE`
+  --> crates\latch_env\src\memory.rs:39:9
+   |
+39 |         PROCESSOR_CACHE_TYPE, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+   |         ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `PROCESSOR_CACHE_TYPE`
+  --> crates\latch_env\src\memory.rs:77:9
+   |
+77 |         PROCESSOR_CACHE_TYPE, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+   |         ^^^^^^^^^^^^^^^^^^^^
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:55:43
+   |
+41 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+55 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+   |
+   = note: `#[warn(unused_unsafe)]` (part of `#[warn(unused)]`) on by default
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:64:43
+   |
+41 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+64 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:93:43
+   |
+79 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+93 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+
+warning: `latch_env` (lib) generated 5 warnings (run `cargo fix --lib -p latch_env` to apply 2 suggestions)
+    Finished `release` profile [optimized] target(s) in 0.22s
+     Running `D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9927-e4c161c5f514842c\release\examples\physics_bench.exe curve --solvers order_free --scenes pile,mixed,logs --sizes 100 --ticks 30 --repeats 60`
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 30 x repeats 60
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# pile 100: built in 0 ms, warmed 163 ticks in 61 ms
+CURVE,pile_asleep,100,order_free,1,Shuffled,10,16,0,0,100,0,0.0139,0.0141,0.0277,0.0137,0.0136,4.4,1.2,20,584f27baa08f1891
+CURVE,pile_asleep,100,order_free,24,Shuffled,10,16,0,0,100,0,0.0389,0.0513,0.4057,0.0352,0.0332,157.6,1.2,20,584f27baa08f1891
+CURVE,pile_awake,100,order_free,1,Shuffled,10,16,0,330,0,7,0.3122,0.4197,2.3906,0.3178,0.3045,40.5,33.1,95,459ea71b551234d9
+CURVE,pile_awake,100,order_free,24,Shuffled,10,16,0,330,0,7,0.5654,0.6408,1.3951,0.4911,0.4555,55.0,37.4,353,459ea71b551234d9
+# mixed 100: built in 0 ms, warmed 150 ticks in 49 ms
+CURVE,mixed,100,order_free,1,Shuffled,10,16,0,129,0,2,0.1546,0.2040,0.5128,0.1571,0.1481,42.7,35.4,121,c518e1a18548730b
+CURVE,mixed,100,order_free,24,Shuffled,10,16,0,129,0,2,0.3801,0.4654,2.3211,0.3285,0.3010,69.0,40.8,393,c518e1a18548730b
+# logs 100: built in 0 ms, warmed 60 ticks in 57 ms
+CURVE,logs,100,order_free,1,Shuffled,10,16,48,109,0,119,0.3443,0.4414,1.9398,0.3606,0.3370,49.6,377.6,4464,42d9a159394edea7
+CURVE,logs,100,order_free,24,Shuffled,10,16,48,109,0,119,1.0874,1.2167,1.5158,0.9892,0.8880,45.6,386.9,4923,42d9a159394edea7
+kevin_build: exit 0 after 2565 s

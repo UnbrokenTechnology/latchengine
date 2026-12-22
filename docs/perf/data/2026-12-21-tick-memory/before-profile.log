@@ -1,0 +1,92 @@
+kevin_build: sending 434 files (1.1 MB packed) to Kevin
+kevin_build: runs on Kevin (Windows x86-64): macOS-only and Metal code is not built or tested there; do a final local run when your change touches it.
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 3000 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2939 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2879 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2819 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2759 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2698 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2638 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2578 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2518 s
+kevin_build (Kevin): synced to D:\kevin-build\worktree-src\UnbrokenTechnology__latchengine\job-9927-base-e3b63fa2e6a467ce in 1.5 s; running in slot 1
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | repository = "https://github.com/yourusername/latchengine"
+   | ^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 1 warning
+warning: unused import: `PROCESSOR_CACHE_TYPE`
+  --> crates\latch_env\src\memory.rs:39:9
+   |
+39 |         PROCESSOR_CACHE_TYPE, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+   |         ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `PROCESSOR_CACHE_TYPE`
+  --> crates\latch_env\src\memory.rs:77:9
+   |
+77 |         PROCESSOR_CACHE_TYPE, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+   |         ^^^^^^^^^^^^^^^^^^^^
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:55:43
+   |
+41 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+55 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+   |
+   = note: `#[warn(unused_unsafe)]` (part of `#[warn(unused)]`) on by default
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:64:43
+   |
+41 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+64 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:93:43
+   |
+79 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+93 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+
+warning: `latch_env` (lib) generated 5 warnings (run `cargo fix --lib -p latch_env` to apply 2 suggestions)
+   Compiling latch_core v0.1.0 (D:\kevin-build\worktree-src\UnbrokenTechnology__latchengine\job-9927-base-e3b63fa2e6a467ce\crates\latch_core)
+    Finished `release` profile [optimized] target(s) in 26.47s
+     Running `D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9927-base-e3b63fa2e6a467ce\release\examples\physics_bench.exe profile --sizes 20000 --ticks 30 --repeats 3`
+# physics_bench profile: 24 logical cores, windows x86_64, ticks 30 x repeats 3
+SIZES,body_bytes,104,pass_state_bytes,136,press_bytes,64,grain_motion_bytes,20
+PROFILE,scene,bodies,threads,order,iterations,reach,pairs,moving,still,total_ms,gather_ms,links_ms,still_scan_ms,pairs_ms,solve_ms,wake_ms,finish_ms,stats_ms,write_back_ms,drop_ms,solve_setup_ms,solve_estimate_ms,solve_first_last_ms,solve_middle_ms
+# pile 20000: built in 0 ms, warmed 279 ticks in 3298 ms
+PROFILE,pile_asleep,20000,1,Shuffled,10,16,84259,4,false,27.2121,0.9950,0.0002,0.0512,18.7639,6.9651,0.0743,0.1087,0.0142,0.0309,0.1526,1.4482,0.0146,1.1472,4.3117
+PROFILE,pile_asleep,20000,24,Shuffled,10,16,84259,4,false,7.2595,0.8549,0.0003,0.0528,3.5222,1.9912,0.1176,0.1128,0.0184,0.0402,0.2407,1.3422,0.0000,0.0843,0.4996
+PROFILE,pile_awake,20000,1,Shuffled,10,16,95022,20000,false,152.7379,0.8815,0.0006,0.0495,20.1974,129.9377,0.0043,0.4350,0.0135,0.0372,0.1930,1.4072,0.0000,24.7894,104.2899
+PROFILE,pile_awake,20000,24,Shuffled,10,16,95022,20000,false,14.6235,0.7686,0.0006,0.0508,3.3161,9.8148,0.0033,0.0867,0.0189,0.0408,0.2526,1.2526,0.0000,1.7653,6.8825
+# mixed 20000: built in 23 ms, warmed 150 ticks in 5588 ms
+PROFILE,mixed,20000,1,Shuffled,10,16,90891,20000,false,266.3894,1.0114,0.0005,0.0513,17.9834,244.6798,0.0077,0.5267,0.0113,0.0366,0.2011,6.3774,9.1161,38.3539,186.6567
+PROFILE,mixed,20000,24,Shuffled,10,16,90891,20000,false,34.3967,0.8748,0.0008,0.0874,3.9584,28.5173,0.0063,0.1636,0.0184,0.0502,0.4482,4.7398,6.2604,2.9273,12.8936
+# slide 20000: built in 21 ms, warmed 100 ticks in 2847 ms
+PROFILE,slide,20000,1,Shuffled,10,16,86708,19998,false,223.6072,1.0121,0.0004,0.0496,17.3176,203.7463,0.6410,0.3729,0.0110,0.0348,0.1872,6.2056,4.9677,33.5786,155.9742
+PROFILE,slide,20000,24,Shuffled,10,16,86708,19998,false,27.8197,0.8846,0.0007,0.0562,3.7530,21.1550,0.9423,0.1780,0.0186,0.0472,0.3511,4.5643,2.4205,2.1211,10.6275
+# logs 20000: built in 1 ms, warmed 60 ticks in 4066 ms
+PROFILE,logs,20000,1,Shuffled,10,16,25608,20000,false,85.8842,1.0199,6.3450,0.0214,11.5715,65.7363,0.0342,0.3376,0.0097,0.0360,0.4480,1.4001,0.0000,13.2634,50.5874
+PROFILE,logs,20000,24,Shuffled,10,16,25608,20000,false,70.9106,0.9326,8.6415,0.0228,3.3933,55.3721,0.0381,0.1987,0.0172,0.0436,0.9254,1.4102,0.0000,10.8590,42.7025
+# sparse 20000: built in 0 ms, warmed 10 ticks in 127 ms
+PROFILE,sparse,20000,1,Shuffled,10,16,41,19621,false,11.7548,0.8455,0.0008,0.0595,5.2249,4.2355,0.0938,0.2840,0.0182,0.0394,0.2276,0.7930,0.0000,0.7309,2.4385
+PROFILE,sparse,20000,24,Shuffled,10,16,41,19621,false,5.6767,0.8714,0.0004,0.0535,2.1264,1.7686,0.0449,0.1217,0.0190,0.0386,0.2584,0.9484,0.0000,0.0000,0.0000
+# strewn 20000: built in 0 ms, warmed 5 ticks in 51 ms
+PROFILE,strewn,20000,1,Shuffled,10,16,497,1334,false,12.5817,0.8747,0.0004,0.0504,5.9376,4.4987,0.1170,0.1421,0.0130,0.0358,0.1838,0.8429,0.0000,0.6537,2.4048
+PROFILE,strewn,20000,24,Shuffled,10,16,497,1334,false,6.2606,0.7894,0.0006,0.0569,2.4145,1.6561,0.1524,0.1283,0.0176,0.0414,0.2610,1.0602,0.0000,0.0000,0.1978
+kevin_build: exit 0 after 783 s

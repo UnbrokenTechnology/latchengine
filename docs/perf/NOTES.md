@@ -25,7 +25,7 @@ Status: `open` (nobody), `claimed`, `in review`, `merged`, `dropped`. The letter
 
 | B pass kernel | `collision/order_free/solver.rs`, `pair_push.rs`, `light_body.rs` | open, after fixed point lands | | | |
 | C sleeping costs nothing | `collision/order_free/tick.rs`, `wake.rs` (+ a new file) | open | | | |
-| D tick memory | `collision/order_free/gather.rs`, `body.rs`, `collision/grain_writeback.rs`, `region_resolver.rs` (the `run_order_free` part) | claimed | `karen/perf-tick-memory` | Karen job 9927 | 2026-12-21 |
+| D tick memory | `collision/order_free/gather.rs`, `body.rs`, `collision/grain_writeback.rs`, `region_resolver.rs` (the `run_order_free` part) | in review | `karen/perf-tick-memory` | Karen job 9927 | 2026-12-21 |
 | E links | `collision/order_free/link_groups.rs`, `link_solve.rs` | open | | | |
 | F rollback in place | `scheduler/history.rs`, `scheduler/simulation.rs` (`restore_columns`) | open | | | |
 | G small worlds on one thread | `collision/order_free/solver.rs` (`TASK`, the pool decision) | passes only: in review with B; the rest of the tick open | `karen/perf-pass-kernel` | Karen job 9942 | 2026-12-21 |
@@ -181,3 +181,17 @@ Before any change: `fc34c77` plus `tools/setup-breakdown.patch` (extra timers an
 - `gather` costs three times as much into new memory as into memory used before: the difference is the system handing over fresh pages.
 - **The impact estimate** (7.79 ms in mixed, 3.06 in slide) is mostly not set-up. Its arrays per body cost 0.04 ms. Its steps: strikes 0.35, fronts 2.44, groups 4.02, of which 1.95 is solving. The fronts and groups steps make about 32,000 small allocations per tick; what those cost is not measured apart, only the before/after of the whole step can show it.
 - Not in this item: the vectors of `Relations` (item 3) and of the link groups (E), part of "free everything at the end".
+
+### 2026-12-22, item 4 (D, tick memory), Karen job 9927: done, in review
+
+- `RegionResolver` owns a `TickMemory` (`order_free/memory.rs`): bodies, both `PassState` arrays, both `Press` arrays, results, the arrays of the impact estimate. `gather_bodies` runs on every thread.
+- **Hash: unchanged** in all 68 cases (seven scenes up to 20,000 bodies, six at 100,000; 1 and 24 threads), and the same on the Mac at 100 to 5,000.
+- 20,000 bodies, 24 threads, quiet ms, best of two rounds taken in turn, Kevin, `fc34c77` to `46956d0`, `curve --solvers order_free --sizes 100,1000,5000,20000 --ticks 30 --repeats 3`: pile_awake 16.6 to 13.6, pile_asleep 8.19 to 4.53, sparse 5.30 to 2.77, strewn 5.76 to 3.20, slide 27.0 to 19.4, logs 69.6 to 70.1 (no change), mixed 33.4 to 23.6. One thread: little, mostly inside the noise. All sizes, and the cases that were run again: end of RESULTS.md.
+- The gain in `mixed` (about 10 ms) is more than the 5.7 ms of set-up. The passes got faster too (`solve_middle_ms` 12.9 to 11.7, `solve_first_last_ms` 2.9 to 2.0, one run per side). Probably because the pages are already there; not proven.
+- **Small win only:** the impact estimate no longer makes its roughly 27,000 small allocations per tick, and went from 6.3 to 5.1 ms in mixed (one run per side). The rest is its work on one thread (item H).
+- **Kept between ticks** (computed): about 9 MB at 20,000 equal bodies and 36 MB in `mixed`; 43 and 181 MB at 100,000. Three quarters of `mixed` is `Press`, 64 bytes per body and neighbour, twice. Given back after 600 ticks in a row that need less than a quarter of the room for bodies.
+- **Rule for whoever adds a buffer:** write every entry before reading it, and add it to `scribble` in the tests. `unset` hands out whatever was there.
+- **For item 3 (A, S), when the branches meet:** your `place` replaces `slot_of_row` (drop that buffer). Your sorted copy of the bodies wants a second `Vec<Body>` in `TickMemory`, swapped with `bodies`. `archetypes` now also holds the copies' entries; only the first `own_archetypes` are written back. The vectors of `Relations` are still new every tick.
+- **For item 2 (C):** if the solver skips bodies, the skipped entries of `after` and `presses` hold an earlier tick's values, not zeros. Write them once or do not read them.
+- **For item B:** `presses_before` is still cleared every tick, on all threads. A first pass that does not read it would save that.
+- **PR #93 (impact records)** rewrites `impact.rs`: expect conflicts in `seed`, `solve_group` and `project`, where only the vectors' origin changed.

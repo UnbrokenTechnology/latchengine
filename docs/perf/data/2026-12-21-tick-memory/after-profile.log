@@ -1,0 +1,83 @@
+kevin_build: sending 451 files (1.2 MB packed) to Kevin
+kevin_build: runs on Kevin (Windows x86-64): macOS-only and Metal code is not built or tested there; do a final local run when your change touches it.
+kevin_build (Kevin): synced to D:\kevin-build\worktree-src\UnbrokenTechnology__latchengine\job-9927-e4c161c5f514842c in 1.5 s; running in slot 1
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | repository = "https://github.com/yourusername/latchengine"
+   | ^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 1 warning
+warning: unused import: `PROCESSOR_CACHE_TYPE`
+  --> crates\latch_env\src\memory.rs:39:9
+   |
+39 |         PROCESSOR_CACHE_TYPE, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+   |         ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `PROCESSOR_CACHE_TYPE`
+  --> crates\latch_env\src\memory.rs:77:9
+   |
+77 |         PROCESSOR_CACHE_TYPE, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+   |         ^^^^^^^^^^^^^^^^^^^^
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:55:43
+   |
+41 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+55 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+   |
+   = note: `#[warn(unused_unsafe)]` (part of `#[warn(unused)]`) on by default
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:64:43
+   |
+41 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+64 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:93:43
+   |
+79 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+93 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+
+warning: `latch_env` (lib) generated 5 warnings (run `cargo fix --lib -p latch_env` to apply 2 suggestions)
+   Compiling latch_core v0.1.0 (D:\kevin-build\worktree-src\UnbrokenTechnology__latchengine\job-9927-e4c161c5f514842c\crates\latch_core)
+    Finished `release` profile [optimized] target(s) in 23.41s
+     Running `D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9927-e4c161c5f514842c\release\examples\physics_bench.exe profile --sizes 20000 --ticks 30 --repeats 3`
+# physics_bench profile: 24 logical cores, windows x86_64, ticks 30 x repeats 3
+SIZES,body_bytes,104,pass_state_bytes,136,press_bytes,64,grain_motion_bytes,20
+PROFILE,scene,bodies,threads,order,iterations,reach,pairs,moving,still,total_ms,gather_ms,links_ms,still_scan_ms,pairs_ms,solve_ms,wake_ms,finish_ms,stats_ms,write_back_ms,drop_ms,solve_setup_ms,solve_estimate_ms,solve_first_last_ms,solve_middle_ms
+# pile 20000: built in 0 ms, warmed 279 ticks in 2460 ms
+PROFILE,pile_asleep,20000,1,Shuffled,10,16,84259,4,false,25.2046,0.2319,0.0002,0.0075,18.9060,5.7143,0.0758,0.1122,0.0164,0.0337,0.0026,0.3561,0.0000,1.1076,4.3045
+PROFILE,pile_asleep,20000,24,Shuffled,10,16,84259,4,false,4.7398,0.1039,0.0004,0.0608,3.3709,0.7597,0.1107,0.1086,0.0199,0.0323,0.0028,0.3243,0.0000,0.0000,0.5570
+PROFILE,pile_awake,20000,1,Shuffled,10,16,95022,20000,false,162.4808,0.2617,0.0005,0.0071,20.8245,138.4555,0.0060,0.4359,0.0124,0.0352,0.0075,0.4181,0.0000,26.3488,118.2790
+PROFILE,pile_awake,20000,24,Shuffled,10,16,95022,20000,false,12.5446,0.1042,0.0008,0.0609,3.2423,8.8583,0.0040,0.0756,0.0193,0.0403,0.0044,0.3108,0.0000,1.2257,7.0758
+# mixed 20000: built in 23 ms, warmed 150 ticks in 3852 ms
+PROFILE,mixed,20000,1,Shuffled,10,16,90891,20000,false,255.5352,0.2783,0.0004,0.0070,18.1480,235.3490,0.0058,0.4770,0.0131,0.0347,0.1055,0.8032,7.8807,38.0127,185.5437
+PROFILE,mixed,20000,24,Shuffled,10,16,90891,20000,false,24.4527,0.1256,0.0008,0.0686,3.3952,20.3342,0.0047,0.0910,0.0194,0.0413,0.0057,0.4101,5.0885,1.9959,11.6991
+# slide 20000: built in 21 ms, warmed 100 ticks in 1960 ms
+PROFILE,slide,20000,1,Shuffled,10,16,86708,19998,false,218.6842,0.2766,0.0004,0.0071,17.4479,199.3857,0.6109,0.3837,0.0138,0.0342,0.0049,0.7821,4.4887,33.0162,158.5961
+PROFILE,slide,20000,24,Shuffled,10,16,86708,19998,false,19.3859,0.1255,0.0008,0.0648,3.3433,14.5470,0.9231,0.1500,0.0184,0.0422,0.0046,0.3079,2.4781,1.5687,9.4317
+# logs 20000: built in 1 ms, warmed 60 ticks in 4031 ms
+PROFILE,logs,20000,1,Shuffled,10,16,25608,20000,false,83.1782,0.2697,6.0865,0.0187,11.4891,64.2153,0.0337,0.3335,0.0176,0.0324,0.2064,0.3179,0.0000,13.2360,50.9340
+PROFILE,logs,20000,24,Shuffled,10,16,25608,20000,false,71.3934,0.2057,9.6442,0.0202,3.3083,56.2195,0.0376,0.1967,0.0186,0.0409,0.5551,0.5090,0.0000,10.4831,44.8917
+# sparse 20000: built in 0 ms, warmed 10 ticks in 45 ms
+PROFILE,sparse,20000,1,Shuffled,10,16,41,19621,false,8.2824,0.2453,0.0001,0.0069,4.7305,2.9255,0.0397,0.2303,0.0171,0.0303,0.0036,0.1767,0.0000,0.5494,2.1979
+PROFILE,sparse,20000,24,Shuffled,10,16,41,19621,false,3.1243,0.1069,0.0004,0.1517,2.1797,0.4181,0.0210,0.1114,0.0192,0.0301,0.0038,0.4675,0.0000,0.0000,0.2660
+# strewn 20000: built in 0 ms, warmed 5 ticks in 37 ms
+PROFILE,strewn,20000,1,Shuffled,10,16,497,1334,false,9.6732,0.2371,0.0002,0.0069,5.8506,3.2124,0.1168,0.1344,0.0191,0.0327,0.0064,0.2167,0.0000,0.6198,2.3940
+PROFILE,strewn,20000,24,Shuffled,10,16,497,1334,false,3.6310,0.1030,0.0004,0.1537,2.4816,0.4462,0.1329,0.1067,0.0197,0.0332,0.0039,0.4732,0.0000,0.0000,0.2885
+kevin_build: exit 0 after 243 s

@@ -1,0 +1,88 @@
+kevin_build: sending 434 files (1.1 MB packed) to Kevin
+kevin_build: runs on Kevin (Windows x86-64): macOS-only and Metal code is not built or tested there; do a final local run when your change touches it.
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 3000 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2939 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2879 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2819 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2759 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2699 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2639 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2578 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2518 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2458 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2398 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2338 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2278 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2217 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2157 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2097 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2037 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1977 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 1917 s
+kevin_build (Kevin): synced to D:\kevin-build\worktree-src\UnbrokenTechnology__latchengine\job-9927-base-e3b63fa2e6a467ce in 3.1 s; running in slot 1
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | repository = "https://github.com/yourusername/latchengine"
+   | ^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 1 warning
+warning: unused import: `PROCESSOR_CACHE_TYPE`
+  --> crates\latch_env\src\memory.rs:39:9
+   |
+39 |         PROCESSOR_CACHE_TYPE, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+   |         ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `PROCESSOR_CACHE_TYPE`
+  --> crates\latch_env\src\memory.rs:77:9
+   |
+77 |         PROCESSOR_CACHE_TYPE, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+   |         ^^^^^^^^^^^^^^^^^^^^
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:55:43
+   |
+41 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+55 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+   |
+   = note: `#[warn(unused_unsafe)]` (part of `#[warn(unused)]`) on by default
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:64:43
+   |
+41 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+64 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:93:43
+   |
+79 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+93 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+
+warning: `latch_env` (lib) generated 5 warnings (run `cargo fix --lib -p latch_env` to apply 2 suggestions)
+    Finished `release` profile [optimized] target(s) in 1.51s
+     Running `D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9927-base-e3b63fa2e6a467ce\release\examples\physics_bench.exe curve --solvers order_free --scenes logs,pile --sizes 100 --ticks 30 --repeats 60`
+# physics_bench curve: 24 logical cores, windows x86_64, ticks 30 x repeats 60
+CURVE,scene,bodies,solver,threads,order,iterations,reach,links,pairs,asleep,speed,median_ms,p95_ms,worst_ms,worst_tick_ms,quiet_ms,noise_pct,alloc_kb_per_tick,allocs_per_tick,hash
+# logs 100: built in 0 ms, warmed 60 ticks in 82 ms
+CURVE,logs,100,order_free,1,Shuffled,10,16,48,109,0,119,0.3628,0.5063,6.3189,0.3670,0.3428,655.2,419.5,4476,42d9a159394edea7
+CURVE,logs,100,order_free,24,Shuffled,10,16,48,109,0,119,1.1068,3.4407,11.0717,0.4566,0.4115,2194.8,428.8,4934,42d9a159394edea7
+# pile 100: built in 0 ms, warmed 163 ticks in 64 ms
+CURVE,pile_asleep,100,order_free,1,Shuffled,10,16,0,0,100,0,0.0153,0.0157,0.0723,0.0139,0.0138,38.0,43.1,31,584f27baa08f1891
+CURVE,pile_asleep,100,order_free,24,Shuffled,10,16,0,0,100,0,0.0504,0.0881,5.1517,0.0175,0.0173,830.1,43.1,31,584f27baa08f1891
+CURVE,pile_awake,100,order_free,1,Shuffled,10,16,0,330,0,7,0.4093,0.4752,5.2943,0.3246,0.3101,382.4,75.1,106,459ea71b551234d9
+CURVE,pile_awake,100,order_free,24,Shuffled,10,16,0,330,0,7,0.5915,1.6166,10.4374,0.4569,0.4313,1209.3,79.3,359,459ea71b551234d9
+kevin_build: exit 0 after 1139 s

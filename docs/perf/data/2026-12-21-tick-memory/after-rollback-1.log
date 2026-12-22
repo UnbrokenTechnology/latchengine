@@ -1,0 +1,91 @@
+kevin_build: sending 440 files (1.2 MB packed) to Kevin
+kevin_build: runs on Kevin (Windows x86-64): macOS-only and Metal code is not built or tested there; do a final local run when your change touches it.
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 3000 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2939 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2879 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2819 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2759 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2699 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2639 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2578 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2518 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2458 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2398 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2338 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2278 s
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 2218 s
+kevin_build (Kevin): synced to D:\kevin-build\worktree-src\UnbrokenTechnology__latchengine\job-9927-e4c161c5f514842c in 2.9 s; running in slot 0
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | repository = "https://github.com/yourusername/latchengine"
+   | ^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 1 warning
+warning: unused import: `PROCESSOR_CACHE_TYPE`
+  --> crates\latch_env\src\memory.rs:39:9
+   |
+39 |         PROCESSOR_CACHE_TYPE, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+   |         ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `PROCESSOR_CACHE_TYPE`
+  --> crates\latch_env\src\memory.rs:77:9
+   |
+77 |         PROCESSOR_CACHE_TYPE, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+   |         ^^^^^^^^^^^^^^^^^^^^
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:55:43
+   |
+41 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+55 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+   |
+   = note: `#[warn(unused_unsafe)]` (part of `#[warn(unused)]`) on by default
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:64:43
+   |
+41 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+64 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:93:43
+   |
+79 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+93 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+
+warning: `latch_env` (lib) generated 5 warnings (run `cargo fix --lib -p latch_env` to apply 2 suggestions)
+    Finished `release` profile [optimized] target(s) in 0.18s
+     Running `D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9927-e4c161c5f514842c\release\examples\physics_bench.exe rollback --scenes mixed,pile --sizes 1000,20000 --ticks 30 --repeats 3`
+# physics_bench rollback: 24 logical cores, windows x86_64, ticks 30 x repeats 3
+ROLLBACK,scene,bodies,threads,tick_ms,step_ms,keep_ms,kept_kb_per_tick,history_mb,back1_ms,back16_ms,late1_ms,late2_ms,late4_ms,late8_ms,late16_ms
+# mixed 1000: built in 1 ms, warmed 150 ticks in 998 ms
+ROLLBACK,mixed,1000,1,10.9879,12.6441,0.0039,19.5,0.32,0.0460,0.0329,37.0994,43.4052,66.3763,133.5458,241.4375
+ROLLBACK,mixed,1000,24,11.0675,10.0213,0.0130,19.5,0.32,0.0611,0.0658,25.0305,38.5919,62.4771,108.4774,195.9836
+# mixed 20000: built in 22 ms, warmed 150 ticks in 7512 ms
+ROLLBACK,mixed,20000,1,420.1711,340.5601,0.0328,390.6,6.41,0.9844,1.2597,640.9636,973.0098,1610.4642,2716.9493,5160.1480
+ROLLBACK,mixed,20000,24,25.8695,25.7679,0.0569,390.6,6.41,1.0027,0.6908,49.1124,76.6701,135.9558,226.3118,438.1621
+# pile 1000: built in 0 ms, warmed 226 ticks in 527 ms
+ROLLBACK,pile_asleep,1000,1,0.1691,0.1603,0.0018,19.5,0.31,0.0184,0.0171,0.3307,0.4838,0.7954,1.4692,2.8149
+ROLLBACK,pile_asleep,1000,24,0.4607,0.3889,0.0041,19.5,0.31,0.0637,0.0479,0.7595,1.1376,1.7276,3.0447,6.0078
+ROLLBACK,pile_awake,1000,1,8.0160,7.8385,0.0056,19.5,0.31,0.0468,0.0306,13.5711,19.9924,33.5111,72.1644,138.2077
+ROLLBACK,pile_awake,1000,24,4.8155,4.5470,0.0052,19.5,0.31,0.0632,0.0601,9.2033,13.9725,23.1393,40.6749,77.1930
+# pile 20000: built in 0 ms, warmed 279 ticks in 2665 ms
+ROLLBACK,pile_asleep,20000,1,27.6233,27.6353,0.0320,390.6,6.26,0.6195,0.5907,71.0886,82.8571,137.2004,266.0249,525.4781
+ROLLBACK,pile_asleep,20000,24,5.2039,5.2229,0.0428,390.6,6.26,0.7751,0.7107,11.1330,15.6027,25.5054,45.3534,87.4314
+ROLLBACK,pile_awake,20000,1,178.0356,172.9202,0.0688,390.6,6.26,0.7379,0.6988,373.3862,577.6306,1042.5040,1706.9984,3390.4920
+ROLLBACK,pile_awake,20000,24,14.3421,14.5235,0.1285,390.6,6.26,1.2937,0.7441,34.6078,49.8173,76.5359,151.6029,257.0042
+kevin_build: exit 0 after 956 s

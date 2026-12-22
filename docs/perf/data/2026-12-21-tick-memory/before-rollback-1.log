@@ -1,0 +1,78 @@
+kevin_build: sending 434 files (1.1 MB packed) to Kevin
+kevin_build: runs on Kevin (Windows x86-64): macOS-only and Metal code is not built or tested there; do a final local run when your change touches it.
+kevin_build (Kevin): all 2 build slots are in use; waiting up to 3000 s
+kevin_build (Kevin): synced to D:\kevin-build\worktree-src\UnbrokenTechnology__latchengine\job-9927-base-e3b63fa2e6a467ce in 3.5 s; running in slot 0
+warning: unused field `repository` in `workspace.package`
+  --> Cargo.toml:23:1
+   |
+23 | repository = "https://github.com/yourusername/latchengine"
+   | ^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.repository`
+warning: workspace (manifest) generated 1 warning
+warning: unused import: `PROCESSOR_CACHE_TYPE`
+  --> crates\latch_env\src\memory.rs:39:9
+   |
+39 |         PROCESSOR_CACHE_TYPE, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+   |         ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `PROCESSOR_CACHE_TYPE`
+  --> crates\latch_env\src\memory.rs:77:9
+   |
+77 |         PROCESSOR_CACHE_TYPE, SYSTEM_LOGICAL_PROCESSOR_INFORMATION,
+   |         ^^^^^^^^^^^^^^^^^^^^
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:55:43
+   |
+41 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+55 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+   |
+   = note: `#[warn(unused_unsafe)]` (part of `#[warn(unused)]`) on by default
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:64:43
+   |
+41 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+64 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+
+warning: unnecessary `unsafe` block
+  --> crates\latch_env\src\memory.rs:93:43
+   |
+79 |     unsafe {
+   |     ------ because it's nested under this `unsafe` block
+...
+93 |                 let c: CACHE_DESCRIPTOR = unsafe { rec.Anonymous.Cache };
+   |                                           ^^^^^^ unnecessary `unsafe` block
+
+warning: `latch_env` (lib) generated 5 warnings (run `cargo fix --lib -p latch_env` to apply 2 suggestions)
+    Finished `release` profile [optimized] target(s) in 0.28s
+     Running `D:\kevin-build\worktree-cache\UnbrokenTechnology__latchengine\job-9927-base-e3b63fa2e6a467ce\release\examples\physics_bench.exe rollback --scenes mixed,pile --sizes 1000,20000 --ticks 30 --repeats 3`
+# physics_bench rollback: 24 logical cores, windows x86_64, ticks 30 x repeats 3
+ROLLBACK,scene,bodies,threads,tick_ms,step_ms,keep_ms,kept_kb_per_tick,history_mb,back1_ms,back16_ms,late1_ms,late2_ms,late4_ms,late8_ms,late16_ms
+# mixed 1000: built in 1 ms, warmed 150 ticks in 1749 ms
+ROLLBACK,mixed,1000,1,16.0711,14.5274,0.0079,19.5,0.32,0.1364,0.0570,26.2347,48.7409,71.6303,152.1096,271.4778
+ROLLBACK,mixed,1000,24,9.0712,10.9978,0.0113,19.5,0.32,0.0710,0.0723,25.6872,35.8338,52.7679,98.4598,178.0989
+# mixed 20000: built in 25 ms, warmed 150 ticks in 7728 ms
+ROLLBACK,mixed,20000,1,332.2441,317.6971,0.0308,390.6,6.41,0.5500,0.6326,642.4599,938.5059,1547.3991,2820.5515,5084.8090
+ROLLBACK,mixed,20000,24,37.1137,40.9585,0.0494,390.6,6.41,0.7769,0.7333,79.8738,119.1089,185.9206,322.1899,610.2030
+# pile 1000: built in 0 ms, warmed 226 ticks in 525 ms
+ROLLBACK,pile_asleep,1000,1,0.1711,0.1781,0.0017,19.5,0.31,0.0453,0.0238,0.3733,0.5039,0.8361,1.4899,2.8634
+ROLLBACK,pile_asleep,1000,24,0.4118,0.4698,0.0038,19.5,0.31,0.0333,0.0372,0.8589,1.2419,2.0068,3.6285,6.6082
+ROLLBACK,pile_awake,1000,1,6.4513,8.2603,0.0047,19.5,0.31,0.0372,0.0315,13.4344,19.9169,33.6187,60.4165,113.8870
+ROLLBACK,pile_awake,1000,24,4.5077,4.5252,0.0043,19.5,0.31,0.0727,0.0537,9.4261,13.8316,23.3842,43.6340,77.5511
+# pile 20000: built in 0 ms, warmed 279 ticks in 4398 ms
+ROLLBACK,pile_asleep,20000,1,38.1392,37.4022,0.0282,390.6,6.26,0.5712,0.6272,71.5007,96.8328,162.2080,311.8089,557.6947
+ROLLBACK,pile_asleep,20000,24,7.8064,8.3650,0.0488,390.6,6.26,0.5114,0.6198,18.1275,25.4246,40.3064,68.4874,128.9124
+ROLLBACK,pile_awake,20000,1,178.1882,182.4224,0.0268,390.6,6.26,0.6199,0.7140,360.3368,570.5988,929.5444,1694.9700,3280.9995
+ROLLBACK,pile_awake,20000,24,16.4048,16.5796,0.0558,390.6,6.26,0.6931,0.5757,35.1598,52.1472,85.6267,168.6876,309.4945
+kevin_build: exit 0 after 203 s
