@@ -1,4 +1,4 @@
-use crate::ecs::{meta_of, ArchetypeLayout, Component, ComponentId};
+use crate::ecs::{meta_of, outside_codec, ArchetypeLayout, Component, ComponentId, LayoutError};
 use std::{collections::HashMap, mem, ptr};
 use thiserror::Error;
 
@@ -52,6 +52,8 @@ pub enum EntityBuilderError {
         expected: usize,
         actual: usize,
     },
+    #[error(transparent)]
+    Layout(#[from] LayoutError),
 }
 
 /// Builder for constructing entity blueprints prior to spawning.
@@ -86,17 +88,27 @@ impl EntityBuilder {
     }
 
     /// Add a component by raw bytes (scripting, serialization, etc.).
+    ///
+    /// The component must have an outside codec (registered, plain data, no
+    /// padding, fields declared) and `bytes` must be exactly one value; otherwise the
+    /// builder is not changed and the error says why.
     pub fn with_raw_bytes(
         mut self,
         component_id: ComponentId,
         bytes: Vec<u8>,
     ) -> Result<Self, EntityBuilderError> {
-        let meta = meta_of(component_id)
-            .ok_or(EntityBuilderError::ComponentNotRegistered { component_id })?;
-        if bytes.len() != meta.stride {
+        let codec = outside_codec(component_id).map_err(|e| match e {
+            LayoutError::UnknownComponent { component } => {
+                EntityBuilderError::ComponentNotRegistered {
+                    component_id: component,
+                }
+            }
+            other => other.into(),
+        })?;
+        if bytes.len() != codec.stride {
             return Err(EntityBuilderError::StrideMismatch {
                 component_id,
-                expected: meta.stride,
+                expected: codec.stride,
                 actual: bytes.len(),
             });
         }

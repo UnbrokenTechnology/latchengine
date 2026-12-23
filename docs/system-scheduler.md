@@ -42,6 +42,19 @@ sim.tick(&inputs)?;
 4. Spawns and despawns are applied at the end of the tick, sorted by key.
 5. Not checkable, so by contract: `each` code depends only on its chunk (it is `Fn`; no statics, atomics or interior mutability), uses no float maths that differ between platforms, and components have no padding bytes (the hash and snapshots see every byte). `run_world` code reads the current buffer of its declared components, writes the next buffer of its declared writes, never swaps buffers, spawns or despawns, and keeps only scratch state.
 
+## When a component changes
+
+Component bytes from outside the process (a save file, a script, a packet) are checked against the registered layout before any state changes. List a component's fields to allow them: `define_component!(Mover { vel, frac, spare }, "my_room.Mover")`. The compiler refuses a forgotten field, padding and types with invalid bit patterns. Without the list a component still works for rollback and hand-overs, but `Snapshot::to_bytes`, `TickInputs::set_raw` and `EntityBuilder::with_raw_bytes` return `LayoutError::FieldsNotDeclared`.
+
+`Snapshot::to_bytes` stores a hash of each component's name, size, alignment and fields (name, offset, size). A component that gains, loses, moves or renames a field gets another hash, so `Snapshot::from_bytes` refuses older saves with `LayoutError::LayoutChanged` (`WrongSize` if the size changed too). Nothing is guessed or filled in. Either let old saves go, or carry them over:
+
+1. Give the new layout a new name, such as `"my_room.Mover.2"`, and a new id if you set ids yourself. Name every gap as a field (`spare: u8`, always 0).
+2. Keep the old struct in the loader under its old name.
+3. Before `from_bytes`, use both types' `id()` once, so that they are registered.
+4. Restore into a `Simulation`, then for each key `take` the record, replace the old component by the new one with a chosen value for the new field, and `insert` it. `an_old_save_is_carried_over_when_a_component_gains_a_field` in `crates/latch_core/tests/raw_layout_boundaries.rs` is the whole loop.
+
+All servers and clients of one world must run the same layouts: a hand-over or border copy carries component ids and bytes but no hash, so only its sizes are checked. Two limits remain: the hash does not see a field's type (`i32` to `u32` or `f32`), nor a change of meaning, such as another unit. Give the component a new name for those.
+
 ## Servers and relations
 
 A system can write only entities its simulation owns: write views cover owned rows only, and border copies live in a separate world that is only read. A relation is an entity of its own (for example `Link { a, b }`); `relation_owner(a, owner_a, b, owner_b)` gives it to the owner of the endpoint with the smaller key, which both sides compute alone. The owner updates the relation; the endpoints' servers read it as a border copy. A relation without state of its own, such as two bodies touching, needs no owner: every server that cares solves it and gets the same bits (`docs/order-free-solver.md`). Inputs are applied to border copies too, so both sides start the tick from the same state. `tests/schedule_two_servers.rs` shows the whole exchange: after each tick, hand over what changed owner, then send each server border copies of what its systems will look up.

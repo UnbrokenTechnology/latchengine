@@ -12,7 +12,9 @@ mod archetype;
 mod builder;
 mod component;
 mod entity;
+mod layout;
 pub mod query;
+mod raw_field;
 pub mod storage;
 mod system_descriptor;
 mod system_handle;
@@ -23,15 +25,21 @@ mod world;
 pub use archetype::{ArchetypeId, ArchetypeLayout};
 pub use builder::{ComponentBytes, EntityBlueprint, EntityBuilder, EntityBuilderError};
 pub use component::{
-    handle_of_name, meta_of, meta_of_name, register_component, register_component_with_id,
-    register_external_component_with_fields, Component, ComponentHandle, ComponentId,
-    ComponentMeta, FieldMeta, __ComponentOnceCell,
+    __ComponentOnceCell, handle_of_name, meta_of, meta_of_name, register_component,
+    register_component_with_id, register_external_component_with_fields,
+    try_register_external_component, Component, ComponentHandle, ComponentId, ComponentMeta,
+    FieldMeta,
 };
 pub use entity::{Entity, EntityId, EntityLoc, Generation};
+pub use layout::{
+    check_values, layout_hash, outside_codec, padding_bytes, raw_codec, LayoutError, RawCodec,
+    SavedLayout,
+};
 pub use query::{
     QueryRegistry, RelationAccelerator, RelationBuffer, RelationIter, RelationPayloadRange,
     RelationRecord, RelationType, SpatialHashConfig, SpatialHashGrid,
 };
+pub use raw_field::{__field_size, RawField};
 pub use storage::{
     plan_archetype, ArchetypePlan, ArchetypeStorage, ColumnError, PageBudget, PagedSlices,
     PagedSlicesMut, PlanError, StorageError, TileMut,

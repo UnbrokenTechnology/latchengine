@@ -103,7 +103,7 @@ pub fn returns() -> System {
 #[repr(transparent)]
 #[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Score(pub u64);
-crate::define_component!(Score, "latch.Score");
+crate::define_component!(Score { 0 }, "latch.Score");
 impl Score {
     pub fn add(&mut self, points: u32) {
         self.0 = self.0.saturating_add(u64::from(points));
@@ -115,7 +115,7 @@ impl Score {
 pub struct Pickup {
     pub points: u32,
 }
-crate::define_component!(Pickup, "latch.Pickup");
+crate::define_component!(Pickup { points }, "latch.Pickup");
 impl Pickup {
     pub fn at(self, position: Position) -> EntityBuilder {
         EntityBuilder::new().with(position).with(self)

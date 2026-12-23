@@ -15,6 +15,8 @@ use std::{
     sync::RwLock,
 };
 
+use super::layout::{check_layout, LayoutError};
+
 /// Unique identifier assigned to each registered component.
 pub type ComponentId = u32;
 
@@ -108,23 +110,20 @@ fn register_internal(
     meta: ComponentMeta,
     rust_type: Option<(TypeId, &'static str)>,
 ) -> ComponentHandle {
-    let ComponentMeta {
-        id,
-        size,
-        align,
-        stride,
-        ..
-    } = meta;
+    try_register_internal(meta, rust_type).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn try_register_internal(
+    meta: ComponentMeta,
+    rust_type: Option<(TypeId, &'static str)>,
+) -> Result<ComponentHandle, LayoutError> {
+    check_layout(&meta)?;
+    let id = meta.id;
     let name = meta.name.as_ref();
-    assert!(
-        align.is_power_of_two(),
-        "component alignment must be power-of-two"
-    );
-    assert!(stride >= size, "stride must be >= size");
-    assert!(
-        stride % align == 0,
-        "stride must be a multiple of alignment"
-    );
+    let refuse = |reason: String| LayoutError::BadLayout {
+        name: name.into(),
+        reason: reason.into(),
+    };
 
     let mut reg = registry_mut();
     if let Some(&old_id) = reg.by_name.get(name) {
@@ -142,21 +141,21 @@ fn register_internal(
         // A rejected registration must not poison the process-wide lock.
         drop(reg);
         if let Some(reason) = conflict {
-            panic!("component '{name}' {reason}");
+            return Err(refuse(format!("component '{name}' {reason}")));
         }
-        return meta.handle();
+        return Ok(meta.handle());
     }
     if let Some(existing) = reg.by_id.get(&id) {
         let first = existing.name.clone();
         drop(reg);
-        panic!("component id {id} conflicts between '{first}' and '{name}'; choose a unique name or explicit id");
+        return Err(refuse(format!("component id {id} conflicts between '{first}' and '{name}'; choose a unique name or explicit id")));
     }
     if let Some(info) = rust_type {
         reg.rust_types.insert(id, info);
     }
     reg.by_name.insert(meta.name.clone(), meta.id);
     reg.by_id.insert(meta.id, meta.clone());
-    meta.handle()
+    Ok(meta.handle())
 }
 
 /// Register a Rust-side component layout.
@@ -183,6 +182,32 @@ pub fn register_external_component_with_fields(
     register_component_with_id(name_id(name), name, size, align, stride, pod, fields)
 }
 
+/// Register a component described from outside Rust (a script, a tool, a
+/// save), returning an error instead of panicking when the layout is
+/// malformed (bad alignment, stride, fields out of bounds or overlapping)
+/// or conflicts with an earlier registration of the same name or id.
+pub fn try_register_external_component(
+    name: &str,
+    size: usize,
+    align: usize,
+    stride: usize,
+    fields: Vec<FieldMeta>,
+    pod: bool,
+) -> Result<ComponentHandle, LayoutError> {
+    try_register_internal(
+        ComponentMeta {
+            id: name_id(name),
+            name: name.into(),
+            size,
+            align,
+            stride,
+            pod,
+            fields: fields.into(),
+        },
+        None,
+    )
+}
+
 /// Register a Rust component with an explicit, stable component id.
 pub fn register_component_with_id(
     id: ComponentId,
@@ -205,6 +230,13 @@ pub fn register_component_with_id(
         },
         None,
     )
+}
+
+/// Run `f` on the registered metadata of `id` without cloning it.
+pub(crate) fn with_meta<R>(id: ComponentId, f: impl FnOnce(&ComponentMeta) -> R) -> Option<R> {
+    let lock = REGISTRY.get()?;
+    let reg = lock.read().ok()?;
+    reg.by_id.get(&id).map(f)
 }
 
 /// Retrieve metadata by id.
@@ -291,9 +323,81 @@ pub trait Component: 'static + Send + Sync {
     }
 }
 
-/// Helper macro for trivial POD components.
+/// Define a plain-data component.
+///
+/// List the fields, `define_component!(Pos { x, y }, "my_room.Pos")`, for
+/// every component that is saved to bytes or set from raw bytes. The
+/// compiler then refuses a forgotten field, padding, and a field type that
+/// is not valid for every bit pattern (see [`RawField`](crate::ecs::RawField)),
+/// and saves notice a changed, moved or renamed field. A tuple struct lists
+/// its indices: `Score { 0 }`.
+///
+/// Without the list, `define_component!(Pos, "my_room.Pos")`, the component
+/// works inside one process (ticks, `save`/`restore`, hand-overs), but bytes
+/// from outside are refused with `LayoutError::FieldsNotDeclared`.
+///
+/// An explicit id goes before the name.
+///
+/// ```
+/// #[derive(Clone, Copy)]
+/// #[repr(C)]
+/// struct Heat { now: i32, limit: i32 }
+/// latch_core::define_component!(Heat { now, limit }, "my_room.Heat");
+/// ```
+/// A forgotten field does not compile:
+/// ```compile_fail,E0027
+/// #[derive(Clone, Copy)]
+/// #[repr(C)]
+/// struct Heat { now: i32, limit: i32 }
+/// latch_core::define_component!(Heat { now }, "my_room.Heat");
+/// ```
+/// Nor does padding (three bytes after `on`):
+/// ```compile_fail,E0080
+/// #[derive(Clone, Copy)]
+/// #[repr(C)]
+/// struct Heat { now: i32, on: u8 }
+/// latch_core::define_component!(Heat { now, on }, "my_room.Heat");
+/// ```
+/// Nor a type with invalid bit patterns:
+/// ```compile_fail,E0277
+/// #[derive(Clone, Copy)]
+/// #[repr(C)]
+/// struct Heat { on: bool }
+/// latch_core::define_component!(Heat { on }, "my_room.Heat");
+/// ```
 #[macro_export]
 macro_rules! define_component {
+    ($ty:ident { $($field:tt),+ $(,)? }, $name:expr) => {
+        impl $crate::ecs::Component for $ty {
+            const NAME: &'static str = $name;
+            $crate::__component_fields!($ty { $($field),+ });
+        }
+        $crate::__component_raw!($ty { $($field),+ });
+
+        impl $ty {
+            pub fn component_id() -> $crate::ecs::ComponentId {
+                <$ty as $crate::ecs::Component>::id()
+            }
+        }
+    };
+
+    ($ty:ident { $($field:tt),+ $(,)? }, $id:expr, $name:expr) => {
+        impl $crate::ecs::Component for $ty {
+            const NAME: &'static str = $name;
+            const EXPLICIT_ID: Option<$crate::ecs::ComponentId> = Some($id);
+            $crate::__component_fields!($ty { $($field),+ });
+        }
+        $crate::__component_raw!($ty { $($field),+ });
+
+        impl $ty {
+            pub const ID: $crate::ecs::ComponentId = $id;
+
+            pub fn component_id() -> $crate::ecs::ComponentId {
+                <$ty as $crate::ecs::Component>::id()
+            }
+        }
+    };
+
     ($ty:ty, $name:expr) => {
         impl $crate::ecs::Component for $ty {
             const NAME: &'static str = $name;
@@ -332,6 +436,52 @@ macro_rules! define_component {
                 <$ty as $crate::ecs::Component>::id()
             }
         }
+    };
+}
+
+/// The methods of a `Component` impl with declared fields.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __component_fields {
+    ($ty:ident { $($field:tt),+ }) => {
+        fn fields() -> Vec<$crate::ecs::FieldMeta> {
+            vec![$($crate::ecs::FieldMeta::new(
+                stringify!($field),
+                ::core::mem::offset_of!($ty, $field),
+                $crate::ecs::__field_size(|v: &$ty| &v.$field),
+            )),+]
+        }
+
+        fn handle() -> $crate::ecs::ComponentHandle {
+            static HANDLE: $crate::ecs::__ComponentOnceCell<$crate::ecs::ComponentHandle> =
+                $crate::ecs::__ComponentOnceCell::new();
+            *HANDLE.get_or_init(<$ty as $crate::ecs::Component>::register_layout)
+        }
+    };
+}
+
+/// Compile-time proof that a component with declared fields is raw data.
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __component_raw {
+    ($ty:ident { $($field:tt),+ }) => {
+        const _: () = {
+            // Every field is listed.
+            #[allow(dead_code)]
+            fn every_field_is_listed(v: $ty) {
+                let $ty { $($field: _),+ } = v;
+            }
+            // Together they cover every byte.
+            let mut covered = 0;
+            $(covered += $crate::ecs::__field_size(|v: &$ty| &v.$field);)+
+            assert!(
+                covered == ::core::mem::size_of::<$ty>(),
+                "component has padding bytes: reorder its fields or name the gap as a field"
+            );
+        };
+        // SAFETY: `__field_size` accepts only `RawField` fields, and the
+        // checks above show that they are all of the type's bytes.
+        unsafe impl $crate::ecs::RawField for $ty {}
     };
 }
 
