@@ -1,5 +1,7 @@
 # Embedded server and client
 
+Every game runs on a server, also in single player. There is one way to write game logic, one way to interact with it and one way to render it, whatever the setup: a player alone, players on one screen, a dedicated server, or one player hosting for others (P2P). What changes between them is where the server runs and which transport connects the clients, not the game. So a single-player game can become a multiplayer one, or support both, without a second version of its rules, input or picture.
+
 `Client::run()` (and so `Room::run()`) starts two halves: an authoritative server on its own thread, and a client in the window. Single player is one server with one client. Game code does not change.
 
 ```rust
@@ -27,7 +29,7 @@ let end = server.stop()?; // joins the thread, returns the game
 
 - **The server never waits.** No call of a transport may block. At most 16 states wait for a client; for a new one the oldest is dropped. A stalled window, a slow display or a closed client changes nothing on the server.
 - **The clock chooses when a tick runs, never what it does.** No wall time reaches game state. A machine that falls more than 16 ticks behind lets that time go (`Finished::slipped`): game time slows down, no tick is skipped.
-- **Every input carries its tick.** When the state before tick T arrives, the client samples its devices once and sends the goals for T, and for ticks that ran since its last sample. A late goal goes through the [rollback](rollback.md) of the game: the result is the one of a goal on time. There is no second mechanism.
+- **Every input carries its tick.** When the state before tick T arrives, the client samples its devices and sends the goals for T. If the window hung, ticks ran that it could not sample. They get only what is known: a key held before and still held counts as held all the time. A key that is new at the end counts from T on. A key no longer held ends with the last sample, and one pressed and released in between counts for T alone. A late goal goes through the [rollback](rollback.md) of the game: the result is the one of a goal on time. There is no second mechanism.
 - **Older than 16 ticks is refused**, as are goals more than 64 ticks ahead, for a seat the server does not know or in a wrong format (`Authority::refused`). A client names a seat, never an actor; the server's sources say which actor a seat drives.
 - **A tick without an input is idle.** The last goal is not repeated. This is the rule of [timelines and missing packets](architecture-layers.md#the-boundary).
 - **The client shows, it does not predict.** What it shows is the state the server published, bit for bit, also when a later correction changes that tick. Sounds follow the [cue rules](rollback.md#what-a-game-sees): corrected ticks bring their events along, and an event heard once is not played again.
