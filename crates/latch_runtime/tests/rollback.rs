@@ -283,3 +283,49 @@ fn the_same_packet_twice_runs_nothing_again() -> Result<()> {
     assert_ne!(cast.client.game.simulation().state_hash(), before);
     Ok(())
 }
+
+#[test]
+fn a_burst_after_a_stall_counts_except_what_is_too_old() -> Result<()> {
+    // Control: the burst's oldest packet is 16 late, so all of it counts.
+    let on_time = play(|_| Some(0))?;
+    let stall = |first: u64| {
+        move |tick: u64| {
+            let end = 37;
+            Some(if (first..=end).contains(&tick) {
+                end - tick
+            } else {
+                0
+            })
+        }
+    };
+    assert_eq!(play(stall(21))?.hashes, on_time.hashes, "16 late");
+
+    // One tick longer: only the packet of tick 20 is too old.
+    let lost = play(|tick| (tick != 20).then_some(0))?;
+    let burst = play(stall(20))?;
+    println!("{:?}", burst.rollbacks);
+    assert_eq!(burst.rollbacks.refused, 1);
+    assert_eq!(burst.hashes, lost.hashes, "17 late");
+    Ok(())
+}
+
+#[test]
+fn one_players_old_packet_does_not_hold_back_another_players() -> Result<()> {
+    let run = |old_packet: bool| -> Result<u64> {
+        let mut cast = cast()?;
+        let other = Remote::<Locomotion>::default();
+        cast.client.sources.possess(cast.bot, other.clone());
+        for now in 0..60 {
+            if now == 40 {
+                if old_packet {
+                    other.receive(23, &wish(23).encode())?; // 17 late
+                }
+                cast.remote.receive(35, &wish(35).encode())?; // 5 late
+            }
+            cast.client.advance(Duration::from_millis(16), |_, _| {})?;
+        }
+        Ok(cast.client.game.simulation().state_hash())
+    };
+    assert_eq!(run(true)?, run(false)?);
+    Ok(())
+}
