@@ -1,0 +1,15 @@
+[package]
+name = "benchmark"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+benchmark_macros = { workspace = true }
+inventory = { workspace = true }
+
+[lints.rust]
+# `inventory` checks for this system in code that lands in this crate.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("qnx"))'] }

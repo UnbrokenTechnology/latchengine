@@ -167,5 +167,5 @@ Sources: [PR #85](https://github.com/UnbrokenTechnology/latchengine/pull/85), wi
 
 | Item | Status | Where |
 |---|---|---|
-| Criterion timings plus an instruction and cache counter harness reading the CPU's performance counters, behind a `#[benchmark]` macro | **Idea**, not built | [#17](https://github.com/UnbrokenTechnology/latchengine/issues/17) |
+| Criterion timings and a one-shot count of instructions, cycles and allocations, behind a `#[benchmark]` macro, both comparing with a baseline | **Built**. Cache misses are not counted yet ([#17](https://github.com/UnbrokenTechnology/latchengine/issues/17)) | [benchmarks.md](benchmarks.md), `crates/bench/` |
 | Scheduler, region resolver and order-free solver benchmarks | **Built** | `crates/latch_core/examples/` |
