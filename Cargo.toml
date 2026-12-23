@@ -13,6 +13,9 @@ members = [
     "crates/latch_runtime",
     "crates/latch_editor",
     "crates/latch_env",
+    "crates/bench/benchmark",
+    "crates/bench/benchmark_macros",
+    "crates/bench/benchmark_harness",
 ]
 
 [workspace.package]
@@ -33,6 +36,10 @@ latch_audio = { path = "crates/latch_audio" }
 latch_services = { path = "crates/latch_services" }
 latch_metrics = { path = "crates/latch_metrics" }
 latch_env = { path = "crates/latch_env" }
+
+# Benchmarks (see docs/benchmarks.md)
+benchmark = { path = "crates/bench/benchmark" }
+benchmark_macros = { path = "crates/bench/benchmark_macros" }
 
 # External dependencies (versions centralized)
 winit = "0.30"
@@ -58,6 +65,8 @@ rayon = "1.10"
 once_cell = "1.19"
 
 # Examples/dev-only
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+inventory = "0.3"  # Collects the functions marked #[benchmark]
 pollster = "0.3"  # Block on async in examples
 
 [profile.dev]

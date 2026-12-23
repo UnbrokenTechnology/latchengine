@@ -5,7 +5,8 @@
 //! copies those bytes into columns as they are, so every such boundary
 //! checks the bytes against the registered layout first, once per value or
 //! column, and refuses a mismatch with a [`LayoutError`] before it changes
-//! any state. Nothing here runs per entity inside a tick.
+//! any state. Border copies are checked per value every tick, so that path
+//! ([`check_values`]) does not compute the layout hash.
 //!
 //! The codec of a component is its registered layout: size, alignment,
 //! stride, field table and the [`layout_hash`] over all of them. A
@@ -96,7 +97,7 @@ pub enum LayoutError {
 /// size, alignment, stride, `pod` and every field, in little-endian. The
 /// same layout gives the same value on every platform; any change of a
 /// field's name, offset or size changes it. Computed once per column or
-/// value at a boundary, never per entity.
+/// input value at a boundary, never for border copies.
 pub fn layout_hash(meta: &ComponentMeta) -> u64 {
     let mut h = Fnv64::new();
     h.u64(u64::from(meta.id));
@@ -333,7 +334,14 @@ pub fn check_values<'a>(
             return Err(LayoutError::Duplicate { component });
         }
         seen.push(component);
-        raw_codec(component)?.check_value(bytes)?;
+        // Border copies come through here every tick, and hashing the layout
+        // would cost more than the copy. Only a refusal needs the full codec.
+        let fits = with_meta(component, |meta| {
+            meta.pod && padding_bytes(meta) == 0 && meta.stride == bytes.len()
+        });
+        if fits != Some(true) {
+            raw_codec(component)?.check_value(bytes)?;
+        }
     }
     Ok(())
 }
