@@ -127,6 +127,9 @@ pub struct Game {
     neighbours: Option<Box<dyn Neighbours>>,
     /// With neighbours: inputs given here that the others do not know yet.
     given: BTreeMap<u64, TickInputs>,
+    /// With neighbours: inputs given here that the others know. For an
+    /// entity owned here they count before what other servers gave.
+    own: BTreeMap<u64, TickInputs>,
     /// Have the servers agreed on what comes before the next tick?
     agreed: bool,
     spent: Duration,
@@ -166,6 +169,7 @@ impl Game {
             rollbacks: Rollbacks::default(),
             neighbours: None,
             given: BTreeMap::new(),
+            own: BTreeMap::new(),
             agreed: false,
             spent: Duration::ZERO,
             costs: VecDeque::with_capacity(HISTORY),
@@ -190,7 +194,8 @@ impl Game {
     /// step; the entities owned here stay here.
     pub fn leave(&mut self) -> Result<(), SimError> {
         if self.neighbours.take().is_some() {
-            for (tick, inputs) in std::mem::take(&mut self.given) {
+            let own = std::mem::take(&mut self.own);
+            for (tick, inputs) in own.into_iter().chain(std::mem::take(&mut self.given)) {
                 self.inputs.entry(tick).or_default().merge(&inputs);
             }
             let later = self.rerun_later.take();
@@ -217,6 +222,9 @@ impl Game {
         // An input given between `agree` and `step` can be too old by now.
         let open = inputs.split_off(&oldest);
         self.rollbacks.refused += inputs.values().map(|i| i.len() as u64).sum::<u64>();
+        for (at, inputs) in &open {
+            self.own.entry(*at).or_default().merge(inputs);
+        }
         let late = open.keys().next().copied().filter(|&t| t < tick);
         let later = self.rerun_later.take().filter(|&t| t >= oldest);
         let mine = Proposal {
@@ -240,7 +248,8 @@ impl Game {
                 });
             }
             // The same order everywhere: of two values for one component
-            // at one tick, every server keeps the same one.
+            // at one tick, every server keeps the same one. The entity's
+            // owner puts its own first when the tick runs.
             for (at, inputs) in &proposal.inputs {
                 self.inputs.entry(*at).or_default().merge(inputs);
             }
@@ -471,6 +480,11 @@ impl Game {
         }
         self.history.record(&self.simulation);
         let mut commands = self.inputs.get(&tick).cloned().unwrap_or_default();
+        if let Some(own) = self.own.get(&tick) {
+            for key in own.keys().filter(|&key| self.simulation.contains(key)) {
+                commands.merge_entity(own, key);
+            }
+        }
         sample(&self.simulation, &mut commands);
         if let Some(neighbours) = &mut self.neighbours {
             // Only an entity's owner may sample for it: the others would see
@@ -484,12 +498,10 @@ impl Game {
         self.simulation.tick(&commands)?;
         // What can no longer be run again needs no log.
         let oldest = self.history.oldest().unwrap_or(tick);
-        while self
-            .inputs
-            .first_key_value()
-            .is_some_and(|(&t, _)| t < oldest)
-        {
-            self.inputs.pop_first();
+        for log in [&mut self.inputs, &mut self.own] {
+            while log.first_key_value().is_some_and(|(&t, _)| t < oldest) {
+                log.pop_first();
+            }
         }
         while self
             .spawns
@@ -576,6 +588,7 @@ impl Game {
         self.spawns.clear();
         self.history.clear();
         self.given.clear();
+        self.own.clear();
         self.agreed = false;
         self.rerun_from = None;
         self.rerun_later = None;

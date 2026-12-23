@@ -253,23 +253,58 @@ fn a_sample_for_an_entity_of_another_server_does_not_count() {
     assert_eq!(run(true), run(false));
 }
 
-/// Of two values for the same component and tick, that of the server with
-/// the larger number counts, whoever owns the entity.
+/// Of two values for the same component and tick, the owner's counts.
 #[test]
-fn servers_that_disagree_about_an_input_settle_on_one_value() {
-    // Key 1 belongs to server 0 and Key 2 to server 1.
-    for key in [Key(1), Key(2)] {
-        let run = |both: bool| {
-            in_step(
-                move |me, now, game| {
-                    if now == 5 && (both || me == 1) {
-                        game.input(key, moving(if me == 0 { 100 } else { 200 }));
-                    }
-                },
-                |_, _, _| {},
-            )
-            .unwrap()
-        };
-        assert_eq!(run(true), run(false), "{key:?}");
+fn an_owner_overrules_what_another_server_gives() {
+    for (key, owner) in [(Key(1), 0), (Key(2), 1)] {
+        for late in [0, 6] {
+            let run = |both: bool| {
+                in_step(
+                    move |me, now, game| {
+                        if now == 5 + late && (both || me == owner) {
+                            let value = moving(if me == 0 { 100 } else { 200 });
+                            game.input_at(5, key, value).unwrap();
+                        }
+                    },
+                    |_, _, _| {},
+                )
+                .unwrap()
+            };
+            assert_eq!(run(true), run(false), "{key:?}, {late} late");
+        }
     }
+}
+
+/// If neither owns the entity, the larger number counts.
+#[test]
+fn of_two_servers_that_do_not_own_an_entity_the_larger_number_counts() {
+    let nodes = [NodeId(0), NodeId(1), NodeId(2)];
+    let run = |both: bool| {
+        std::thread::scope(|scope| {
+            let ends = latch_net::in_process::mesh(&nodes).into_iter().enumerate();
+            let servers: Vec<_> = ends
+                .map(|(me, links)| {
+                    scope.spawn(move || {
+                        let mut game = game(1);
+                        if me == 0 {
+                            let body = grain([-90_000, 0, 0], moving(0));
+                            game.spawn(Key(1), body).unwrap();
+                        }
+                        let node = NodeId(me as u64);
+                        game.join(BorderExchange::new(node, two_cells(10), links));
+                        for now in 0..20 {
+                            if now == 5 && (me == 2 || both && me == 1) {
+                                game.input(Key(1), moving(100 * me as i16));
+                            }
+                            game.step().unwrap();
+                        }
+                        game.simulation().state_hash()
+                    })
+                })
+                .collect();
+            let hashes = servers.into_iter().map(|s| s.join().unwrap());
+            hashes.fold(0, u64::wrapping_add)
+        })
+    };
+    assert_eq!(run(true), run(false));
 }
