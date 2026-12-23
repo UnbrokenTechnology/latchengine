@@ -28,7 +28,19 @@ The order is: all systems, then all relations, then all resolvers.
 | Rewrite the next state in place | No extra memory, no copying | Two resolvers that write one component depend on the order they run in, which systems within a stage never do |
 | Copy into scratch buffers once, iterate there, write the next state once | Extra memory does not grow with the number of passes; other code never sees a half-solved state | One copy in and one out; two resolvers that write one component still depend on their order |
 
-The region resolver uses the third option. Inside its scratch buffers the default solver updates in place (Gauss-Seidel), while the order-free solver reads only the previous pass. No rule for resolvers in general is decided ([#12](https://github.com/UnbrokenTechnology/latchengine/issues/12)).
+The region resolver uses the third option. Inside its scratch buffers the default solver updates in place (Gauss-Seidel), while the order-free solver reads only the previous pass.
+
+Measured cost of the memory access alone, with the same integer contact kernel for every layout (1,000,000 touching grains, 10 passes, one thread, Intel Core Ultra 9 275HX; finding contacts and building regions not included):
+
+| Layout | Rows in spatial order | Rows shuffled |
+|---|---:|---:|
+| Rewrite in place, compact neighbour lists | 92 ms | 186 ms |
+| Two full buffers swapped each pass, neighbours copied next to each contact | 102 ms | 137 ms |
+| Scratch buffer per region of 32 × 32 grains | 64 ms | 67 ms |
+
+The copy into scratch buffers pays for itself because a region's data then lies close together in memory, whatever the order of the rows. Sources: [PR #85](https://github.com/UnbrokenTechnology/latchengine/pull/85).
+
+No rule for resolvers in general is decided ([#12](https://github.com/UnbrokenTechnology/latchengine/issues/12)).
 
 ### Status
 
@@ -133,7 +145,23 @@ Alternatives compared, none chosen:
 | Any language over one FFI; WASM never mandatory; native code first-class | **Decided** | [copilot-instructions.md, Scripting Model](../.github/copilot-instructions.md#scripting-model) |
 | TypeScript or C# first | **Open** | same |
 | Interpreted scripts in dev (QuickJS), compiled in ship builds | **Decided**; the poc3 demos do not compile | [#20](https://github.com/UnbrokenTechnology/latchengine/issues/20), [wasm-ffi-architecture.md](wasm-ffi-architecture.md) |
-| Game logic gets whole pages of a column, not one call per entity; all game state stays in engine memory (needed for rollback) | **Idea** from a Rust/C# test, not decided | [#20](https://github.com/UnbrokenTechnology/latchengine/issues/20) |
+| Game logic gets whole pages of a column, not one call per entity; all game state stays in engine memory (needed for rollback) | **Idea**, measured below, not decided | [#20](https://github.com/UnbrokenTechnology/latchengine/issues/20) |
+
+Measured cost of calling C# game logic (.NET 9 Native AOT, Windows x86-64, Intel Core Ultra 9 275HX; 100,000 entities, one `i32` read and written per entity):
+
+| How the logic gets its data | ns per entity |
+|---|---:|
+| Rust only | 0.27 |
+| Rust calls C# once per page of 1,024 rows | 0.26 |
+| Rust calls C# once per entity | 2.4 |
+| C# calls Rust to get and set each value | 4.1 to 5.7 |
+| The same with `SuppressGCTransition` | 1.4 to 1.8 |
+
+- Calls per page cost nothing measurable; calls per entity cost about ten times the work itself.
+- Garbage collection shows up in the tick: 100,000 small objects allocated per tick gave a median of 0.55 ms and a worst tick of 2.8 ms, 10,000 per tick a worst of 1.4 ms.
+- Both directions work: a Rust program loading a C# library, and a C# program linking the engine.
+
+Sources: [PR #85](https://github.com/UnbrokenTechnology/latchengine/pull/85), with the target framework, library loading and link settings changed for Windows.
 
 ## Benchmarks
 
