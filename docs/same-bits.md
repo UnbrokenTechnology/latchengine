@@ -4,11 +4,11 @@ Every server and client of a world must compute the same state, whatever CPU, op
 
 ## The rule
 
-- State is whole numbers. 1 unit is 10 micrometres.
-- Use whole numbers in a step wherever possible. Floating point goes to the GPU and the screen.
-- Where a step still computes in floating point, it uses only what IEEE 754 defines exactly: `+ - * /`, `sqrt`, rounding, comparing, converting. The result is rounded to a whole number before it is stored, and sums that threads or servers share are sums of whole numbers.
+- **Game logic and component values are whole numbers.** 1 unit is 10 micrometres. They add and subtract the way people expect, and a small step does not vanish far from the origin.
+- **A relation resolver may use floating point inside**, for the scratch data it makes to solve contacts and links. Solvers multiply, divide and take square roots a lot, where floating point does well. This is a hidden detail: whole numbers go in and whole numbers come out, and no game code sees a float. Otherwise floating point is for the GPU and the screen.
+- Where a resolver computes in floating point, it uses only what IEEE 754 defines exactly: `+ - * /`, `sqrt`, rounding, comparing, converting. The result is rounded to a whole number before it is stored, and sums that threads or servers share are sums of whole numbers.
 - Never `sin`, `cos`, `exp`, `powi`, `mul_add` and the like, also not when a level is built. They come from the platform's library: over 3.6 million angles, `f64::sin_cos` gave other bits on Windows x86-64 than on macOS arm64. `math::sin_cos_degrees` gives the same bits everywhere; `LevelBox::rotated` and `Body::with_slope_limit` use it.
-- Random numbers come from `TickInfo::rng(key)` or `TickInfo::random(key, salt)`. They depend on seed, tick and entity only.
+- Random numbers come from `TickInfo::rng(key, purpose)` or `TickInfo::random(key, salt)`. They depend on seed, tick, entity and purpose only, so a system that rolls for a critical hit and one that rolls for a dodge get different numbers.
 
 ## The proof
 
@@ -34,7 +34,7 @@ A change that is meant to change the simulation needs new recordings: run the te
 
 | Where | Why |
 |---|---|
-| Both collision solvers (`collision/`), level contacts (`level/geometry.rs`, `motion.rs`, `footing.rs`) | Not converted. Exact operations, proven above. Whether to convert them is an open decision on [#36](https://github.com/UnbrokenTechnology/latchengine/issues/36) |
+| Both collision solvers (`collision/`), level contacts (`level/geometry.rs`, `motion.rs`, `footing.rs`) | Inside resolvers, as the rule allows. Exact operations, proven above |
 | `SphereParams::linear_damping`, `tangent_friction` | Input of those solvers |
 | Metres, seconds and degrees in `units.rs`, `character.rs`, `level/mod.rs` | Written by people, converted once when something is created |
 | `FrameClock::alpha`, `TICK_RATE_HZ`, `TICK_DURATION_SECS`, landing speed for sounds, overlap reports | Display, sound and reports; no step reads them |

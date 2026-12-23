@@ -23,12 +23,17 @@ impl TickInfo {
         mix(h ^ mix(key.0 ^ mix(salt)))
     }
 
-    /// As many random numbers as `key` needs in this tick, the same ones on
-    /// any thread, server or replay. Two systems that both ask get the same
-    /// numbers: the second can use [`random`](Self::random) as a seed.
+    /// As many random numbers as `key` needs in this tick for one purpose,
+    /// the same ones on any thread, server or replay. Name the purpose, such
+    /// as `"critical hit"`: the same name gives the same numbers, another
+    /// name gives others.
     #[inline]
-    pub fn rng(&self, key: Key) -> Rng {
-        Rng::new(self.random(key, 0x6C61_7463_682E_726E))
+    pub fn rng(&self, key: Key, purpose: &str) -> Rng {
+        // FNV-1a.
+        let name = purpose.bytes().fold(0xCBF2_9CE4_8422_2325, |h: u64, byte| {
+            (h ^ u64::from(byte)).wrapping_mul(0x100_0000_01B3)
+        });
+        Rng::new(self.random(key, name))
     }
 }
 
@@ -37,16 +42,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn numbers_depend_on_seed_tick_and_key_only() {
+    fn numbers_depend_on_seed_tick_key_and_purpose_only() {
         let info = TickInfo { tick: 7, seed: 9 };
-        let draw = |info: TickInfo, key| {
-            let mut rng = info.rng(Key(key));
+        let draw_for = |info: TickInfo, key, purpose| {
+            let mut rng = info.rng(Key(key), purpose);
             [rng.next_u64(), rng.next_u64(), rng.next_u64()]
         };
+        let draw = |info, key| draw_for(info, key, "hit");
         let first = draw(info, 1);
         assert_eq!(first, draw(info, 1));
         let others = [
             draw(info, 2),
+            draw_for(info, 1, "dodge"),
             draw(TickInfo { tick: 8, ..info }, 1),
             draw(TickInfo { seed: 8, ..info }, 1),
         ];

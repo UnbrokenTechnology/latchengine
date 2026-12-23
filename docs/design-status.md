@@ -111,7 +111,7 @@ Idea, not built: "sub-tick processing for graph coloring" at borders for cross-e
 
 | Item | Status | Where |
 |---|---|---|
-| Integer positions, 1 unit = 10 µm; fixed point wherever possible, `f32` at the GPU only | **Decided**, partly met: state is whole numbers; collision and level code still compute in floating point with exact operations, proven to give the same bits ([same-bits.md](same-bits.md)) | [#36](https://github.com/UnbrokenTechnology/latchengine/issues/36) |
+| Integer positions, 1 unit = 10 µm; game logic and component values in whole numbers, floating point only inside relation resolvers and at the GPU | **Decided**, partly met: state is whole numbers, and resolvers use floating point with exact operations, proven to give the same bits ([same-bits.md](same-bits.md)); some settings of the solvers (`linear_damping`, `tangent_friction`) are still floats | [#36](https://github.com/UnbrokenTechnology/latchengine/issues/36) |
 | Region resolver: copy a region into a buffer, iterate, write back; no crash past one page | **Built** | [PR #42](https://github.com/UnbrokenTechnology/latchengine/pull/42) |
 | No tunnelling, without a terminal velocity | **Built** as swept contacts: nothing tunnels at any speed the `i16` velocity allows | [PR #43](https://github.com/UnbrokenTechnology/latchengine/pull/43), `collision/sweep_toi.rs`, `tests/region_resolver_tunnelling.rs` |
 | Stop solving settled grains, so cost follows the surface, not the volume | **Built** as sleeping; locked sleeping makes a sleeping pile one body (off by default) | [locked-sleeping.md](locked-sleeping.md), [#55](https://github.com/UnbrokenTechnology/latchengine/issues/55), [#57](https://github.com/UnbrokenTechnology/latchengine/issues/57) |

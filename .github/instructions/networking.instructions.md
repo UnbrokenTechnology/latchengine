@@ -25,7 +25,7 @@ applyTo: "crates/latch_net/**"
 ```rust
 // ✅ ALLOWED
 let pos = entity.position + velocity * FIXED_DT;
-let mut rng = info.rng(key); // seed, tick and entity; see docs/same-bits.md
+let mut rng = info.rng(key, "loot"); // seed, tick, entity and purpose; see docs/same-bits.md
 
 // ❌ FORBIDDEN
 let time = std::time::SystemTime::now();  // Non-deterministic
