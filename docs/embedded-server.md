@@ -69,7 +69,7 @@ Known ways to make it cheaper, not built: the picture could read a `StateFrame` 
 - A network transport. QUIC, deltas against the acknowledged state and their CRC are the next step of [#25](https://github.com/UnbrokenTechnology/latchengine/issues/25). `InputPacket::shown` already tells the server which state a delta can start from. Events are Rust values (`dyn Any`) and need a wire format first.
 - Prediction on the client, and sending inputs ahead by the travel time. In one process an input normally arrives before its tick runs.
 - More than one client per server, joining a running game, interest management.
-- A tick shared between servers through the wall clock ([#35](https://github.com/UnbrokenTechnology/latchengine/issues/35)): a server counts from its own start. Exchange between servers is [#27](https://github.com/UnbrokenTechnology/latchengine/issues/27).
+- A tick shared between servers through the wall clock ([#35](https://github.com/UnbrokenTechnology/latchengine/issues/35)): a server counts from its own start. Servers that share a world run in step instead ([border-exchange.md](border-exchange.md)).
 
 ## Proof
 

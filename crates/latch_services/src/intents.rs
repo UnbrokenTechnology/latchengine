@@ -489,18 +489,20 @@ impl Sources {
     /// Before the game steps: pass on what sources learned late, and if
     /// the game is about to run past ticks again, take the slots back to
     /// the first of them.
-    fn prepare(&mut self, game: &mut Game) {
+    fn prepare(&mut self, game: &mut Game) -> Result<(), SimError> {
         for tick in self.routes.values().flat_map(|slot| slot.revised()) {
             // An error says the tick has left the window: that packet alone
             // is refused, and `Game::rollbacks` counts it.
             let _ = game.rerun_from(tick);
         }
+        // Other servers may have to go back further.
+        game.agree()?;
         if game.next_tick() != self.front {
             // The game was restored or stepped without these sources.
             self.start_over(game.next_tick());
         }
         let Some(from) = game.pending_rerun() else {
-            return;
+            return Ok(());
         };
         if let Some((_, routes)) = self.past.iter().find(|(tick, _)| *tick == from) {
             self.routes = copy_routes(routes);
@@ -508,6 +510,7 @@ impl Sources {
             self.changed = true;
         }
         self.again_from = Some(from);
+        Ok(())
     }
     /// After the game stepped: what was set at the present tick boundary
     /// belongs to slots that were just rebuilt from an older tick.
@@ -596,7 +599,7 @@ impl Sources {
         mut publish: impl FnMut(),
         mut observe: impl FnMut(u64, &Simulation),
     ) -> Result<(), SimError> {
-        self.prepare(game);
+        self.prepare(game)?;
         // Game calls the two hooks sequentially for each step.
         let routes = RefCell::new(&mut *self);
         game.advance_with_input(
@@ -626,7 +629,7 @@ impl Sources {
         game: &mut Game,
         mut observe: impl FnMut(u64, &Simulation),
     ) -> Result<(), SimError> {
-        self.prepare(game);
+        self.prepare(game)?;
         let routes = RefCell::new(&mut *self);
         game.step_observed(
             |state, inputs| routes.borrow_mut().sample(state, inputs),

@@ -63,6 +63,19 @@ impl LevelBox {
             rotation: [0, 0, 0, NORMAL as i32],
         })
     }
+    /// The centre, and how far the box reaches from it at most along x, y
+    /// and z (more than it does if the box is rotated).
+    pub fn extent(&self) -> (Position, [i32; 3]) {
+        let half = [self.size.x, self.size.y, self.size.z].map(|side| side / 2 + 1);
+        let reach = if self.rotation == [0, 0, 0, NORMAL as i32] {
+            half
+        } else {
+            // Longer than half the diagonal, whatever the angle.
+            [half.iter()
+                .fold(0i32, |sum, &side| sum.saturating_add(side)); 3]
+        };
+        (self.center, reach)
+    }
     /// Set orientation in degrees. Rotate about world X, then Y, then Z.
     pub fn rotated(mut self, [x, y, z]: [f64; 3]) -> Result<Self, LevelError> {
         if ![x, y, z].iter().all(|a| a.is_finite()) {

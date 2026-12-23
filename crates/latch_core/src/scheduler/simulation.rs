@@ -2,18 +2,22 @@
 //! share of the game, advanced one tick at a time.
 
 use super::command::Command;
+use super::entity_batch::BatchTable;
 use super::history::{ArchetypeFrame, Frame};
 use super::key_index::{KeyIndex, KeyedWorld};
 use super::snapshot::Snapshot;
 use super::stage_runner::{apply_swaps, plan_tiles, prepare_world_system, run_tiles, StageShared};
 use super::state_hash::world_hash;
 use super::system::SystemCode;
-use super::{EntityRecord, Key, Schedule, SimError, TickInfo, TickInputs};
+use super::{EntityBatch, EntityRecord, Key, Schedule, SimError, TickInfo, TickInputs};
+use crate::ecs::storage::ComponentColumn;
 use crate::ecs::{
-    ArchetypeId, ArchetypeLayout, Component, ComponentId, Entity, EntityBuilder, PageBudget, World,
+    ArchetypeId, ArchetypeLayout, ColumnError, Component, ComponentId, Entity, EntityBuilder,
+    PageBudget, World,
 };
 use crate::{game::Axis, Position, Velocity};
 use latch_env::memory::Memory;
+use rayon::prelude::*;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
@@ -462,6 +466,86 @@ impl Simulation {
         Ok(())
     }
 
+    /// Copies of the owned entities in these rows: per archetype its rows,
+    /// ascending. As `record`, for many at once.
+    pub fn gather(&self, rows: &[(ArchetypeId, Vec<usize>)]) -> Result<EntityBatch, SimError> {
+        let mut tables = Vec::with_capacity(rows.len());
+        for (archetype, rows) in rows.iter().filter(|(_, rows)| !rows.is_empty()) {
+            let storage =
+                self.world
+                    .storage(*archetype)
+                    .ok_or(crate::ecs::WorldError::MissingArchetype {
+                        archetype_id: *archetype,
+                    })?;
+            let columns = storage.columns();
+            // The rows lie apart, so this waits for memory: worth sharing out.
+            let columns: Result<Vec<_>, _> = if rows.len() >= 4096 {
+                let copies = columns.par_iter().map(|c| copy_rows(c, rows));
+                copies.collect()
+            } else {
+                columns.iter().map(|c| copy_rows(c, rows)).collect()
+            };
+            tables.push(BatchTable {
+                layout: storage.plan().layout.clone(),
+                rows: rows.len(),
+                columns: columns?,
+            });
+        }
+        Ok(EntityBatch { tables })
+    }
+
+    /// Hand these owned entities over: remove them all at once, after
+    /// `gather` copied them for their new owners. The rows of the entities
+    /// that stay may change.
+    pub fn release(&mut self, batch: &EntityBatch) -> Result<(), SimError> {
+        for key in batch.keys() {
+            let entity = self.keys.remove(&key).ok_or(SimError::UnknownKey { key })?;
+            self.world.despawn(entity)?;
+        }
+        self.world.flush_despawns()?;
+        Ok(())
+    }
+
+    /// Take over the entities another server handed over.
+    pub fn insert_batch(&mut self, batch: &EntityBatch) -> Result<(), SimError> {
+        if let Some(key) = batch.keys().find(|key| self.keys.contains_key(key)) {
+            return Err(SimError::DuplicateKey { key });
+        }
+        spawn_batch(&mut self.world, &mut self.keys, batch)?;
+        if self.plane.is_some() {
+            for key in batch.keys() {
+                self.project_spawn(self.keys[&key])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// As `set_ghosts`, from one batch per server that sent copies.
+    pub fn set_ghost_batches(&mut self, batches: &[EntityBatch]) -> Result<(), SimError> {
+        let mut ghosts = World::with_page_budget(self.world.page_budget());
+        let mut ghost_keys = std::mem::take(&mut self.ghost_keys);
+        ghost_keys.clear();
+        for batch in batches {
+            if let Some(key) = batch.keys().find(|key| self.keys.contains_key(key)) {
+                return Err(SimError::GhostIsOwned { key });
+            }
+            spawn_batch(&mut ghosts, &mut ghost_keys, batch)?;
+        }
+        if let Some(axis) = self.plane {
+            axis.project(&mut ghosts);
+        }
+        self.ghosts = ghosts;
+        self.ghost_keys = ghost_keys;
+        Ok(())
+    }
+
+    /// Keys of all border copies, sorted.
+    pub fn ghost_keys(&self) -> Vec<Key> {
+        let mut keys: Vec<Key> = self.ghost_keys.keys().copied().collect();
+        keys.sort_unstable();
+        keys
+    }
+
     pub fn ghost_count(&self) -> usize {
         self.ghost_keys.len()
     }
@@ -583,6 +667,40 @@ impl Simulation {
         *self.commands.get_mut().unwrap_or_else(|e| e.into_inner()) = commands;
         Ok(())
     }
+}
+
+/// The current values in these rows, ascending, one after another.
+fn copy_rows(column: &ComponentColumn, rows: &[usize]) -> Result<Vec<u8>, ColumnError> {
+    let (stride, per_page) = (column.stride(), column.rows_per_page());
+    let mut bytes = Vec::with_capacity(rows.len() * stride);
+    let (mut page, mut run): (usize, &[u8]) = (usize::MAX, &[]);
+    for &row in rows {
+        if row / per_page != page {
+            page = row / per_page;
+            run = column.slice_read(column.page_range(page))?;
+        }
+        let at = row % per_page * stride;
+        bytes.extend_from_slice(&run[at..at + stride]);
+    }
+    Ok(bytes)
+}
+
+fn spawn_batch(
+    world: &mut World,
+    keys: &mut KeyIndex,
+    batch: &EntityBatch,
+) -> Result<(), SimError> {
+    keys.reserve(batch.len());
+    for table in &batch.tables {
+        let columns: Vec<&[u8]> = table.columns.iter().map(Vec::as_slice).collect();
+        let entities = world.spawn_raw_bulk(&table.layout, table.rows, &columns)?;
+        for (key, entity) in table.keys().zip(entities) {
+            if keys.insert(key, entity).is_some() {
+                return Err(SimError::DuplicateKey { key });
+            }
+        }
+    }
+    Ok(())
 }
 
 fn spawn_record(world: &mut World, record: &EntityRecord) -> Result<crate::ecs::Entity, SimError> {

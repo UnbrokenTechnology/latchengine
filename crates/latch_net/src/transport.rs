@@ -1,13 +1,17 @@
-//! The seam between a server and its clients.
+//! The seam between a server and its clients, and between servers.
 //!
 //! A client sends the goals of its local players, each stamped with a tick;
 //! the server sends the state after each tick. Game code sees neither:
 //! `latch_services::server` holds one end and `latch_runtime::Player` the
 //! other. [`in_process`](crate::in_process) joins them inside one program. A
 //! transport over a socket implements the same two traits.
+//!
+//! Servers of one world talk through [`PeerEnd`]; see
+//! [`exchange`](crate::exchange).
 
 use latch_core::events::Occurred;
-use latch_core::scheduler::StateFrame;
+use latch_core::scheduler::{EntityBatch, Proposal, StateFrame, TickInputs};
+use std::time::Duration;
 
 /// What the local players of one client want at one tick.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,4 +69,36 @@ pub trait ClientEnd: Send {
     /// any thread, so that a client can sleep in between. It must return at
     /// once.
     fn wake_with(&mut self, wake: Box<dyn Fn() + Send>);
+}
+
+/// What servers of one world send each other. Which packet comes next is
+/// fixed, so a packet out of turn is an error, not something to sort out.
+#[derive(Clone, Debug)]
+pub enum PeerPacket {
+    /// Once per new tick.
+    Proposal {
+        /// Cell side and margin of the sender: both must be the same.
+        terms: (i32, i32),
+        proposal: Proposal,
+    },
+    /// At the boundary before `tick`.
+    Border {
+        tick: u64,
+        /// The receiver owns these from this boundary on.
+        handed: EntityBatch,
+        /// Read-only copies for this one tick, of entities that are near
+        /// the receiver's cells and belong to someone else.
+        copies: EntityBatch,
+    },
+    /// The inputs of `tick` for entities the receiver holds copies of.
+    Inputs { tick: u64, inputs: TickInputs },
+}
+
+/// One server's end of a connection to another. Unlike a client, a server
+/// needs every packet: they arrive in order and none is dropped.
+pub trait PeerEnd: Send {
+    /// Must not wait for the other server.
+    fn send(&mut self, packet: PeerPacket) -> Result<(), Disconnected>;
+    /// The next packet, or `None` if none came for as long as `patience`.
+    fn receive(&mut self, patience: Duration) -> Result<Option<PeerPacket>, Disconnected>;
 }

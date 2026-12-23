@@ -24,6 +24,8 @@
 //! * [`StateFrame`] and [`View`]: the state a server hands to its clients
 //!   after a tick, and the client's read-only copy of it
 //!   (`docs/embedded-server.md`).
+//! * [`Neighbours`]: the other servers of the same world, asked by `Game`
+//!   before every tick (`docs/border-exchange.md`).
 //!
 //! What the result depends on: the state at the start of the tick, the
 //! [`TickInputs`], the tick number and the seed ([`TickInfo`]). It does not
@@ -35,10 +37,12 @@ mod access_error;
 mod chunk;
 mod command;
 mod compiled_system;
+mod entity_batch;
 mod entity_record;
 mod history;
 mod key;
 mod key_index;
+mod neighbours;
 mod relation_owner;
 mod schedule;
 mod schedule_error;
@@ -55,9 +59,11 @@ mod view;
 
 pub use access_error::AccessError;
 pub use chunk::Chunk;
+pub use entity_batch::EntityBatch;
 pub use entity_record::EntityRecord;
 pub use history::{History, ROLLBACK_TICKS};
 pub use key::{Key, KEY_COMPONENT_ID};
+pub use neighbours::{Neighbours, Proposal};
 pub use relation_owner::relation_owner;
 pub use schedule::Schedule;
 pub use schedule_error::ScheduleError;

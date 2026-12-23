@@ -58,7 +58,7 @@ These are logical responsibilities. The arrows below do not prescribe Rust depen
 
 ### Cells
 
-World is divided into fixed spatial regions (~192m grid). Each cell has one authoritative server at a time.
+World is divided into fixed spatial regions (~192m grid). Each cell has one authoritative server at a time. Servers in one process exchange their borders and hand entities over: see [border-exchange.md](border-exchange.md).
 
 ### Combat Bubbles
 

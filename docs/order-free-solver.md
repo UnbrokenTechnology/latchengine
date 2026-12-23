@@ -236,7 +236,7 @@ Momentum is kept because a body's velocity is its displacement without the movin
 - **Sleep in arbitrary piles is unproven.** A moving support's final pass can differ from the penultimate one used to test withdrawal. The check uses one free step of gravity and does not solve for a static balance of forces across a group.
 - **A falling pile still has deep presses for a moment**, about 30% of the small sphere's width, as it does with spheres that are all alike.
 - **A chain that whips loses energy**: links that turn faster than 64 steps per tick can follow are held together at the expense of energy.
-- **Copies are chosen by the caller.** Nothing in `latch_net` sends them yet; the tests and the demos exchange them inside one process. Copying whole groups limits how much one chain may hold together: a net across a whole world would be copied to every server.
+- **Linked groups are not copied by the engine yet.** `latch_net` chooses and sends the copies of single spheres ([border-exchange.md](border-exchange.md)); the tests here exchange groups by hand. Copying whole groups limits how much one chain may hold together: a net across a whole world would be copied to every server.
 - **One architecture tested.** The arithmetic should give the same bits on any IEEE 754 machine, but no test compares two kinds of CPU.
 - **Not combined with locked sleeping.** A locked block moves as one body however wide it is, so it needs one owner or a copy of the whole block.
 - **Sleep**: one awake grain brings back the full neighbour search. Very deep piles (200 layers) still have a third awake after 1,500 ticks. A struck sleeping body moves in the same tick. A heavy body that drifts slower than `rest_speed` without gravity falls asleep and loses its momentum.

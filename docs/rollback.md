@@ -41,7 +41,7 @@ A custom `Source` must say whether it is `live()`. Return `true` only when the a
 
 ## Several servers
 
-Each server keeps its own `scheduler::History` (`record` before each tick, after the hand-overs of that tick boundary). Every server gets the same intents. For a late one, all go back to its tick with `History::rewind`, send the border copies again (going back clears them) and run forward in step, with the usual exchange after each tick. `tests/rollback_two_servers.rs` does this by hand; the exchange made by the engine is [#27](https://github.com/UnbrokenTechnology/latchengine/issues/27).
+Each server keeps its own `scheduler::History` (`record` before each tick, after the hand-overs of that tick boundary). Every server gets the same intents. For a late one, all go back to its tick with `History::rewind`, send the border copies again (going back clears them) and run forward in step, with the usual exchange after each tick. The engine does this when a game has joined others with `Game::join` ([border-exchange.md](border-exchange.md)); `tests/rollback_two_servers.rs` does it by hand.
 
 ## What it costs
 
