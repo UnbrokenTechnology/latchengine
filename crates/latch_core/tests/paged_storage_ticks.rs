@@ -176,6 +176,10 @@ fn systems_see_every_row_once_per_tick_and_structural_changes_apply_at_tick_end(
     );
 }
 
+/// Enough rows that the scheduler spreads a stage's tiles over threads: it
+/// runs stages of fewer than 4,096 rows on the calling thread.
+const PARALLEL_ENTITIES: u64 = 20_000;
+
 fn run_ticks(
     threads: usize,
     page_budget: PageBudget,
@@ -186,7 +190,7 @@ fn run_ticks(
         .build()
         .unwrap();
     pool.install(|| {
-        let mut sim = new_sim(page_budget, Arc::default(), 300);
+        let mut sim = new_sim(page_budget, Arc::default(), PARALLEL_ENTITIES);
         (0..ticks)
             .map(|_| {
                 sim.tick(&TickInputs::new()).unwrap();
@@ -199,6 +203,10 @@ fn run_ticks(
 #[test]
 fn tick_results_do_not_depend_on_threads_or_page_size() {
     let reference = run_ticks(1, tiny_pages(), 30);
+    assert!(
+        reference.iter().all(|(_, state)| state.len() > 4_096),
+        "too few rows to run in parallel; the test proves less"
+    );
     for (threads, page_budget) in [
         (4, tiny_pages()),
         (8, budget(1_024)),
