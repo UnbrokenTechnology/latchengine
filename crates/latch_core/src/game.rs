@@ -120,6 +120,9 @@ pub struct Game {
     spawns: BTreeMap<u64, Vec<EntityRecord>>,
     history: History,
     rerun_from: Option<u64>,
+    /// As `rerun_from`, asked for after the servers agreed: for the next
+    /// time they do.
+    rerun_later: Option<u64>,
     rollbacks: Rollbacks,
     neighbours: Option<Box<dyn Neighbours>>,
     /// With neighbours: inputs given here that the others do not know yet.
@@ -159,6 +162,7 @@ impl Game {
             spawns: BTreeMap::new(),
             history: History::new(),
             rerun_from: None,
+            rerun_later: None,
             rollbacks: Rollbacks::default(),
             neighbours: None,
             given: BTreeMap::new(),
@@ -189,6 +193,8 @@ impl Game {
             for (tick, inputs) in std::mem::take(&mut self.given) {
                 self.inputs.entry(tick).or_default().merge(&inputs);
             }
+            let later = self.rerun_later.take();
+            self.rerun_from = self.rerun_from.into_iter().chain(later).min();
             self.simulation.set_ghosts(&[])?;
         }
         Ok(())
@@ -212,11 +218,12 @@ impl Game {
         let open = inputs.split_off(&oldest);
         self.rollbacks.refused += inputs.values().map(|i| i.len() as u64).sum::<u64>();
         let late = open.keys().next().copied().filter(|&t| t < tick);
+        let later = self.rerun_later.take().filter(|&t| t >= oldest);
         let mine = Proposal {
             tick,
             seed: self.simulation.seed(),
             oldest,
-            rerun_from: self.rerun_from.into_iter().chain(late).min(),
+            rerun_from: self.rerun_from.into_iter().chain(late).chain(later).min(),
             inputs: open,
         };
         let start = Instant::now();
@@ -338,7 +345,14 @@ impl Game {
                 oldest: self.history.oldest(),
             });
         }
-        self.rerun_from = Some(self.rerun_from.map_or(tick, |t| t.min(tick)));
+        // Once the servers have agreed, going back alone would leave the
+        // others behind: ask them the next time.
+        let from = if self.neighbours.is_some() && self.agreed {
+            &mut self.rerun_later
+        } else {
+            &mut self.rerun_from
+        };
+        *from = Some(from.map_or(tick, |t| t.min(tick)));
         Ok(())
     }
 
@@ -459,6 +473,12 @@ impl Game {
         let mut commands = self.inputs.get(&tick).cloned().unwrap_or_default();
         sample(&self.simulation, &mut commands);
         if let Some(neighbours) = &mut self.neighbours {
+            // Only an entity's owner may sample for it: the others would see
+            // a copy that differs from it.
+            commands.keep_only(|key| self.simulation.contains(key));
+            if let Some(log) = self.inputs.get(&tick) {
+                commands.merge_missing(log);
+            }
             neighbours.share_inputs(&self.simulation, &mut commands)?;
         }
         self.simulation.tick(&commands)?;
@@ -558,6 +578,7 @@ impl Game {
         self.given.clear();
         self.agreed = false;
         self.rerun_from = None;
+        self.rerun_later = None;
         self.rollbacks = Rollbacks::default();
         self.spent = Duration::ZERO;
         self.costs.clear();

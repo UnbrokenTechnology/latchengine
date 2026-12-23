@@ -85,6 +85,18 @@ impl TickInputs {
         self.values.extend(of_key.map(|(k, v)| (*k, v.clone())));
     }
 
+    /// Add the inputs of `other` for which there is no value here.
+    pub(crate) fn merge_missing(&mut self, other: &TickInputs) {
+        for (k, v) in &other.values {
+            self.values.entry(*k).or_insert_with(|| v.clone());
+        }
+    }
+
+    /// Drop the inputs of every other entity.
+    pub(crate) fn keep_only(&mut self, keep: impl Fn(Key) -> bool) {
+        self.values.retain(|(key, _), _| keep(*key));
+    }
+
     /// Every entity with an input, in key order.
     pub fn keys(&self) -> impl Iterator<Item = Key> + '_ {
         let mut last = None;

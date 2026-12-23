@@ -1,6 +1,6 @@
 # Border exchange: several servers, one world
 
-The world is split into cells of 192 m. Each cell has one authoritative server. Together the servers compute, bit for bit, the game one server would: bodies collide across a border, walk over it and rest on it, and a late input takes all servers back together. Today they run in one process, one thread each.
+The world is split into cells of 192 m. Each cell has one authoritative server. Together the servers compute, bit for bit, the game one server would: bodies collide across a border, walk over it and rest on it, and a late input takes all servers back together. They run in one process, one thread each.
 
 ```rust
 let owners = AuthorityMap::two_cells(NodeId(0), NodeId(1));   // or any function of the cell
@@ -32,7 +32,7 @@ Nothing else changes: `Game::step`, `Sources`, `Authority` and `Server` work as 
 - **Hand-over: snapshot, transfer, resume, inside one boundary.** The old owner copies the entity, removes it and sends it. The new owner has it before the tick starts. So in every tick each entity has exactly one owner. The old owner also works out who needs copies (itself included), so one round of packets is enough.
 - **Servers run in step.** A server waits for the packets of the others before it runs a tick. It still never waits for a client.
 - **A late input takes all servers back.** Before each new tick every server tells the others the inputs it was given and the oldest tick it must run again. All take the earliest, go back and run forward with the usual exchange. An input may therefore be given to any server, also one that does not own the entity. If two servers give different values for the same component and tick, the one with the larger `NodeId` counts, everywhere.
-- **What sources answer is shared too.** A server asks its sources for the entities it owns, then sends the answers for entities others hold copies of. Both sides start the tick from the same state.
+- **What sources answer is shared too.** A server asks its sources for the entities it owns, then sends the answers for entities others hold copies of. Both sides start the tick from the same state. What a server samples for an entity it does not own does not count.
 
 Per tick each server sends every other one: one proposal (new ticks only), one border packet, one input packet.
 

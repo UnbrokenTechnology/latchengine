@@ -181,3 +181,95 @@ fn a_floor_reaches_as_far_as_its_edges() {
     let turned = floor.rotated([0., 90., 0.]).unwrap().place();
     assert!(turned.reach[1] >= 20 * 100_000);
 }
+
+/// Two servers; `act(server, tick, game)` runs before each step.
+fn in_step(
+    act: impl Fn(u64, u64, &mut Game) + Sync,
+    sample: impl Fn(u64, &Simulation, &mut latch_core::scheduler::TickInputs) + Sync,
+) -> Result<u64, SimError> {
+    let (a, b) = peers();
+    let run = |me: u64, link| {
+        let mut game = game(1);
+        if me == 0 {
+            // Server 0's body can reach the one on the border without crossing.
+            game.spawn(Key(1), grain([-9_000, 0, 0], moving(0)))
+                .unwrap();
+            game.spawn(Key(2), grain([0, 0, 0], moving(0))).unwrap();
+        }
+        let link = [(NodeId(1 - me), link)];
+        let exchange = BorderExchange::new(NodeId(me), two_cells(1_000_000), link);
+        game.join(exchange.with_patience(PATIENCE));
+        for now in 0..60 {
+            act(me, now, &mut game);
+            game.step_with(|sim, inputs| sample(me, sim, inputs))?;
+        }
+        Ok::<u64, SimError>(game.simulation().state_hash())
+    };
+    std::thread::scope(|scope| {
+        let (a, b) = (scope.spawn(|| run(0, a)), scope.spawn(|| run(1, b)));
+        let (a, b) = (a.join().unwrap(), b.join().unwrap());
+        Ok(u64::wrapping_add(a?, b?))
+    })
+}
+
+#[test]
+fn an_input_late_after_the_servers_agreed_waits_for_the_next_tick() {
+    let give = |between: bool| {
+        in_step(
+            move |me, now, game| {
+                if between {
+                    game.agree().unwrap();
+                }
+                if me == 1 && now == 20 {
+                    game.input_at(12, Key(1), moving(300)).unwrap();
+                }
+            },
+            |_, _, _| {},
+        )
+    };
+    assert_eq!(give(true).unwrap(), give(false).unwrap());
+}
+
+/// The servers sample for the bodies they own. One that also samples for a
+/// body of the other server must not see it differently than its owner does.
+#[test]
+fn a_sample_for_an_entity_of_another_server_does_not_count() {
+    let run = |foreign: bool| {
+        in_step(
+            |_, _, _| {},
+            move |me, sim, inputs| {
+                if me == 0 && sim.tick_number() == 0 {
+                    inputs.set(Key(1), moving(300));
+                }
+                if foreign && me == 1 && !sim.contains(Key(1)) {
+                    inputs.set(Key(1), moving(-300));
+                }
+            },
+        )
+        .unwrap()
+    };
+    let touched = in_step(|_, _, _| {}, |_, _, _| {}).unwrap();
+    assert_ne!(run(false), touched, "the body moves");
+    assert_eq!(run(true), run(false));
+}
+
+/// Of two values for the same component and tick, that of the server with
+/// the larger number counts, whoever owns the entity.
+#[test]
+fn servers_that_disagree_about_an_input_settle_on_one_value() {
+    // Key 1 belongs to server 0 and Key 2 to server 1.
+    for key in [Key(1), Key(2)] {
+        let run = |both: bool| {
+            in_step(
+                move |me, now, game| {
+                    if now == 5 && (both || me == 1) {
+                        game.input(key, moving(if me == 0 { 100 } else { 200 }));
+                    }
+                },
+                |_, _, _| {},
+            )
+            .unwrap()
+        };
+        assert_eq!(run(true), run(false), "{key:?}");
+    }
+}
