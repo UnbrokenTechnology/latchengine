@@ -207,3 +207,107 @@ fn a_slow_window_is_only_slow_for_itself() -> Result<()> {
     }
     Ok(())
 }
+
+/// The window hangs from tick 10 for `hang` ticks. The key changes happen
+/// just before the client looks at the given tick. Returns the ticks in
+/// which the bot (key R) and the hero (keys A and D) were told to move, the
+/// hero's with the direction.
+fn asked(hang: u64, changes: &[(u64, KeyCode, bool)]) -> Result<(Vec<u64>, Vec<(u64, i8)>)> {
+    let (client, _, bot) = client()?;
+    let (server_end, client_end) = in_process::pair();
+    let (mut authority, mut player) = client.split(server_end, client_end);
+    let log = Arc::new(Mutex::new(std::collections::BTreeMap::new()));
+    let writer = log.clone();
+    authority.observe(move |tick, state| {
+        let x = |key| state.get::<Locomotion>(key).unwrap_or_default().move_x;
+        writer.lock().unwrap().insert(tick, (x(bot), x(HERO)));
+    });
+    authority.publish();
+    let start = Instant::now();
+    for tick in 0..60 {
+        for (_, key, down) in changes.iter().filter(|(at, ..)| *at == tick) {
+            player.devices.key(*key, *down);
+        }
+        if !(10..10 + hang).contains(&tick) {
+            player.update(start + Duration::from_millis(16 * tick), |_| {})?;
+        }
+        authority.step()?;
+    }
+    assert_eq!(authority.refused(), 0);
+    let log = log.lock().unwrap();
+    let bot = log.iter().filter(|(_, (x, _))| *x != 0).map(|(t, _)| *t);
+    let hero = log.iter().filter(|(_, (_, x))| *x != 0);
+    Ok((
+        bot.collect(),
+        hero.map(|(t, (_, x))| (*t, x.signum())).collect(),
+    ))
+}
+
+#[test]
+fn a_key_held_before_and_after_a_hang_was_held_all_the_time() -> Result<()> {
+    use KeyCode::*;
+    let keys = [
+        (5, KeyR, true),
+        (5, KeyD, true),
+        (30, KeyR, false),
+        (30, KeyD, false),
+    ];
+    let (bot, hero) = asked(6, &keys)?;
+    assert_eq!(bot, (5..30).collect::<Vec<_>>());
+    assert_eq!(hero, (5..30).map(|t| (t, 1)).collect::<Vec<_>>());
+    Ok(())
+}
+
+#[test]
+fn a_key_new_after_a_hang_is_not_repeated_back_into_it() -> Result<()> {
+    use KeyCode::*;
+    // D before the hang, A at its end.
+    let keys = [
+        (5, KeyD, true),
+        (12, KeyD, false),
+        (13, KeyA, true),
+        (14, KeyR, true),
+        (20, KeyA, false),
+        (20, KeyR, false),
+    ];
+    let (bot, hero) = asked(6, &keys)?;
+    assert_eq!(bot, (16..20).collect::<Vec<_>>());
+    let right = (5..10).map(|t| (t, 1));
+    assert_eq!(
+        hero,
+        right.chain((16..20).map(|t| (t, -1))).collect::<Vec<_>>()
+    );
+    // Another key for the same direction is another key.
+    let keys = [
+        (9, KeyD, true),
+        (12, KeyD, false),
+        (13, ArrowRight, true),
+        (17, ArrowRight, false),
+    ];
+    assert_eq!(asked(6, &keys)?.1, [(9, 1), (16, 1)]);
+    Ok(())
+}
+
+#[test]
+fn a_tap_around_a_hang_counts_for_one_tick() -> Result<()> {
+    use KeyCode::*;
+    // Pressed just before the hang and gone at its end.
+    let before = [
+        (9, KeyR, true),
+        (9, KeyD, true),
+        (12, KeyR, false),
+        (12, KeyD, false),
+    ];
+    assert_eq!(asked(6, &before)?, (vec![9], vec![(9, 1)]));
+    // Pressed and released inside it, also when it is longer than the
+    // rollback window.
+    let inside = [
+        (12, KeyR, true),
+        (12, KeyD, true),
+        (13, KeyR, false),
+        (13, KeyD, false),
+    ];
+    assert_eq!(asked(6, &inside)?, (vec![16], vec![(16, 1)]));
+    assert_eq!(asked(20, &inside)?, (vec![30], vec![(30, 1)]));
+    Ok(())
+}
