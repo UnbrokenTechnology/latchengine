@@ -8,6 +8,8 @@ remote.receive(tick, &packet)?;                         // the same, for a `Remo
 client.advance(elapsed, |tick, state| { /* called again for ticks run again */ })?;
 ```
 
+The inputs of a window's player take the same way to the [embedded server](embedded-server.md).
+
 Nothing else is needed. There is no switch to turn it off and no setting.
 
 ## The rule

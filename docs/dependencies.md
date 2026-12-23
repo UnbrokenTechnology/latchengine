@@ -59,7 +59,7 @@ This document explains every external dependency and whether we should keep, rep
 
 #### **tokio** - Async runtime
 - **Status**: **Consider removing or making optional**
-- **Current use**: Network I/O in `latch_net`
+- **Current use**: None. `latch_net` no longer pulls in tokio, quinn and dashmap: its in-process transport is `std` only. The workspace still declares them for the network transport ([#25](https://github.com/UnbrokenTechnology/latchengine/issues/25))
 - **Concern**: Do we need async? Our sim is fixed-tick. May only need for I/O thread.
 - **Action**: Make optional. See if we can use `std::thread` + channels instead.
 - **Size**: Large dependency (~100 crates transitive)

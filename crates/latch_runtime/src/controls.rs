@@ -20,10 +20,14 @@ enum DeviceInput {
     Stick(usize, usize),
 }
 
+type Active = Vec<(DeviceInput, Binding, i8)>;
+
 pub struct Controls {
     keys: Vec<(KeyCode, Binding)>,
     buttons: Vec<(Button, Binding)>,
-    active: Vec<(DeviceInput, Binding, i8)>,
+    active: Active,
+    /// What was active at the last sample.
+    sampled: Active,
     jump_requested: bool,
     pub(crate) gamepads: bool,
     tap: [Option<(DeviceInput, i8)>; 2],
@@ -56,6 +60,7 @@ impl Default for Controls {
                 (Button::DPadDown, Backward),
             ],
             active: Vec::new(),
+            sampled: Vec::new(),
             jump_requested: false,
             gamepads: true,
             tap: [None; 2],
@@ -78,12 +83,7 @@ impl Controls {
         }
     }
     fn strength(&self, action: Binding) -> i8 {
-        self.active
-            .iter()
-            .filter(|(_, a, _)| *a == action)
-            .map(|t| t.2)
-            .max()
-            .unwrap_or(0)
+        strength(&self.active, action)
     }
     /// Replace the keyboard bindings for this action. Each key has one meaning.
     pub fn bind_key(&mut self, action: Binding, key: KeyCode) {
@@ -223,7 +223,34 @@ impl Controls {
         }
     }
 
+    /// The goal for ticks that ran since the last sample, when nobody could
+    /// look. An input active then and now counts as held in between. One
+    /// that is new, or gone, says nothing about those ticks. Ask before
+    /// `tick`, which takes the next sample.
+    pub(crate) fn held(&self, yaw: f32) -> Locomotion {
+        let held: Active = self
+            .active
+            .iter()
+            .filter_map(|&(source, action, now)| {
+                let before = self
+                    .sampled
+                    .iter()
+                    .find(|(s, a, _)| (*s, *a) == (source, action))?;
+                Some((source, action, now.min(before.2)))
+            })
+            .collect();
+        let of = |action| strength(&held, action);
+        let jump = if of(Jump) > 0 {
+            crate::Jump::SUSTAIN
+        } else {
+            crate::Jump::NONE
+        };
+        let (x, z) = (of(MoveRight) - of(MoveLeft), of(Backward) - of(Forward));
+        walk(x, z, yaw, jump)
+    }
+
     pub(crate) fn tick(&mut self, yaw: f32) -> Locomotion {
+        self.sampled.clone_from(&self.active);
         let mut x = self.strength(MoveRight) - self.strength(MoveLeft);
         let mut z = self.strength(Backward) - self.strength(Forward);
 
@@ -247,16 +274,25 @@ impl Controls {
                 z = v;
             }
         }
-        let (sin, cos) = yaw.to_radians().sin_cos();
-        let (x, z) = (x as f32, z as f32);
-        let scale = 127. / x.hypot(z).max(127.);
-        let move_x = ((cos * x + sin * z) * scale).round() as i8;
-        let move_z = ((cos * z - sin * x) * scale).round() as i8;
-        Locomotion {
-            move_x,
-            move_z,
-            jump,
-        }
+        walk(x, z, yaw, jump)
+    }
+}
+
+fn strength(active: &Active, action: Binding) -> i8 {
+    let strengths = active.iter().filter(|(_, a, _)| *a == action).map(|t| t.2);
+    strengths.max().unwrap_or(0)
+}
+
+fn walk(x: i8, z: i8, yaw: f32, jump: crate::Jump) -> Locomotion {
+    let (sin, cos) = yaw.to_radians().sin_cos();
+    let (x, z) = (x as f32, z as f32);
+    let scale = 127. / x.hypot(z).max(127.);
+    let move_x = ((cos * x + sin * z) * scale).round() as i8;
+    let move_z = ((cos * z - sin * x) * scale).round() as i8;
+    Locomotion {
+        move_x,
+        move_z,
+        jump,
     }
 }
 

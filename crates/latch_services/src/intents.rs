@@ -13,15 +13,24 @@ use latch_core::{
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet, VecDeque},
-    rc::Rc,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
+
+/// Every change under these locks is a single step, so a panic elsewhere
+/// leaves the value whole.
+fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// Plain data with no padding. Default means no request this tick.
 pub trait Intent: Component + Copy + Default + 'static {}
 
 /// Read the state before this tick's inputs. AI must be a pure function
 /// of this state, the actor and immutable configuration.
-pub trait Source<T: Intent>: 'static {
+///
+/// A source goes with its game to the thread of a server, so what it holds
+/// must be `Send + Sync`: use `Arc` instead of `Rc`.
+pub trait Source<T: Intent>: Send + Sync + 'static {
     fn intent(&self, actor: Key, state: &Simulation) -> T;
 
     /// Does the answer come from outside the game and hold only for the
@@ -45,7 +54,7 @@ pub trait Source<T: Intent>: 'static {
 }
 
 /// A closure is a rule: a pure function of the actor and the state.
-impl<T: Intent, F: Fn(Key, &Simulation) -> T + 'static> Source<T> for F {
+impl<T: Intent, F: Fn(Key, &Simulation) -> T + Send + Sync + 'static> Source<T> for F {
     fn intent(&self, actor: Key, state: &Simulation) -> T {
         self(actor, state)
     }
@@ -55,7 +64,9 @@ impl<T: Intent, F: Fn(Key, &Simulation) -> T + 'static> Source<T> for F {
 }
 
 /// Give closures parameter types without requiring annotations at call sites.
-pub fn ai<T: Intent>(decide: impl Fn(Key, &Simulation) -> T + 'static) -> impl Source<T> {
+pub fn ai<T: Intent>(
+    decide: impl Fn(Key, &Simulation) -> T + Send + Sync + 'static,
+) -> impl Source<T> {
     decide
 }
 
@@ -81,19 +92,19 @@ impl<T: Intent> Source<T> for Timeline<T> {
 
 /// A recording can be played back as a source, including across a restore.
 #[derive(Clone, Default)]
-pub struct Recording<T>(Rc<RefCell<Timeline<T>>>);
+pub struct Recording<T>(Arc<Mutex<Timeline<T>>>);
 impl<T: Intent> Recording<T> {
     /// Read a resolved value, for example to forward it to a peer.
     pub fn get(&self, tick: u64) -> Option<T> {
-        self.0.borrow().0.get(&tick).copied()
+        lock(&self.0).0.get(&tick).copied()
     }
     pub fn snapshot(&self) -> Timeline<T> {
-        self.0.borrow().clone()
+        lock(&self.0).clone()
     }
 }
 impl<T: Intent> Source<T> for Recording<T> {
     fn intent(&self, k: Key, state: &Simulation) -> T {
-        self.0.borrow().intent(k, state)
+        lock(&self.0).intent(k, state)
     }
     fn live(&self) -> bool {
         false
@@ -108,7 +119,7 @@ pub trait WireIntent: Intent {
 /// come after its tick has run: the game then runs again from that tick,
 /// as long as the tick is one of the last 16. An older one changes nothing.
 #[derive(Clone)]
-pub struct Remote<T>(Rc<RefCell<Received<T>>>);
+pub struct Remote<T>(Arc<Mutex<Received<T>>>);
 struct Received<T> {
     goals: BTreeMap<u64, T>,
     /// The ticks that changed since `Source::revised` was asked.
@@ -118,7 +129,7 @@ struct Received<T> {
 }
 impl<T> Default for Remote<T> {
     fn default() -> Self {
-        Self(Rc::new(RefCell::new(Received {
+        Self(Arc::new(Mutex::new(Received {
             goals: BTreeMap::new(),
             revised: BTreeSet::new(),
             asked: 0,
@@ -130,15 +141,25 @@ impl<T: WireIntent> Remote<T> {
     /// packet sent twice) changes nothing and costs no re-run.
     pub fn receive(&self, tick: u64, bytes: &[u8]) -> Result<(), InvalidPacket> {
         let goal = T::decode(bytes).ok_or(InvalidPacket)?;
-        let mut received = self.0.borrow_mut();
+        self.receive_goal(tick, goal);
+        Ok(())
+    }
+}
+impl<T: Intent> Remote<T> {
+    /// As `receive`, for a goal decoded already. Does this source now
+    /// answer differently for `tick`? (A tick without a packet is idle, so
+    /// an idle goal that comes late changes nothing.)
+    pub fn receive_goal(&self, tick: u64, goal: T) -> bool {
+        let mut received = lock(&self.0);
         if tick.saturating_add(ROLLBACK_TICKS) < received.asked {
-            return Ok(()); // too old to be run again: nothing would read it
+            return false; // too old to be run again: nothing would read it
         }
-        let old = received.goals.insert(tick, goal);
-        if !old.is_some_and(|old| same_bytes(&old, &goal)) {
+        let old = received.goals.insert(tick, goal).unwrap_or_default();
+        let changed = !same_bytes(&old, &goal);
+        if changed {
             received.revised.insert(tick);
         }
-        Ok(())
+        changed
     }
 }
 /// Intents are plain data without padding, as `TickInputs` assumes too.
@@ -155,9 +176,9 @@ fn same_bytes<T: Intent>(a: &T, b: &T) -> bool {
 #[derive(thiserror::Error, Debug)]
 #[error("invalid intent packet")]
 pub struct InvalidPacket;
-impl<T: WireIntent> Source<T> for Remote<T> {
+impl<T: Intent> Source<T> for Remote<T> {
     fn intent(&self, _: Key, state: &Simulation) -> T {
-        let mut received = self.0.borrow_mut();
+        let mut received = lock(&self.0);
         let tick = state.tick_number();
         received.asked = received.asked.max(tick);
         let keep_from = received.asked.saturating_sub(ROLLBACK_TICKS);
@@ -174,7 +195,7 @@ impl<T: WireIntent> Source<T> for Remote<T> {
         false
     }
     fn revised(&self) -> BTreeSet<u64> {
-        std::mem::take(&mut self.0.borrow_mut().revised)
+        std::mem::take(&mut lock(&self.0).revised)
     }
 }
 
@@ -182,8 +203,8 @@ impl<T: WireIntent> Source<T> for Remote<T> {
 // into the previous owner's policy until we know whether it survived.
 #[derive(Clone)]
 enum Edit<T> {
-    Possess(Option<Rc<dyn Source<T>>>),
-    Schedule(u64, Rc<dyn Source<T>>),
+    Possess(Option<Arc<dyn Source<T>>>),
+    Schedule(u64, Arc<dyn Source<T>>),
     Record(Option<Recording<T>>),
 }
 
@@ -192,14 +213,14 @@ enum Edit<T> {
 #[derive(Clone, Default)]
 struct Slot<T> {
     owner: Option<Entity>,
-    current: Option<Rc<dyn Source<T>>>,
-    scheduled: BTreeMap<u64, Rc<dyn Source<T>>>,
+    current: Option<Arc<dyn Source<T>>>,
+    scheduled: BTreeMap<u64, Arc<dyn Source<T>>>,
     tape: Option<Recording<T>>,
     sampled: Option<T>,
     edits: Vec<Edit<T>>,
     /// What live sources answered, by tick. Shared by every copy of the
     /// slot: it is a log of the outside world, not state to roll back.
-    kept: Rc<RefCell<BTreeMap<u64, T>>>,
+    kept: Arc<Mutex<BTreeMap<u64, T>>>,
     /// Did anything a copy must carry change since the last copy?
     touched: bool,
 }
@@ -227,7 +248,7 @@ impl<T: Intent> Slot<T> {
 
 // Erase only the intent type at the map boundary. A slot owns *all* of
 // its callbacks so removing one entry drops even distant future changes.
-trait Route: std::any::Any {
+trait Route: std::any::Any + Send + Sync {
     fn copy_route(&self) -> Box<dyn Route>;
     fn reconcile(&mut self, key: Key, state: &Simulation, changed_world: bool) -> bool;
     fn sample(&mut self, key: Key, state: &Simulation, inputs: &mut TickInputs, again: bool);
@@ -282,7 +303,7 @@ impl<T: Intent> Route for Slot<T> {
             let goal = match &self.current {
                 None => T::default(),
                 Some(source) if source.live() => {
-                    let mut kept = self.kept.borrow_mut();
+                    let mut kept = lock(&self.kept);
                     if again {
                         kept.get(&tick).copied().unwrap_or_default()
                     } else {
@@ -322,7 +343,7 @@ impl<T: Intent> Route for Slot<T> {
                 .take()
                 .or_else(|| if alive { state.get::<T>(key) } else { None });
             if let Some(goal) = goal {
-                tape.0.borrow_mut().set(tick, goal);
+                lock(&tape.0).set(tick, goal);
             }
         }
         alive
@@ -367,14 +388,14 @@ pub struct Sources {
     front: u64,
     /// The slots at the start of each recent tick, oldest first. Ticks
     /// between which nothing changed share one copy.
-    past: VecDeque<(u64, Rc<Routes>)>,
+    past: VecDeque<(u64, Arc<Routes>)>,
     changed: bool,
     /// What was set between ticks, by the tick it was set before.
     set: BTreeMap<u64, Vec<Change>>,
     /// The tick the game is running again from, until the present is reached.
     again_from: Option<u64>,
 }
-type Change = Rc<dyn Fn(&mut Sources)>;
+type Change = Arc<dyn Fn(&mut Sources) + Send + Sync>;
 
 impl Sources {
     fn slot<T: Intent>(&mut self, actor: Key) -> &mut Slot<T> {
@@ -392,13 +413,13 @@ impl Sources {
     }
 
     /// Do it now, and again at this tick boundary if the tick is run again.
-    fn change(&mut self, change: impl Fn(&mut Sources) + 'static) {
+    fn change(&mut self, change: impl Fn(&mut Sources) + Send + Sync + 'static) {
         change(self);
         self.changed = true;
         self.set
             .entry(self.front)
             .or_default()
-            .push(Rc::new(change));
+            .push(Arc::new(change));
     }
     fn edit<T: Intent>(&mut self, actor: Key, edit: Edit<T>) {
         self.change(move |sources| sources.slot::<T>(actor).edit(edit.clone()));
@@ -440,13 +461,13 @@ impl Sources {
     pub fn possess<T: Intent>(&mut self, actor: Key, source: impl Source<T>) {
         self.edit(
             actor,
-            Edit::Possess(Some(Rc::new(source) as Rc<dyn Source<T>>)),
+            Edit::Possess(Some(Arc::new(source) as Arc<dyn Source<T>>)),
         );
     }
     pub fn possess_at<T: Intent>(&mut self, tick: u64, actor: Key, source: impl Source<T>) {
         self.edit(
             actor,
-            Edit::Schedule(tick, Rc::new(source) as Rc<dyn Source<T>>),
+            Edit::Schedule(tick, Arc::new(source) as Arc<dyn Source<T>>),
         );
     }
     pub fn release<T: Intent>(&mut self, actor: Key) {
@@ -544,7 +565,7 @@ impl Sources {
         }
         let routes = match self.past.back() {
             Some((_, last)) if !self.changed && !touched => last.clone(),
-            _ => Rc::new(copy_routes(&self.routes)),
+            _ => Arc::new(copy_routes(&self.routes)),
         };
         self.changed = false;
         self.past.push_back((tick, routes));
@@ -596,11 +617,23 @@ impl Sources {
         Ok(())
     }
     pub fn step(&mut self, game: &mut Game) -> Result<(), SimError> {
+        self.step_observed(game, |_, _| {})
+    }
+    /// As `step`; `observe` sees the completed tick, and before it the
+    /// ticks run again after a late input.
+    pub fn step_observed(
+        &mut self,
+        game: &mut Game,
+        mut observe: impl FnMut(u64, &Simulation),
+    ) -> Result<(), SimError> {
         self.prepare(game);
         let routes = RefCell::new(&mut *self);
         game.step_observed(
             |state, inputs| routes.borrow_mut().sample(state, inputs),
-            |id, state| routes.borrow_mut().finish(id, state),
+            |id, state| {
+                routes.borrow_mut().finish(id, state);
+                observe(id, state);
+            },
         )?;
         self.conclude();
         Ok(())

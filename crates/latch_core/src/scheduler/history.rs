@@ -2,9 +2,11 @@
 //! where it belongs: restore the state its tick started from, then run
 //! forward again.
 
-use super::{SimError, Simulation};
+use super::{Key, SimError, Simulation, StateFrame};
 use crate::ecs::storage::ComponentColumn;
-use crate::ecs::{raw_codec, ArchetypeId, ArchetypeLayout, Component, SavedLayout};
+use crate::ecs::{
+    meta_of, raw_codec, ArchetypeId, ArchetypeLayout, Component, LayoutError, SavedLayout,
+};
 use crate::{Position, Velocity};
 use rayon::prelude::*;
 use std::collections::VecDeque;
@@ -25,29 +27,34 @@ pub const ROLLBACK_TICKS: u64 = 16;
 /// [`rewind`](Self::rewind), send them again for that tick.
 pub struct History {
     frames: VecDeque<Frame>,
+    /// The state of the coming tick, published before that tick began, and
+    /// the bytes copied for it. `record` takes over its columns, so a state
+    /// that is both published and kept is copied once.
+    early: Option<(Arc<Frame>, usize)>,
     spare: Vec<Vec<u8>>,
     share: bool,
     copied: usize,
     shared: usize,
 }
 
-struct Frame {
-    tick: u64,
-    seed: u64,
+pub(super) struct Frame {
+    pub(super) tick: u64,
+    pub(super) seed: u64,
     /// In ascending archetype id order, empty archetypes left out.
-    archetypes: Vec<ArchetypeFrame>,
+    pub(super) archetypes: Vec<ArchetypeFrame>,
 }
 
-struct ArchetypeFrame {
-    id: ArchetypeId,
-    layout: ArchetypeLayout,
-    rows: usize,
-    columns: Vec<ColumnImage>,
+pub(super) struct ArchetypeFrame {
+    pub(super) id: ArchetypeId,
+    pub(super) layout: ArchetypeLayout,
+    pub(super) rows: usize,
+    /// One per component, in layout order.
+    pub(super) columns: Vec<ColumnImage>,
 }
 
-struct ColumnImage {
+pub(super) struct ColumnImage {
     /// The column's current buffer, rows in storage order.
-    bytes: Arc<Vec<u8>>,
+    pub(super) bytes: Arc<Vec<u8>>,
     /// The column's token when `bytes` was read. While the column still
     /// shows this token, its current buffer is still `bytes`.
     revision: Arc<()>,
@@ -55,6 +62,46 @@ struct ColumnImage {
     /// (`None` for a component raw bytes may not carry between programs:
     /// inside one program its bytes are still put back as they were).
     saved: Option<SavedLayout>,
+}
+
+impl ArchetypeFrame {
+    /// The key of every row, as stored. `None` without a key column.
+    pub(super) fn keys(&self) -> Option<&[[u8; 8]]> {
+        let components = self.layout.components();
+        let index = components.iter().position(|&c| c == Key::id())?;
+        Some(self.columns.get(index)?.bytes.as_chunks::<8>().0)
+    }
+
+    /// Does every column hold one whole value per row?
+    pub(super) fn check(&self) -> Result<(), SimError> {
+        let components = self.layout.components();
+        let bad = |reason: &str| SimError::BadSnapshot {
+            reason: reason.into(),
+        };
+        if components.len() != self.columns.len() {
+            return Err(bad("an archetype needs one column per component"));
+        }
+        if self.keys().is_none_or(|keys| keys.len() != self.rows) {
+            return Err(bad("an archetype needs one key per row"));
+        }
+        for (&component, image) in components.iter().zip(&self.columns) {
+            let stride = meta_of(component)
+                .ok_or(LayoutError::UnknownComponent { component })?
+                .stride;
+            let expected = self.rows.saturating_mul(stride);
+            if image.bytes.len() != expected {
+                return Err(LayoutError::Truncated {
+                    component,
+                    rows: self.rows,
+                    stride,
+                    expected,
+                    got: image.bytes.len(),
+                }
+                .into());
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Default for History {
@@ -67,6 +114,7 @@ impl History {
     pub fn new() -> Self {
         Self {
             frames: VecDeque::with_capacity(ROLLBACK_TICKS as usize + 1),
+            early: None,
             spare: Vec::new(),
             share: true,
             copied: 0,
@@ -104,6 +152,7 @@ impl History {
     }
 
     pub fn clear(&mut self) {
+        self.early = None;
         while let Some(frame) = self.frames.pop_back() {
             self.reclaim(frame);
         }
@@ -150,11 +199,16 @@ impl History {
             Some(frame) if frame.tick == tick => self.frames.pop_back(),
             _ => None,
         };
+        let early = self.early.take().filter(|(frame, _)| frame.tick == tick);
         let frame = {
-            let base = previous.as_ref().or(self.frames.back());
+            let (early, before) = match &early {
+                Some((frame, copied)) => (Some(frame.as_ref()), *copied),
+                None => (None, 0),
+            };
+            let base = previous.as_ref().or(early).or(self.frames.back());
             let (frame, copied, shared) =
                 capture(sim, base.filter(|_| self.share), &mut self.spare);
-            self.copied = copied;
+            self.copied = copied + before;
             self.shared = shared;
             frame
         };
@@ -168,6 +222,17 @@ impl History {
         }
     }
 
+    /// The state `sim` is in now, to hand to a client. The `record` of the
+    /// coming tick shares its columns: a state published right after its
+    /// tick costs no second copy, only an earlier one.
+    pub(crate) fn publish(&mut self, sim: &Simulation) -> StateFrame {
+        let base = self.frames.back().filter(|_| self.share);
+        let (frame, copied, _) = capture(sim, base, &mut self.spare);
+        let frame = Arc::new(frame);
+        self.early = Some((frame.clone(), copied));
+        StateFrame::new(frame, sim.events().to_vec())
+    }
+
     /// Put `sim` back to the start of `tick` and forget the ticks after it.
     /// Border copies are cleared, as for `Simulation::restore`.
     pub fn rewind(&mut self, sim: &mut Simulation, tick: u64) -> Result<(), SimError> {
@@ -175,6 +240,7 @@ impl History {
         let Some(index) = self.frames.iter().position(|f| f.tick == tick) else {
             return Err(SimError::TickNotHeld { tick, oldest });
         };
+        self.early = None;
         // As for a snapshot, nothing is changed before every column is
         // known to hold whole values of the layout it was kept with.
         for archetype in &self.frames[index].archetypes {

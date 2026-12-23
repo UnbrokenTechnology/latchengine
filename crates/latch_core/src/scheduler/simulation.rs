@@ -2,6 +2,7 @@
 //! share of the game, advanced one tick at a time.
 
 use super::command::Command;
+use super::history::{ArchetypeFrame, Frame};
 use super::key_index::{KeyIndex, KeyedWorld};
 use super::snapshot::Snapshot;
 use super::stage_runner::{apply_swaps, plan_tiles, prepare_world_system, run_tiles, StageShared};
@@ -9,11 +10,12 @@ use super::state_hash::world_hash;
 use super::system::SystemCode;
 use super::{EntityRecord, Key, Schedule, SimError, TickInfo, TickInputs};
 use crate::ecs::{
-    ArchetypeId, ArchetypeLayout, Component, ComponentId, EntityBuilder, PageBudget, World,
+    ArchetypeId, ArchetypeLayout, Component, ComponentId, Entity, EntityBuilder, PageBudget, World,
 };
 use crate::{game::Axis, Position, Velocity};
 use latch_env::memory::Memory;
-use std::sync::Mutex;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
 impl Axis {
     fn project(self, world: &mut World) {
@@ -313,6 +315,91 @@ impl Simulation {
         self.restores = self.restores.wrapping_add(1);
         self.tick = tick;
         self.seed = seed;
+        Ok(())
+    }
+
+    /// Become a copy of `frame`, in place: entities that stay keep their
+    /// local handles, and only columns that differ from `shown` (the frame
+    /// this simulation is a copy of now) are written. Not a restore: the
+    /// handle space stays the same. Only the current buffers are written,
+    /// so a simulation used like this must never tick (see `View`).
+    pub(super) fn show(
+        &mut self,
+        frame: &Frame,
+        shown: Option<&Frame>,
+        events: Vec<crate::events::Occurred>,
+    ) -> Result<(), SimError> {
+        // Nothing changes before every column is known to fit.
+        for archetype in &frame.archetypes {
+            archetype.check()?;
+        }
+        let empty: &[ArchetypeFrame] = &[];
+        let old = shown.map_or(empty, |f| &f.archetypes);
+        let before = |id| old.iter().find(|a| a.id == id);
+
+        // Who left a row, and who is in one now.
+        let mut left: BTreeMap<Key, Entity> = BTreeMap::new();
+        let mut placed: Vec<(Key, ArchetypeId, usize)> = Vec::new();
+        let gone = old
+            .iter()
+            .filter(|a| !frame.archetypes.iter().any(|b| b.id == a.id))
+            .map(|a| (Some(a), None));
+        let here = frame.archetypes.iter().map(|b| (before(b.id), Some(b)));
+        for (was, is) in gone.chain(here) {
+            let (old_keys, new_keys) = (was.and_then(|a| a.keys()), is.and_then(|b| b.keys()));
+            if let (Some(a), Some(b)) = (old_keys, new_keys) {
+                if std::ptr::eq(a, b) {
+                    continue;
+                }
+            }
+            let Some(either) = is.or(was) else { continue };
+            let (a, b) = (old_keys.unwrap_or(&[]), new_keys.unwrap_or(&[]));
+            for row in 0..a.len().max(b.len()) {
+                let (old_key, new_key) = (a.get(row), b.get(row));
+                if old_key == new_key {
+                    continue;
+                }
+                if let Some(raw) = old_key {
+                    let key = Key(u64::from_le_bytes(*raw));
+                    if let Some(entity) = self.keys.remove(&key) {
+                        left.insert(key, entity);
+                    }
+                }
+                if let Some(raw) = new_key {
+                    placed.push((Key(u64::from_le_bytes(*raw)), either.id, row));
+                }
+            }
+            self.world.resize_archetype(&either.layout, b.len())?;
+        }
+        for (key, archetype, row) in placed {
+            let entity = self.world.assign_row(left.remove(&key), archetype, row)?;
+            self.keys.insert(key, entity);
+        }
+        for entity in left.into_values() {
+            self.world.forget(entity)?;
+        }
+
+        for archetype in &frame.archetypes {
+            let was = before(archetype.id);
+            let components = archetype.layout.components();
+            for (index, (&component, image)) in
+                components.iter().zip(&archetype.columns).enumerate()
+            {
+                let same = was
+                    .and_then(|a| a.columns.get(index))
+                    .is_some_and(|old| Arc::ptr_eq(&old.bytes, &image.bytes));
+                if !same {
+                    let storage = self
+                        .world
+                        .storage_mut(archetype.id)
+                        .expect("made when its first row came");
+                    storage.column_mut(component)?.overwrite_cur(&image.bytes)?;
+                }
+            }
+        }
+        self.tick = frame.tick;
+        self.seed = frame.seed;
+        self.events = events;
         Ok(())
     }
 

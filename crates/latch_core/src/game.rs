@@ -12,7 +12,8 @@
 
 use crate::ecs::{Component, EntityBuilder};
 use crate::scheduler::{
-    EntityRecord, History, Key, Schedule, SimError, Simulation, Snapshot, System, TickInputs,
+    EntityRecord, History, Key, Schedule, SimError, Simulation, Snapshot, StateFrame, System,
+    TickInputs,
 };
 use crate::time::FrameClock;
 use std::collections::{BTreeMap, VecDeque};
@@ -270,6 +271,16 @@ impl Game {
     /// The kept start-of-tick states (for their size).
     pub fn history(&self) -> &History {
         &self.history
+    }
+
+    /// The state the game is in now with the events of its last tick, for a
+    /// client to show. It shares its columns with the rollback history, so
+    /// publishing after every step copies nothing twice.
+    pub fn publish(&mut self) -> StateFrame {
+        let start = Instant::now();
+        let frame = self.history.publish(&self.simulation);
+        self.spent += start.elapsed();
+        frame
     }
 
     /// Execute exactly one tick independent of frame pacing. As for Simulation,
