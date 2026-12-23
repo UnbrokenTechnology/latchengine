@@ -9,6 +9,10 @@ impl<T: Intent> Source<T> for Local<T> {
     fn intent(&self, _: Key, _: &Simulation) -> T {
         self.0.get()
     }
+    /// The seat's sample is of now: a tick run again gets what was kept.
+    fn live(&self) -> bool {
+        true
+    }
 }
 #[derive(Default)]
 pub struct Devices {

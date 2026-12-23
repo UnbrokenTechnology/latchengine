@@ -38,7 +38,10 @@ fn one_long_frame_keeps_distinct_commands_debt_and_fraction() {
         (0..10).map(|i| (i, (2 << i) - 1)).collect::<Vec<_>>()
     );
     assert_eq!(game.simulated_time(), Duration::from_millis(160));
-    assert!(game.inputs_at(9).is_err());
+    // A tick that ran is still open while it is one of the last 16
+    // (tests/rollback.rs): the game will run again from it.
+    assert!(game.inputs_at(9).is_ok());
+    assert_eq!(game.pending_rerun(), Some(9));
 }
 
 fn recording(game: &mut Game) {

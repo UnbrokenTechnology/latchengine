@@ -128,6 +128,11 @@ impl Simulation {
         Ok(())
     }
 
+    /// Does a locked axis rewrite positions and velocities on restore?
+    pub(crate) fn axis_locked(&self) -> bool {
+        self.plane.is_some()
+    }
+
     /// Number of the next tick to compute.
     pub fn tick_number(&self) -> u64 {
         self.tick
@@ -264,20 +269,33 @@ impl Simulation {
     /// simulation is left as it was.
     pub fn restore(&mut self, snapshot: &Snapshot) -> Result<(), SimError> {
         snapshot.validate()?;
+        self.restore_columns(
+            snapshot.tick,
+            snapshot.seed,
+            snapshot.archetypes.iter().map(|image| {
+                let columns = image.columns.iter().map(Vec::as_slice).collect();
+                (&image.layout, image.rows, columns)
+            }),
+        )
+    }
+
+    /// Rebuild the owned state from whole columns: per archetype its
+    /// layout, row count and one byte run per component in layout order.
+    pub(crate) fn restore_columns<'a>(
+        &mut self,
+        tick: u64,
+        seed: u64,
+        archetypes: impl Iterator<Item = (&'a ArchetypeLayout, usize, Vec<&'a [u8]>)>,
+    ) -> Result<(), SimError> {
         let budget = self.world.page_budget();
         let mut world = World::with_page_budget(budget);
         let mut keys = KeyIndex::default();
-        keys.reserve(snapshot.entity_count());
-        for image in &snapshot.archetypes {
-            let columns: Vec<&[u8]> = image.columns.iter().map(Vec::as_slice).collect();
-            let entities = world.spawn_raw_bulk(&image.layout, image.rows, &columns)?;
-            let key_column = image
-                .layout
-                .components()
-                .iter()
-                .position(|&c| c == Key::id());
+        keys.reserve(self.keys.len());
+        for (layout, rows, columns) in archetypes {
+            let entities = world.spawn_raw_bulk(layout, rows, &columns)?;
+            let key_column = layout.components().iter().position(|&c| c == Key::id());
             if let Some(k) = key_column {
-                let (raw, _) = image.columns[k].as_chunks::<8>();
+                let (raw, _) = columns[k].as_chunks::<8>();
                 for (bytes, entity) in raw.iter().zip(entities) {
                     keys.insert(Key(u64::from_le_bytes(*bytes)), entity);
                 }
@@ -293,8 +311,8 @@ impl Simulation {
         self.ghosts = World::with_page_budget(budget);
         self.ghost_keys.clear();
         self.restores = self.restores.wrapping_add(1);
-        self.tick = snapshot.tick;
-        self.seed = snapshot.seed;
+        self.tick = tick;
+        self.seed = seed;
         Ok(())
     }
 

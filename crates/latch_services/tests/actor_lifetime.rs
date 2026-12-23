@@ -59,12 +59,19 @@ fn death_during_catch_up_drops_ai_and_all_future_work() {
         .unwrap();
     assert_eq!(game.next_tick(), 4);
     assert_eq!(sources.slot_count(), 0);
-    assert!(weak.upgrade().is_none());
+    // The death of tick 0 can be undone by an intent that comes late, so
+    // the brain is kept until 16 ticks have followed it.
+    assert!(weak.upgrade().is_some());
     assert_eq!(tape.get(0), Some(Locomotion::walking(127, 0)));
     game.spawn(ENEMY, actor()).unwrap();
     sources.step(&mut game).unwrap();
     assert_eq!(game.get::<Locomotion>(ENEMY), Some(Locomotion::default()));
     assert_eq!(tape.get(4), None);
+    while game.next_tick() <= 16 {
+        assert!(weak.upgrade().is_some());
+        sources.step(&mut game).unwrap();
+    }
+    assert!(weak.upgrade().is_none());
 }
 
 #[test]
@@ -132,6 +139,12 @@ fn a_checkpoint_restores_the_ai_and_scheduled_change_across_death() {
     sources.restore(&mut game, &save).unwrap();
     assert_eq!(run(&mut sources, &mut game), expected);
     drop(save);
+    // The restore began a new window at tick 1; the first brain was
+    // replaced at tick 3, and leaves with the last state that had it.
+    while game.next_tick() <= 19 {
+        assert!(weak.upgrade().is_some());
+        sources.step(&mut game).unwrap();
+    }
     assert!(weak.upgrade().is_none());
 }
 
