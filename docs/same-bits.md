@@ -29,14 +29,13 @@ A change that is meant to change the simulation needs new recordings: run the te
 
 ## The guard
 
-`crates/latch_core/tests/same_bits_guard.rs` reads the sources of `latch_core`, `latch_net` and `latch_services`. It fails if one calls a function that is not exact, or if floating point appears in a file that is not on its list. A listed file without floats must come off the list, so the list only gets shorter. It does not see new floats in a listed file, nor games and examples outside these crates.
+`crates/latch_core/tests/same_bits_guard.rs` reads the sources of `latch_core`, `latch_net` and `latch_services`. It fails if one calls a function that is not exact, or if floating point appears outside the insides of the resolvers (a list of files) in a function, type or constant that is not on its list. What no longer has floats must come off the lists. It reads text, so it misses a float that is passed on and never named, and it does not read games and examples outside these crates.
 
 ## What is still floating point
 
 | Where | Why |
 |---|---|
 | Both collision solvers (`collision/`), level contacts (`level/geometry.rs`, `motion.rs`, `footing.rs`) | Inside resolvers, as the rule allows. Exact operations, proven above |
-| `SphereParams::linear_damping`, `tangent_friction` | Input of those solvers |
-| Metres, seconds and degrees in `units.rs`, `character.rs`, `level/mod.rs` | Written by people, converted once when something is created |
+| Metres, seconds, degrees and shares (`Fraction`) in `units.rs`, `character.rs`, `level/mod.rs`, `fraction.rs` | Written by people, converted once when something is created |
 | `FrameClock::alpha`, `TICK_RATE_HZ`, `TICK_DURATION_SECS`, landing speed for sounds, overlap reports | Display, sound and reports; no step reads them |
 | Structs handed to shaders | The GPU needs `f32` |

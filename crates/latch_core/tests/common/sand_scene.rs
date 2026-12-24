@@ -74,8 +74,8 @@ pub fn params_sized(diameter: i32, half_width: i32) -> SphereParams {
         walls: box_walls(diameter, half_width),
         gravity: [0, GRAVITY, 0],
         contact_margin: diameter / 4,
-        linear_damping: 0.9,
-        tangent_friction: 0.2,
+        linear_damping: latch_core::Fraction::new(0.9),
+        tangent_friction: latch_core::Fraction::new(0.2),
         sleep: SleepParams::for_diameter(diameter),
     }
 }

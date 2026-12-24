@@ -11,6 +11,8 @@ pub mod collision;
 pub mod ecs;
 pub mod events;
 pub mod feedback;
+mod fraction;
+pub use fraction::Fraction;
 pub mod game;
 pub use game::{Game, Position, Velocity};
 pub use scheduler::Key;

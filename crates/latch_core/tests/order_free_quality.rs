@@ -97,7 +97,7 @@ fn measure_momentum() {
         for (key, pos, vel) in cars() {
             spawn!(world, key, pos, vel);
         }
-        let mut resolver = resolver(SphereParams { linear_damping: 1.0, ..car_params() }, solver);
+        let mut resolver = resolver(SphereParams { linear_damping: latch_core::Fraction::ALL, ..car_params() }, solver);
         let momentum = |world: &World| states_by_entity(world).iter().map(|s| f64::from(s.2.x)).sum::<f64>();
         let (before, mut since, mut line) = (momentum(&world), None, String::new());
         for tick in 0..200 {

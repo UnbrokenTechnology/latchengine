@@ -88,7 +88,7 @@ fn a_closed_net_holds() {
         }
     }
     net.link(Key(7), Key(8), 2_000);
-    let mut run = MixedRun::new(net, SphereParams { linear_damping: 0.9, ..air() }, order_free(PASSES));
+    let mut run = MixedRun::new(net, SphereParams { linear_damping: latch_core::Fraction::new(0.9), ..air() }, order_free(PASSES));
     let mut worst = 0.0f64;
     for _ in 0..600 {
         run.tick();

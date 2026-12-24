@@ -1,7 +1,7 @@
 //! Use the level tools without a schedule, then check the default assembly.
 use latch_core::{
     glam::DVec3,
-    level::{geometry::Solid, index::Index, motion::Scene},
+    level::{geometry::Solid, index::Index, motion::Scene, NORMAL},
     Body, Game, Key, LevelBox, Position, Velocity,
 };
 
@@ -60,11 +60,11 @@ fn direct_and_scheduled_motion_report_the_same_wall_floor_and_rest() {
         assert_eq!(game.get::<Velocity>(Key(9)), Some(result.velocity));
         assert_eq!(game.get::<Body>(Key(9)), Some(result.body));
         assert_eq!(result.ground().unwrap().body, 3);
-        assert_eq!(result.ground().unwrap().normal, [0., 1., 0.]);
+        assert_eq!(result.ground().unwrap().normal, [0, NORMAL, 0]);
         if tick == 3 {
             let hit = result.hit().unwrap();
             assert_eq!(hit.body, 0);
-            assert_eq!(hit.normal, [-1., 0., 0.]);
+            assert_eq!(hit.normal, [-NORMAL, 0, 0]);
         } else {
             assert!(result.hit().is_none());
         }

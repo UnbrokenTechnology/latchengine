@@ -118,8 +118,8 @@ mod tests {
             walls: BoxWalls::OPEN,
             gravity: [0, -50, 0],
             contact_margin: 500,
-            linear_damping: 1.0,
-            tangent_friction: 0.0,
+            linear_damping: crate::Fraction::ALL,
+            tangent_friction: crate::Fraction::NONE,
             sleep: SleepParams::OFF,
         };
         let body = |key, y| {

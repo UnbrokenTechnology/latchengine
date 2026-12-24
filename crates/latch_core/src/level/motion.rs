@@ -2,7 +2,7 @@ use super::{
     footing::MINIMUM_HALF_SPAN,
     geometry::{Bounds, Contact, Solid, FACE_TOLERANCE},
     index::Index,
-    point, Body, CAPSULE, NORMAL, ON_STEP_EDGE, SLEEP_TICKS, SPHERE, UNSUPPORTED,
+    point, Body, CAPSULE, ONE, ON_STEP_EDGE, SLEEP_TICKS, SPHERE, UNSUPPORTED,
 };
 use crate::{Position, Velocity};
 use glam::DVec3 as V;
@@ -18,11 +18,12 @@ pub struct Scene<'a> {
     pub(super) copies: Option<&'a Index>,
 }
 
-/// Obstacle number and outward normal of a blocking contact.
+/// Obstacle number and outward normal of a blocking contact, in
+/// [`NORMAL`](super::NORMAL)ths.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hit {
     pub body: u64,
-    pub normal: [f64; 3],
+    pub normal: [i32; 3],
 }
 
 /// Keep the returned body for the next tick, including its rest and stair state.
@@ -206,7 +207,7 @@ fn vector(v: Velocity) -> V {
     V::new(v.x as f64, v.y as f64, v.z as f64)
 }
 fn encode(normal: V) -> [i32; 3] {
-    normal.to_array().map(|a| (a * NORMAL).round() as i32)
+    normal.to_array().map(|a| (a * ONE).round() as i32)
 }
 fn horizontal(v: V) -> V {
     V::new(v.x, 0., v.z)
@@ -247,7 +248,7 @@ impl<'a> Scene<'a> {
             step: b.step as f64,
             half: b.half_segment as f64,
             radius: b.radius as f64,
-            limit: b.slope as f64 / NORMAL,
+            limit: b.slope as f64 / ONE,
         }
     }
 

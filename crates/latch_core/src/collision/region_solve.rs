@@ -32,7 +32,7 @@ pub(crate) fn contact_model(params: &SphereParams) -> ContactModel {
     let g_len = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt();
     let up = if g_len > 0.0 { g.map(|v| -v / g_len) } else { [0.0; 3] };
     let resting = RESTING_GRAVITY_STEPS * g_len;
-    ContactModel { reach: params.diameter as f32, friction: params.tangent_friction, up, resting_sq: resting * resting }
+    ContactModel { reach: params.diameter as f32, friction: params.tangent_friction.to_f32(), up, resting_sq: resting * resting }
 }
 
 impl RegionBuffer {
@@ -80,7 +80,7 @@ impl RegionBuffer {
             }
         }
         for i in 0..self.own {
-            let damping = if self.touched[i] && !self.airborne[i] { params.linear_damping } else { 1.0 };
+            let damping = if self.touched[i] && !self.airborne[i] { params.linear_damping.to_f32() } else { 1.0 };
             let moved = velocity_from_motion(add(self.shift[i], self.off[i]), self.off[i]);
             self.vel[i] = add(moved, self.held_back[i]).map(|v| v * damping);
         }

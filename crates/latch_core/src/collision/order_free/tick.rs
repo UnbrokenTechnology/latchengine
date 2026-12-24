@@ -107,8 +107,8 @@ mod tests {
             walls: BoxWalls { min: [0, 1_000, 0], max: [14_000, i32::MAX, 14_000] },
             gravity: [0, -50, 0],
             contact_margin: 500,
-            linear_damping: 0.9,
-            tangent_friction: 0.2,
+            linear_damping: crate::Fraction::new(0.9),
+            tangent_friction: crate::Fraction::new(0.2),
             sleep: SleepParams::for_diameter(2_000),
         };
         let mut seed = 7;
