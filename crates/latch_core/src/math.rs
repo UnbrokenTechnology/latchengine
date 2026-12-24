@@ -13,8 +13,7 @@ use crate::scheduler::mix;
 /// Pseudo-random numbers (SplitMix64) in whole numbers only.
 ///
 /// In a system, take one per entity and tick from
-/// [`TickInfo::rng`](crate::scheduler::TickInfo::rng) and drop it with the
-/// tick. One kept across ticks, or shared by entities, would depend on what
+/// [`Rolls::of`](crate::scheduler::Rolls::of) and drop it with the tick. One kept across ticks, or shared by entities, would depend on what
 /// ran before.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rng {

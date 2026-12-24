@@ -32,6 +32,10 @@ impl Leaf for Round {
     }
 
     fn first_hit(&self, ray: &Ray, from: i64) -> Option<i64> {
+        // Without a size nothing is hit, not even by a ray aimed at its place.
+        if self.radius == 0 {
+            return None;
+        }
         let m: [i64; 3] = std::array::from_fn(|i| ray.from[i] - i64::from(self.center[i]));
         let (d, r, h) = (
             ray.travel,

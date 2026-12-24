@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 
 const CRATES: [&str; 3] = ["latch_core", "latch_net", "latch_services"];
 
-/// Exact operations only, results stored as whole numbers. Moving these to
-/// fixed point is an open part of issue #36.
+/// Inside resolvers: exact operations only, results stored as whole numbers
+/// (`docs/same-bits.md`).
 const EXACT_STEP: &[&str] = &[
     "latch_core/src/collision/capsule_distance.rs",
     "latch_core/src/collision/cluster_hits.rs",
