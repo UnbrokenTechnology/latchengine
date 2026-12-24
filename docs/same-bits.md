@@ -8,7 +8,8 @@ Every server and client of a world must compute the same state, whatever CPU, op
 - **A relation resolver may use floating point inside**, for the scratch data it makes to solve contacts and links. Solvers multiply, divide and take square roots a lot, where floating point does well. This is a hidden detail: whole numbers go in and whole numbers come out, and no game code sees a float. Otherwise floating point is for the GPU and the screen.
 - Where a resolver computes in floating point, it uses only what IEEE 754 defines exactly: `+ - * /`, `sqrt`, rounding, comparing, converting. The result is rounded to a whole number before it is stored, and sums that threads or servers share are sums of whole numbers.
 - Never `sin`, `cos`, `exp`, `powi`, `mul_add` and the like, also not when a level is built. They come from the platform's library: over 3.6 million angles, `f64::sin_cos` gave other bits on Windows x86-64 than on macOS arm64. `math::sin_cos_degrees` gives the same bits everywhere; `LevelBox::rotated` and `Body::with_slope_limit` use it.
-- Random numbers come from `TickInfo::rng(key, purpose)` or `TickInfo::random(key, salt)`. They depend on seed, tick, entity and purpose only, so a system that rolls for a critical hit and one that rolls for a dodge get different numbers. Every machine that runs the simulation holds the seed and can compute these numbers in advance, so they are not for loot tables or anything else worth cheating at.
+- Random numbers come from a random stream that a system declares: `define_random_stream!(CriticalHit, 1)`, `System::rolls::<CriticalHit>()`, then `chunk.rolls::<CriticalHit>()?.of(key)`. They are a SplitMix64 hash of seed, tick, stream number and entity, so rollback gets them again, and rolling for a critical hit and for a dodge gives different numbers. Two streams with one number, or two systems with one stream, do not start; rolling an undeclared stream fails the tick. Call `of` once per entity and keep rolling from what it returns: a second call starts over with the same numbers.
+- Every machine that runs the simulation holds the seed and can compute these numbers in advance, so they are not for loot tables or anything else worth cheating at.
 
 ## The proof
 
@@ -22,7 +23,7 @@ Every server and client of a world must compute the same state, whatever CPU, op
 | `mixed` | 150 spheres of mixed sizes and masses, a chain with a heavy ball, a net | one thread, one server, rollback |
 | `sand`, `sand_locked` | 864 grains, default solver, without and with locked sleeping | one thread, one server, rollback |
 
-Passed on Windows x86-64 and macOS arm64. Linux has not been run yet.
+Passed on Windows x86-64 and, except for `logic`, on macOS arm64. `logic` has not been run on macOS since it was recorded, and nothing has been run on Linux.
 
 A change that is meant to change the simulation needs new recordings: run the test once with `LATCH_RECORD_GOLDEN=1`, then without it on the other kind of CPU, and say in the pull request why the bits changed.
 

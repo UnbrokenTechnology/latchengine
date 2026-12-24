@@ -66,6 +66,7 @@ struct Cooldown {
     left: i32,
 }
 define_component!(Cooldown, 8_205, "BenchCooldown");
+latch_core::define_random_stream!(Regen, 2);
 
 // The kernels, shared by both versions.
 #[inline(always)]
@@ -116,13 +117,17 @@ fn schedule() -> Schedule {
                 }
                 Ok(())
             }),
-        System::new("regen").writes::<Health>().each(|c| {
-            let (keys, h) = (c.keys()?, c.write::<Health>()?);
-            for i in 0..c.len() {
-                h[i] = regen(h[i], c.info().random(keys[i], 2));
-            }
-            Ok(())
-        }),
+        System::new("regen")
+            .writes::<Health>()
+            .rolls::<Regen>()
+            .each(|c| {
+                let (keys, h) = (c.keys()?, c.write::<Health>()?);
+                let rolls = c.rolls::<Regen>()?;
+                for i in 0..c.len() {
+                    h[i] = regen(h[i], rolls.of(keys[i]).next_u64());
+                }
+                Ok(())
+            }),
         System::new("cooldown").writes::<Cooldown>().each(|c| {
             for x in c.write::<Cooldown>()?.iter_mut() {
                 *x = cool(*x);

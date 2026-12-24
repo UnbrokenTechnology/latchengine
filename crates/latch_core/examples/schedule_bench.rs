@@ -13,7 +13,8 @@
 
 use latch_core::define_component;
 use latch_core::ecs::{Component, ComponentId, EntityBuilder, World};
-use latch_core::scheduler::{Key, Schedule, Simulation, System, TickInfo, TickInputs};
+use latch_core::math::Rng;
+use latch_core::scheduler::{Key, RandomStream, Schedule, Simulation, System, TickInputs};
 use rayon::prelude::*;
 use std::time::Instant;
 
@@ -55,6 +56,7 @@ struct Cooldown {
     left: i32,
 }
 define_component!(Cooldown, 8_205, "BenchCooldown");
+latch_core::define_random_stream!(Regen, 2);
 
 const RUNS: usize = 7;
 
@@ -107,13 +109,17 @@ fn schedule() -> Schedule {
                 }
                 Ok(())
             }),
-        System::new("regen").writes::<Health>().each(|c| {
-            let (keys, h) = (c.keys()?, c.write::<Health>()?);
-            for i in 0..c.len() {
-                h[i] = regen(h[i], c.info().random(keys[i], 2));
-            }
-            Ok(())
-        }),
+        System::new("regen")
+            .writes::<Health>()
+            .rolls::<Regen>()
+            .each(|c| {
+                let (keys, h) = (c.keys()?, c.write::<Health>()?);
+                let rolls = c.rolls::<Regen>()?;
+                for i in 0..c.len() {
+                    h[i] = regen(h[i], rolls.of(keys[i]).next_u64());
+                }
+                Ok(())
+            }),
         System::new("cooldown").writes::<Cooldown>().each(|c| {
             for x in c.write::<Cooldown>()?.iter_mut() {
                 *x = cool(*x);
@@ -298,10 +304,9 @@ impl ByHand {
     }
 
     fn tick(&mut self) {
-        let info = TickInfo {
-            tick: self.tick,
-            seed: 7,
-        };
+        // The numbers the scheduler's `Regen` stream gives with seed 7.
+        let mix = |n| Rng::new(n).next_u64();
+        let regen_base = mix(mix(mix(7) ^ self.tick) ^ u64::from(Regen::ID));
         let stage1 = |view: &PageView| unsafe {
             let (t, _) = rw::<Thrust>(view, THRUST);
             let (p, _) = rw::<Pos>(view, POS);
@@ -312,7 +317,7 @@ impl ByHand {
             let keys = std::slice::from_raw_parts(view.keys, view.len);
             let (h, h_next) = rw::<Health>(view, HEALTH);
             for i in 0..view.len {
-                h_next[i] = regen(h[i], info.random(keys[i], 2));
+                h_next[i] = regen(h[i], mix(regen_base ^ keys[i].0));
             }
             let (c, c_next) = rw::<Cooldown>(view, COOLDOWN);
             for i in 0..view.len {

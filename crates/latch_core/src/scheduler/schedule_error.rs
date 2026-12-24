@@ -16,6 +16,24 @@ pub enum ScheduleError {
     #[error("system '{name}' writes {count} components; at most 64 are supported")]
     TooManyWrites { name: String, count: usize },
     #[error(
+        "random streams {first} and {second} both have number {id}, so they would \
+         roll the same numbers; give one of them another number"
+    )]
+    StreamNumberTaken {
+        id: u32,
+        first: &'static str,
+        second: &'static str,
+    },
+    #[error(
+        "systems '{first}' and '{second}' both roll random stream {stream}, so they \
+         would roll the same numbers for an entity; give each its own stream"
+    )]
+    StreamShared {
+        stream: &'static str,
+        first: String,
+        second: String,
+    },
+    #[error(
         "system '{system}' looks up component {component} on other entities, but \
          '{writer}' writes it earlier in the tick. Border copies from other servers \
          hold only the state at the start of the tick, so this read would differ \

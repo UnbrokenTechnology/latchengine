@@ -2,7 +2,7 @@
 
 use super::compiled_system::CompiledSystem;
 use super::system::SystemCode;
-use super::{Key, ScheduleError, System};
+use super::{DeclaredStream, Key, ScheduleError, System};
 use crate::ecs::{Component, ComponentId};
 
 /// Systems that run together: none writes a component another one in the
@@ -44,6 +44,7 @@ impl Schedule {
             if compiled.iter().any(|s| s.name == system.name) {
                 return Err(ScheduleError::DuplicateName { name: system.name });
             }
+            check_streams(&compiled, &system)?;
             let mut stage = 0;
             for (earlier, &earlier_stage) in compiled.iter().zip(&stage_of) {
                 if let Some(&component) = earlier.writes.iter().find(|c| system.lookups.contains(c))
@@ -118,6 +119,7 @@ fn compile(system: System) -> Result<CompiledSystem, ScheduleError> {
         reads,
         writes,
         lookups,
+        streams,
         code,
     } = system;
     let code = code.ok_or_else(|| ScheduleError::NoCode { name: name.clone() })?;
@@ -145,9 +147,43 @@ fn compile(system: System) -> Result<CompiledSystem, ScheduleError> {
         reads,
         writes,
         lookups,
+        streams,
         filter,
         code,
     })
+}
+
+/// Two streams with one number, or one stream in two systems, would roll
+/// the same numbers for the same entity.
+fn check_streams(earlier: &[CompiledSystem], system: &CompiledSystem) -> Result<(), ScheduleError> {
+    let same_number = |a: &DeclaredStream, b: &DeclaredStream| {
+        if a.id == b.id && a.rust_type != b.rust_type {
+            return Err(ScheduleError::StreamNumberTaken {
+                id: a.id,
+                first: a.name,
+                second: b.name,
+            });
+        }
+        Ok(())
+    };
+    for (i, stream) in system.streams.iter().enumerate() {
+        for before in &system.streams[..i] {
+            same_number(before, stream)?;
+        }
+        for other in earlier {
+            for before in &other.streams {
+                same_number(before, stream)?;
+                if before.rust_type == stream.rust_type {
+                    return Err(ScheduleError::StreamShared {
+                        stream: stream.name,
+                        first: other.name.clone(),
+                        second: system.name.clone(),
+                    });
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn sorted(mut ids: Vec<ComponentId>) -> Vec<ComponentId> {

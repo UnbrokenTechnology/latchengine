@@ -3,7 +3,7 @@
 use super::command::Command;
 use super::compiled_system::CompiledSystem;
 use super::key_index::KeyedWorld;
-use super::{AccessError, Key, TickInfo};
+use super::{AccessError, Key, RandomStream, Rolls, TickInfo};
 use crate::ecs::{ArchetypeStorage, ColumnError, Component, ComponentId, EntityBuilder};
 use std::cell::Cell;
 use std::ptr::NonNull;
@@ -45,6 +45,12 @@ impl<'a> Chunk<'a> {
     #[inline]
     pub fn info(&self) -> &TickInfo {
         self.info
+    }
+
+    /// Random numbers from stream `S` in this tick. `S` must be declared
+    /// with `rolls`; take it once per chunk.
+    pub fn rolls<S: RandomStream>(&self) -> Result<Rolls, AccessError> {
+        Rolls::declared::<S>(&self.system.name, &self.system.streams, self.info)
     }
 
     /// Stable key of each row.

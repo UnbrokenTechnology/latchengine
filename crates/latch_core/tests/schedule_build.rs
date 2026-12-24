@@ -3,8 +3,10 @@
 mod common;
 
 use common::logic_game::*;
-use latch_core::ecs::PageBudget;
-use latch_core::scheduler::{Key, Schedule, ScheduleError, SimError, System, TickInputs};
+use latch_core::ecs::{EntityBuilder, PageBudget};
+use latch_core::scheduler::{
+    Key, Schedule, ScheduleError, SimError, Simulation, System, TickInputs,
+};
 
 #[test]
 fn independent_systems_share_a_stage() {
@@ -146,4 +148,57 @@ fn inputs_reach_only_owned_entities() {
         sim.get::<Thrust>(walker_key(3)),
         Some(Thrust { x: 5, y: -5 })
     );
+}
+
+latch_core::define_random_stream!(Hit, 1);
+latch_core::define_random_stream!(Dodge, 2);
+latch_core::define_random_stream!(AlsoOne, 1);
+
+#[test]
+fn systems_that_would_roll_the_same_numbers_are_refused() {
+    let a = || System::new("a").writes::<Pos>();
+    let b = || System::new("b").writes::<Vel>();
+    let refused = |systems| match Schedule::build(systems).err() {
+        Some(error) => error.to_string(),
+        None => panic!("not refused"),
+    };
+    let shared = refused(vec![
+        a().rolls::<Hit>().each(noop()),
+        b().rolls::<Dodge>().rolls::<Hit>().each(noop()),
+    ]);
+    assert!(shared.contains("'a' and 'b' both roll"), "{shared}");
+    for systems in [
+        vec![a().rolls::<Hit>().rolls::<AlsoOne>().each(noop())],
+        vec![
+            a().rolls::<Hit>().each(noop()),
+            b().rolls::<AlsoOne>().each(noop()),
+        ],
+    ] {
+        let taken = refused(systems);
+        assert!(taken.contains("both have number 1"), "{taken}");
+    }
+    Schedule::build(vec![
+        a().rolls::<Hit>().rolls::<Hit>().each(noop()),
+        b().rolls::<Dodge>().each(noop()),
+    ])
+    .unwrap();
+}
+
+#[test]
+fn only_a_declared_stream_can_be_rolled() {
+    let run = |system: System| {
+        let schedule = Schedule::build(vec![system]).unwrap();
+        let mut sim = Simulation::new(schedule, 7);
+        sim.spawn(Key(1), EntityBuilder::new().with(Pos { x: 0, y: 0 }))
+            .unwrap();
+        sim.tick(&TickInputs::new()).map_err(|e| format!("{e:?}"))
+    };
+    let rows = || System::new("a").writes::<Pos>().rolls::<Hit>();
+    run(rows().each(|c| c.rolls::<Hit>().map(drop))).unwrap();
+    let error = run(rows().each(|c| c.rolls::<Dodge>().map(drop))).unwrap_err();
+    assert!(error.contains("UndeclaredStream"), "{error}");
+    run(rows().run_world_with_output(|_, _, out| Ok(out.rolls::<Hit>().map(drop)?))).unwrap();
+    let error = run(rows().run_world_with_output(|_, _, out| Ok(out.rolls::<Dodge>().map(drop)?)))
+        .unwrap_err();
+    assert!(error.contains("UndeclaredStream"), "{error}");
 }
