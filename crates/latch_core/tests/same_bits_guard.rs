@@ -48,10 +48,10 @@ const EXACT_STEP: &[&str] = &[
 /// Metres, seconds and degrees a game is written in, converted once.
 const AUTHORING: &[&str] = &[
     "latch_core/src/character.rs",
+    "latch_core/src/character/walker.rs",
     "latch_core/src/level/mod.rs",
     "latch_core/src/math.rs",
     "latch_core/src/units.rs",
-    "latch_services/src/character.rs",
 ];
 
 /// Never read by a step: display, sound, reports, and the list of types a

@@ -24,11 +24,11 @@ A Rust-first, scripting language compatible (TypeScript/JavaScript first; any la
 |-------|---------|
 | `latch_core` | ECS (archetype-based, static components), jobs, fixed timestep, deterministic math |
 | `latch_render` | Backend abstraction, strategy selection, auto-scaler, window management |
-| `latch_net` | Authority (cells/bubbles), gossip/Raft, rollback networking, replication |
+| `latch_net` | The authoritative server, input sources and seats, transport; authority (cells/bubbles), gossip/Raft, rollback networking, replication |
 | `latch_script` | QuickJS/WASM runtime, FFI layer (handle-based API) |
 | `latch_asset` | glTF/KTX2 import, asset pipeline, converters |
 | `latch_audio` | Playback, mixing, spatial audio |
-| `latch_services` | Platform abstraction (save, settings, input, telemetry, achievements) |
+| `latch_services` | Interfaces to external services, one API for every platform (achievements, saves, settings, telemetry) |
 | `latch_runtime` | Minimal game player binary |
 | `latch_editor` | Editor GUI (egui/ImGui) |
 
@@ -92,9 +92,9 @@ Platform abstraction with single API:
 - **Telemetry**: Privacy-gated, buffered, offline queue
 - **Entitlements/Achievements**: Unified API for Steam/Xbox/PSN/Epic
 - **Settings**: Audio/video/input with per-platform persistence
-- **Input**: Device abstraction, remapping, recording for replays
-- **Net**: Sockets/HTTP with probes and relay fallbacks
 - **Mods**: Desktop-only plugins (sandboxed, capability-gated)
+
+Not services: networking, server hosting, input sources and recordings are in `latch_net`; devices and key bindings are in `latch_runtime`.
 
 ## Build & Packaging
 

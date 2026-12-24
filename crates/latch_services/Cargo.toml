@@ -6,8 +6,4 @@ authors.workspace = true
 license.workspace = true
 
 [dependencies]
-latch_core = { workspace = true }
-latch_net = { workspace = true }
-
 serde = { workspace = true }
-thiserror = { workspace = true }

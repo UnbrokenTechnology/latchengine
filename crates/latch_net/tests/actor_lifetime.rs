@@ -1,12 +1,10 @@
 //! Drive the same public tick boundaries as the client and a headless game.
 use latch_core::{
+    character::{flat_motor, Locomotion, Walker},
     scheduler::{Schedule, Simulation, System},
     Game, Key, Position,
 };
-use latch_services::{
-    character::{flat_motor, Locomotion, Walker},
-    intents::{ai, Source, Sources},
-};
+use latch_net::intents::{ai, Source, Sources};
 use std::{sync::Arc, time::Duration};
 
 const ENEMY: Key = Key(7);

@@ -1,13 +1,11 @@
 //! Compare a direct velocity rule with the controller on identical level sweeps.
 //! cargo run --release --example jump_cost [-- baseline]
 use latch_core::{
+    character::{Jump, Locomotion, Walker},
     scheduler::{Schedule, Simulation, System},
     Body, Game, Key, LevelBox, Position, Velocity,
 };
-use latch_services::{
-    character::{Jump, Locomotion, Walker},
-    intents::{ai, Sources},
-};
+use latch_net::intents::{ai, Sources};
 use std::time::Instant;
 
 fn baseline() -> anyhow::Result<Game> {

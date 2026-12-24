@@ -1,7 +1,7 @@
 //! Collect local events once and publish immutable samples to any number of actors.
 use crate::{Camera, Controls, Intent, KeyCode, Locomotion, Source, WireIntent};
+use latch_net::seat::{Inlet, Seat};
 use latch_net::transport::SeatGoal;
-use latch_services::seat::{Inlet, Seat};
 
 /// Seats and shortcuts share one numbering, in the order they were made:
 /// it is their seat number on the wire.

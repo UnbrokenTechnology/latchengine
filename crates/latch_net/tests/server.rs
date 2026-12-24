@@ -2,20 +2,18 @@
 //! the client is shown exactly the server's states, and nothing a client
 //! does or leaves undone reaches the server's clock.
 
-use latch_core::character::CharacterSettings;
+use latch_core::character::{CharacterSettings, Jump, Locomotion};
 use latch_core::feedback::{Pickup, Score};
 use latch_core::scheduler::{Simulation, StateFrame, View, ROLLBACK_TICKS};
 use latch_core::time::TICK_MS;
 use latch_core::{Game, Key, LevelBox, Position};
 use latch_net::in_process::{self, STATES_WAITING};
+use latch_net::intents::{ai, Sources, WireIntent};
+use latch_net::seat::Seat;
+use latch_net::server::{Authority, Server, INPUT_AHEAD_TICKS};
 use latch_net::transport::{
     ClientEnd, Disconnected, InputPacket, SeatGoal, ServerEnd, StatePacket,
 };
-use latch_services::authority::{Authority, INPUT_AHEAD_TICKS};
-use latch_services::character::{Jump, Locomotion};
-use latch_services::intents::{ai, Sources, WireIntent};
-use latch_services::seat::Seat;
-use latch_services::server::Server;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};

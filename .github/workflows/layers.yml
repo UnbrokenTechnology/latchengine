@@ -13,7 +13,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Check direct and transitive dependencies on all targets
         run: bash .github/check-layers.sh
-      - run: cargo test -p latch_services
+      - run: cargo test -p latch_net -p latch_services
       - name: ECS, scheduler and physics integration tests
         run: cargo test -p latch_core --tests
       - name: Exercise client assembly without a display

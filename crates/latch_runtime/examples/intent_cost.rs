@@ -1,9 +1,9 @@
 //! cargo run --release --example intent_cost
-use latch_core::{Key, Position};
-use latch_services::{
+use latch_core::{
     character::{flat_motor, Locomotion, Walker},
-    intents::{ai, Sources},
+    Key, Position,
 };
+use latch_net::intents::{ai, Sources};
 use std::time::Instant;
 fn main() -> anyhow::Result<()> {
     use latch_core::scheduler::{Schedule, Simulation};

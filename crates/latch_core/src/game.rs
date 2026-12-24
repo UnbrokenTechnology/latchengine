@@ -404,7 +404,7 @@ impl Game {
     /// input it is asked again for every tick run again, oldest first, with
     /// the state of that tick: it must answer from the state, the tick
     /// number and values it kept for that tick, never from a device as it
-    /// is now. (`latch_services::intents::Sources` keeps device samples.)
+    /// is now. (`latch_net::intents::Sources` keeps device samples.)
     pub fn step_with(
         &mut self,
         sample: impl FnMut(&Simulation, &mut TickInputs),
