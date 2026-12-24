@@ -201,6 +201,7 @@ impl Game {
             let later = self.rerun_later.take();
             self.rerun_from = self.rerun_from.into_iter().chain(later).min();
             self.simulation.set_ghosts(&[])?;
+            self.simulation.set_copy_margin(None);
         }
         Ok(())
     }

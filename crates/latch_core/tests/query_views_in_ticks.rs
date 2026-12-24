@@ -251,13 +251,15 @@ fn a_view_shows_the_inputs_and_the_start_of_the_tick() {
             let at = Position { x: 700, y: 0, z: 0 };
             let found = grid.nearest(at, 10, |_| true).map_or(0, |n| n.key.0);
             world.for_each(&[<Seen as latch_core::ecs::Component>::id()], |storage| {
-                for seen in storage
+                let column = storage
                     .column_mut(<Seen as latch_core::ecs::Component>::id())
+                    .unwrap();
+                for page in column
+                    .pages_write_typed::<Seen>()
                     .unwrap()
-                    .column_slice_write::<Seen>()
-                    .unwrap()
+                    .into_tiles(usize::MAX)
                 {
-                    seen.grid = found;
+                    page.rows.iter_mut().for_each(|seen| seen.grid = found);
                 }
             });
             Ok(())

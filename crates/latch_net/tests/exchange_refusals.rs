@@ -5,12 +5,14 @@ mod common;
 use common::grains::*;
 use latch_core::ecs::EntityBuilder;
 use latch_core::feedback::Score;
-use latch_core::scheduler::{SimError, Simulation};
-use latch_core::{Game, Key, LevelBox, Position};
+use latch_core::collision::SphereBody;
+use latch_core::ecs::query::{Bvh, Ray, SpatialGrid};
+use latch_core::scheduler::{Schedule, SimError, Simulation, System};
+use latch_core::{Game, Key, LevelBox, Position, Velocity};
 use latch_net::authority::AuthorityMap;
 use latch_net::cell::{CellGrid, CELL_METRES};
 use latch_net::exchange::BorderExchange;
-use latch_net::in_process::peers;
+use latch_net::in_process::{peers, PeerSide};
 use latch_net::placed::Placed;
 use latch_net::territory::Territory;
 use latch_net::{CellId, NodeId};
@@ -80,6 +82,57 @@ fn servers_that_are_not_one_world_are_refused() {
     one.spawn(Key(1), grain([0; 3], moving(0))).unwrap();
     let [(_, a), _] = both([one, game(1)], [stranger.clone(), stranger], 3);
     assert!(text(&a).contains("not one of the servers"), "{}", text(&a));
+}
+
+/// One server with an exchange whose margin is 1,000, and a body of radius
+/// 100 that asks its views what is near and what a ray hits.
+fn look(radius: i32, ray: Position) {
+    let ask = System::new("ask")
+        .reads::<Position>()
+        .writes::<Velocity>()
+        .queries::<Position, SpatialGrid>()
+        .queries::<Position, Bvh>()
+        .each(move |chunk| {
+            for &at in chunk.read::<Position>()? {
+                let grid = chunk.query::<Position, SpatialGrid>()?;
+                grid.for_each_near(at, radius, |_| {});
+                let bvh = chunk.query::<Position, Bvh>()?;
+                bvh.first_hit(&Ray::between(at, ray));
+            }
+            Ok(())
+        });
+    let schedule = Schedule::build(vec![ask]).unwrap();
+    let mut game = Game::from_simulation(Simulation::new(schedule, 0));
+    let body = EntityBuilder::new()
+        .with(Position::default())
+        .with(Velocity::default())
+        .with(SphereBody { diameter: 200, mass: 1 });
+    game.spawn(Key(1), body).unwrap();
+    let land = Territory::new(AuthorityMap::new(|_| NodeId(0)), 1_000);
+    let nobody: [(NodeId, PeerSide); 0] = [];
+    game.join(BorderExchange::new(NodeId(0), land, nobody));
+    game.step().unwrap();
+}
+
+#[test]
+fn a_query_as_far_as_the_margin_is_answered() {
+    // Servers divide the world along x and z: any height is fine.
+    look(1_000, Position { x: 900, y: 50_000, z: -900 });
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "looks 1001 units far, but the border margin is Some(1000)")]
+fn a_search_beyond_the_margin_panics_in_debug_builds() {
+    look(1_001, Position::default());
+}
+
+/// 901 and the radius of the widest body.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "looks 1001 units far, but the border margin is Some(1000)")]
+fn a_ray_beyond_the_margin_panics_in_debug_builds() {
+    look(0, Position { x: 0, y: 0, z: 901 });
 }
 
 #[test]

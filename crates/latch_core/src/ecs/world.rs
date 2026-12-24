@@ -1,6 +1,6 @@
 use crate::ecs::{
     storage::{plan_archetype, ArchetypeStorage, PageBudget, PlanError, StorageError},
-    ArchetypeId, ArchetypeLayout, Component, ComponentId, Entity, EntityBuilder,
+    ArchetypeId, ArchetypeLayout, ComponentId, Entity, EntityBuilder,
     EntityBuilderError, EntityId, EntityLoc, Generation, LayoutError, SystemDescriptor,
     SystemHandle, SystemRegistrationError, SystemRegistry,
 };
@@ -486,12 +486,6 @@ impl World {
                 f(&mut entry.storage);
             }
         }
-    }
-
-    pub fn column<T: Component>(&self, archetype: ArchetypeId) -> Option<&[T]> {
-        self.storages
-            .get(&archetype)
-            .and_then(|entry| entry.storage.column_slice::<T>().ok())
     }
 
     pub fn entity_count(&self) -> usize {

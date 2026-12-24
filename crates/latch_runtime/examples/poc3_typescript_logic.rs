@@ -1,7 +1,7 @@
 //! PoC 3. Copy a small set of ECS values through QuickJS and write them back.
 //! This uses JavaScript directly. No TypeScript compiler is involved.
 
-use latch_core::ecs::{EntityBuilder, World};
+use latch_core::ecs::{ArchetypeId, EntityBuilder, PagedSlices, World};
 use latch_script::runtime::ScriptRuntime;
 
 // ============================================================================
@@ -25,6 +25,17 @@ struct Velocity {
 }
 
 latch_core::define_component!(Velocity, 101, "Velocity");
+
+/// Both columns of an archetype that has both, borrowed page by page.
+fn pages(world: &World, id: ArchetypeId) -> (PagedSlices<'_, Position>, PagedSlices<'_, Velocity>) {
+    let storage = world.storage(id).expect("listed archetype");
+    let position = storage.column(Position::ID).expect("position column");
+    let velocity = storage.column(Velocity::ID).expect("velocity column");
+    (
+        position.pages_read_typed().expect("Position"),
+        velocity.pages_read_typed().expect("Velocity"),
+    )
+}
 
 // ============================================================================
 // MAIN
@@ -153,20 +164,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
 
                     // Get component columns
-                    if let (Some(positions), Some(velocities)) = (
-                        world.column::<Position>(arch_id),
-                        world.column::<Velocity>(arch_id),
-                    ) {
-                        let count = positions.len();
-                        total_entities += count;
+                    let (positions, velocities) = pages(&world, arch_id);
+                    total_entities += positions.len();
 
-                        // Pack into flat arrays for JavaScript
-                        for i in 0..count {
-                            all_positions.push(positions[i].x);
-                            all_positions.push(positions[i].y);
-                            all_velocities.push(velocities[i].x);
-                            all_velocities.push(velocities[i].y);
-                        }
+                    // JavaScript needs one flat array: the only copy, page by page
+                    for (positions, velocities) in positions.pages().iter().zip(velocities.pages())
+                    {
+                        all_positions.extend(positions.iter().flat_map(|p| [p.x, p.y]));
+                        all_velocities.extend(velocities.iter().flat_map(|v| [v.x, v.y]));
                     }
                 }
 
@@ -253,16 +258,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             if let Some(storage) = world.storage_mut(arch_id) {
                 let (pos, vel) = storage.columns_mut_pair(Position::ID, Velocity::ID)?;
-                let positions = pos.column_slice_write::<Position>()?;
-                let velocities = vel.column_slice_write::<Velocity>()?;
+                let positions = pos.pages_write_typed::<Position>()?.into_tiles(usize::MAX);
+                let velocities = vel.pages_write_typed::<Velocity>()?.into_tiles(usize::MAX);
 
-                for i in 0..positions.len() {
-                    let data_idx = entity_idx * 2;
-                    positions[i].x = modified_positions[data_idx + 0];
-                    positions[i].y = modified_positions[data_idx + 1];
-                    velocities[i].x = modified_velocities[data_idx + 0];
-                    velocities[i].y = modified_velocities[data_idx + 1];
-                    entity_idx += 1;
+                for (positions, velocities) in positions.into_iter().zip(velocities) {
+                    for (p, v) in positions.rows.iter_mut().zip(velocities.rows) {
+                        let data_idx = entity_idx * 2;
+                        p.x = modified_positions[data_idx];
+                        p.y = modified_positions[data_idx + 1];
+                        v.x = modified_velocities[data_idx];
+                        v.y = modified_velocities[data_idx + 1];
+                        entity_idx += 1;
+                    }
                 }
             }
         }
@@ -287,22 +294,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
 
-        if let (Some(positions), Some(velocities)) = (
-            world.column::<Position>(arch_id),
-            world.column::<Velocity>(arch_id),
-        ) {
-            for i in 0..positions.len().min(5) {
-                println!(
-                    "   Entity {}: pos=({}, {}), vel=({}, {})",
-                    entity_count, positions[i].x, positions[i].y, velocities[i].x, velocities[i].y
-                );
-                entity_count += 1;
-            }
+        let (positions, velocities) = pages(&world, arch_id);
+        for i in 0..positions.len().min(5) {
+            let (p, v) = (positions.get(i).unwrap(), velocities.get(i).unwrap());
+            println!(
+                "   Entity {}: pos=({}, {}), vel=({}, {})",
+                entity_count, p.x, p.y, v.x, v.y
+            );
+            entity_count += 1;
         }
     }
 
     println!("\n=== PoC 3 Complete! ===\n");
-    let first = world.column::<Position>(position_archs[0]).unwrap()[0];
+    let first = *pages(&world, position_archs[0]).0.get(0).unwrap();
     assert_eq!((first.x, first.y), (3, 9));
     Ok(())
 }

@@ -38,7 +38,7 @@ Per tick each server sends every other one: one proposal (new ticks only), one b
 
 ## The margin
 
-The game must say how far its systems look from an entity, at the start of a tick. **Too small a margin is not noticed: the result then differs from one server.** For colliding bodies it is `RegionResolver::copy_distance(widest, fastest step)`, which needs the [order-free solver](order-free-solver.md#two-servers). For `Game::new()` characters touch only level boxes, so a few metres are enough. A system with [query views](query_accelerator_design.md#0-what-is-built) looks as far as its largest search radius or longest ray, plus the size of the largest body it may find. Level boxes count with their whole extent: a floor over many cells is copied to every server near any part of it.
+The game must say how far its systems look from an entity, at the start of a tick. **With too small a margin the result differs from one server, and only query views notice: in debug builds they panic when asked to look farther.** For colliding bodies it is `RegionResolver::copy_distance(widest, fastest step)`, which needs the [order-free solver](order-free-solver.md#two-servers). For `Game::new()` characters touch only level boxes, so a few metres are enough. A system with [query views](query_accelerator_design.md#0-what-is-built) looks as far as its largest search radius or longest ray, plus the size of the largest body it may find. Level boxes count with their whole extent: a floor over many cells is copied to every server near any part of it.
 
 ## What is refused
 
@@ -73,7 +73,7 @@ The thing that reacts watches the thing that acts. The detonator changes only it
 
 ## Not built
 
-- **Checking how far queries look** against the margin ([#112](https://github.com/UnbrokenTechnology/latchengine/issues/112)).
+- **Checking how far queries look before the first tick**, in release builds too ([#112](https://github.com/UnbrokenTechnology/latchengine/issues/112)).
 - **Remote views**, such as a screen that shows what a far camera sees ([#113](https://github.com/UnbrokenTechnology/latchengine/issues/113)).
 - **Links between bodies** (`DistanceLink`, any relation entity). They have no place, so they are refused. The rule is known (a linked group is copied whole, [order-free solver](order-free-solver.md#two-servers)), but finding a group that lies on several servers takes more than one round of packets.
 - **Sources and clients that follow their actor.** After a hand-over the new owner has no source for it and the seat of the old one is retired, so the actor stands still unless it gets inputs by key. An AI sees only what its own server owns. A client is shown only its own server's entities.
