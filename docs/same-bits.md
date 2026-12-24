@@ -8,7 +8,7 @@ Every server and client of a world must compute the same state, whatever CPU, op
 - **A relation resolver may use floating point inside**, for the scratch data it makes to solve contacts and links. Solvers multiply, divide and take square roots a lot, where floating point does well. This is a hidden detail: whole numbers go in and whole numbers come out, and no game code sees a float. Otherwise floating point is for the GPU and the screen.
 - Where a resolver computes in floating point, it uses only what IEEE 754 defines exactly: `+ - * /`, `sqrt`, rounding, comparing, converting. The result is rounded to a whole number before it is stored, and sums that threads or servers share are sums of whole numbers.
 - Never `sin`, `cos`, `exp`, `powi`, `mul_add` and the like, also not when a level is built. They come from the platform's library: over 3.6 million angles, `f64::sin_cos` gave other bits on Windows x86-64 than on macOS arm64. `math::sin_cos_degrees` gives the same bits everywhere; `LevelBox::rotated` and `Body::with_slope_limit` use it.
-- Random numbers come from `TickInfo::rng(key, purpose)` or `TickInfo::random(key, salt)`. They depend on seed, tick, entity and purpose only, so a system that rolls for a critical hit and one that rolls for a dodge get different numbers.
+- Random numbers come from `TickInfo::rng(key, purpose)` or `TickInfo::random(key, salt)`. They depend on seed, tick, entity and purpose only, so a system that rolls for a critical hit and one that rolls for a dodge get different numbers. Every machine that runs the simulation holds the seed and can compute these numbers in advance, so they are not for loot tables or anything else worth cheating at.
 
 ## The proof
 
