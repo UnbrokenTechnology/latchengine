@@ -14,23 +14,20 @@
 //! the ground takes it, as in `PairState::momentum`.
 
 use super::body::Body;
-use crate::fine::{along, fine, quotient, to_fixed, wide_dot, Fine3, FINE_BITS};
-use super::pair_push::{PairState, PUSH_BITS};
+use super::fixed::{add, sub, to_f32, to_fixed, Fixed3};
+use super::pair_push::PairState;
 use super::solver::PassState;
 use crate::collision::sphere_kernel::ContactModel;
 use crate::collision::sweep_toi::first_touch;
-use crate::fixed::{add, round_shift_wide, sub, Fixed3, FARTHEST_PUSH, LENGTH_BITS, UNIT, UNIT_BITS};
+use crate::collision::vec3::{dot, scale};
 
 /// From this mass ratio on the lighter body of a pair works out the push.
 /// Nearer to 1, solving the pair alone does well.
-const MUCH_HEAVIER: i64 = 2;
+const MUCH_HEAVIER: f32 = 2.0;
 
 /// A light body finds contacts it runs into only because others push it in
 /// up to this many rounds; the next pass finds the rest.
 const CONTACT_ROUNDS: usize = 4;
-
-/// [`FARTHEST_PUSH`] as a `fine` length.
-const FARTHEST: i64 = FARTHEST_PUSH << (FINE_BITS - LENGTH_BITS);
 
 pub(crate) fn is_light_for(light: &Body, heavy: &Body) -> bool {
     heavy.mass >= light.mass * MUCH_HEAVIER
@@ -40,9 +37,9 @@ pub(crate) fn is_light_for(light: &Body, heavy: &Body) -> bool {
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Press {
     /// From the heavier body to the light one.
-    normal: Fixed3,
-    /// How far the push moves the heavier body, against `normal` (see `fine`).
-    far: i64,
+    normal: [f32; 3],
+    /// How far the push moves the heavier body, against `normal`.
+    far: f32,
     /// The same as a displacement.
     pub push: Fixed3,
     /// How `push` differs from the one a pass earlier, which is the one the
@@ -52,12 +49,11 @@ pub(crate) struct Press {
 
 impl Press {
     pub fn pushes(&self) -> bool {
-        self.far > 0
+        self.far > 0.0
     }
 
-    fn followed_by(&self, normal: Fixed3, far: i64) -> Self {
-        let bits = UNIT_BITS + FINE_BITS - LENGTH_BITS;
-        let push = normal.map(|n| round_shift_wide(i128::from(n) * -i128::from(far), bits));
+    fn followed_by(&self, normal: [f32; 3], far: f32) -> Self {
+        let push = to_fixed(scale(normal, -far));
         Self { normal, far, push, change: sub(push, self.push) }
     }
 }
@@ -66,6 +62,7 @@ impl Press {
 pub(crate) struct Heavier<'a> {
     /// Where the light body's list has this relation.
     pub entry: usize,
+    pub body: &'a Body,
     pub state: &'a PassState,
     pub pair: PairState,
 }
@@ -93,9 +90,11 @@ impl Light<'_> {
     /// Solve the contacts with all `heavier` neighbours. Returns what their
     /// pushes add to the light body's momentum, and leaves them theirs in
     /// `press` (by entry).
-    pub(super) fn press(&self, heavier: &[Heavier], press: &mut [Press], model: &ContactModel, contacts: &mut Contacts) -> Fixed3 {
-        let free = fine(self.free);
-        let mut x = fine(self.state.off);
+    pub(super) fn press(&self, heavier: &mut [Heavier], press: &mut [Press], model: &ContactModel, contacts: &mut Contacts) -> Fixed3 {
+        // Sums of floats depend on their order.
+        heavier.sort_unstable_by_key(|h| h.body.key);
+        let free = units(self.free);
+        let mut x = units(self.state.off);
         let Contacts { planes, walls, pushing } = contacts;
         planes.clear();
         walls.clear();
@@ -110,7 +109,7 @@ impl Light<'_> {
             }
             // Walls count only once the body would leave through them.
             walls.retain(|wall| {
-                let met = wall.missing(x) > 0;
+                let met = wall.missing(x) > 0.0;
                 if met {
                     planes.push(*wall);
                 }
@@ -119,26 +118,26 @@ impl Light<'_> {
             if round > 0 && planes.len() == known {
                 break;
             }
-            x = balance(free, x, planes).map(|c| c.clamp(-FARTHEST, FARTHEST));
+            x = balance(free, x, planes);
         }
         for (h, at) in heavier.iter().zip(pushing.iter().copied()) {
             let (normal, far) = match at {
-                Some(p) if !h.pair.other.fixed => (planes[p].normal, (planes[p].missing(x) << PUSH_BITS) / h.pair.other.off_pushes),
-                _ => ([0; 3], 0),
+                Some(p) if !h.pair.other.fixed => (planes[p].normal, planes[p].missing(x) as f32 / h.pair.other.off_pushes),
+                _ => ([0.0; 3], 0.0),
             };
             press[h.entry] = self.pressed[h.entry].followed_by(normal, far);
         }
-        to_fixed(sub(x, free))
+        [0, 1, 2].map(|k| ((x[k] - free[k]) * 256.0).round() as i64)
     }
 
     /// If the light body, moving by `x`, touches `h`, add what that asks of
     /// it to `planes`. Returns the index of the plane whose push `h` takes.
-    fn add_contact(&self, h: &Heavier, x: Fine3, model: &ContactModel, planes: &mut Vec<Plane>) -> Option<usize> {
+    fn add_contact(&self, h: &Heavier, x: [f64; 3], model: &ContactModel, planes: &mut Vec<Plane>) -> Option<usize> {
         let (pair, old) = (&h.pair, &self.pressed[h.entry]);
         // The heavier one has not taken the last change yet, but will.
         let its_off = add(h.state.off, old.change);
-        let theirs = fine(its_off);
-        let motion = to_fixed(sub(x, theirs));
+        let theirs = units(its_off);
+        let motion = [0, 1, 2].map(|k| (x[k] - theirs[k]) as f32);
         let normal = match first_touch(pair.start, motion, pair.reach) {
             Some((_, at)) => pair.unit(at),
             // They do not meet any more because this push keeps them apart.
@@ -146,7 +145,7 @@ impl Light<'_> {
             None => return None,
         };
         // Standing still, the other leaves this room along the normal.
-        let room = (pair.target() << (FINE_BITS - LENGTH_BITS)) - along(normal, fine(pair.start));
+        let room = f64::from(pair.target() - dot(pair.start, normal));
         let bound = room + along(normal, theirs);
         let index = planes.len();
         if pair.other.fixed {
@@ -154,26 +153,28 @@ impl Light<'_> {
             return Some(index);
         }
         // `n` contacts push the heavier one; each is given a part of its mass.
-        let n = pair.other.off_pushes;
-        let ratio = |height: i64| stiffness(pair.other.mass, pair.me.mass, height);
-        let split = |stiff: i64| ((stiff << PUSH_BITS) / n).min(RIGID);
+        let n = f64::from(pair.other.off_pushes);
+        let ratio = |height: f32| {
+            let (mine, _) = pair.shares([pair.other.mass, pair.me.mass], height, (1.0, 1.0));
+            if mine < 1.0 { f64::from(mine / (1.0 - mine)) } else { RIGID }
+        };
         // The push it has already taken is open to change too.
-        let bound_now = bound + ((i128::from(old.far) * i128::from(n)) >> PUSH_BITS) as i64;
+        let bound_now = bound + f64::from(old.far) * n;
         let height = pair.resting_height(motion, normal, model);
-        let (true_ratio, resting) = (ratio(0), ratio(height));
-        if height < 0 {
+        let (true_ratio, resting) = (ratio(0.0), ratio(height));
+        if height < 0.0 {
             // This body is the ground the other rests on and takes nothing
             // from it, except where it moves towards the other: ground that
             // rises would lift any weight.
-            planes.push(Plane { normal, bound: bound_now, stiff: split(resting) });
-            planes.push(Plane { normal, bound: 0, stiff: split(true_ratio - resting) });
+            planes.push(Plane { normal, bound: bound_now, stiff: (resting / n).min(RIGID) });
+            planes.push(Plane { normal, bound: 0.0, stiff: ((true_ratio - resting) / n).min(RIGID) });
         } else {
-            planes.push(Plane { normal, bound: bound_now, stiff: split(true_ratio) });
-            if height > 0 {
+            planes.push(Plane { normal, bound: bound_now, stiff: (true_ratio / n).min(RIGID) });
+            if height > 0.0 {
                 // The other is the ground, which takes everything, but again
                 // only as far as it does not rise itself.
-                let rises = along(normal, theirs).max(0);
-                planes.push(Plane { normal, bound: bound - rises, stiff: split(resting - true_ratio) });
+                let rises = dot(to_f32(its_off), normal).max(0.0);
+                planes.push(Plane { normal, bound: bound - f64::from(rises), stiff: ((resting - true_ratio) / n).min(RIGID) });
             }
         }
         Some(index)
@@ -181,33 +182,23 @@ impl Light<'_> {
 
     /// The walls, seen from the body's (shifted) start.
     fn walls(&self, planes: &mut Vec<Plane>) {
-        let shift = fine(self.state.shift);
+        let shift = units(self.state.shift);
         for a in 0..3 {
-            for (limit, sign) in [(self.body.walls.min[a], 1), (self.body.walls.max[a], -1)] {
+            for (limit, sign) in [(self.body.walls.min[a], 1.0f32), (self.body.walls.max[a], -1.0)] {
                 if limit == i32::MIN || limit == i32::MAX {
                     continue;
                 }
-                let room = ((i64::from(limit) - i64::from(self.body.motion.pos[a])) << FINE_BITS) - shift[a];
-                let mut normal = [0; 3];
-                normal[a] = sign * UNIT;
-                planes.push(Plane { normal, bound: room * sign, stiff: RIGID });
+                let room = (i64::from(limit) - i64::from(self.body.motion.pos[a])) as f64 - shift[a];
+                let mut normal = [0.0; 3];
+                normal[a] = sign;
+                planes.push(Plane { normal, bound: room * f64::from(sign), stiff: RIGID });
             }
         }
     }
 }
 
-/// How many units a body of mass `own` is pushed for every unit that one of
-/// mass `other` gives way, in [`STIFF_BITS`]: the ratio of their shares in
-/// `PairState::shares` at `height`.
-fn stiffness(other: i64, own: i64, height: i64) -> i64 {
-    let true_ratio = (i128::from(other) << STIFF_BITS) / i128::from(own);
-    let (true_ratio, height, one) = (true_ratio.min(i128::from(RIGID)), i128::from(height), i128::from(UNIT));
-    let (num, den) = if height < 0 {
-        (true_ratio * (one + height), one + ((true_ratio * -height) >> STIFF_BITS))
-    } else {
-        ((true_ratio << UNIT_BITS) + (height << STIFF_BITS), one - height)
-    };
-    if den == 0 { RIGID } else { (num / den).min(i128::from(RIGID)) as i64 }
+fn units(v: Fixed3) -> [f64; 3] {
+    v.map(|c| c as f64 / 256.0)
 }
 
 /// "Not farther than this": the body's displacement `x` should satisfy
@@ -215,184 +206,132 @@ fn stiffness(other: i64, own: i64, height: i64) -> i64 {
 /// `normal` by `stiff` units.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Plane {
-    pub normal: Fixed3,
-    pub bound: i64,
-    /// In [`STIFF_BITS`].
-    pub stiff: i64,
+    pub normal: [f32; 3],
+    pub bound: f64,
+    pub stiff: f64,
 }
 
 impl Plane {
     /// How much is missing at `x`.
     #[inline]
-    pub fn missing(&self, x: Fine3) -> i64 {
-        (self.bound - along(self.normal, x)).clamp(0, MOST_MISSING)
+    pub fn missing(&self, x: [f64; 3]) -> f64 {
+        (self.bound - along(self.normal, x)).max(0.0)
     }
 }
 
-/// Fractional bits of a stiffness.
-const STIFF_BITS: u32 = 24;
-
-/// Stiffness of what does not give way: a million.
-pub(crate) const RIGID: i64 = 1_000_000 << STIFF_BITS;
-
-/// Farther than any two paths reach in a tick; keeps the sums in range.
-const MOST_MISSING: i64 = 1 << (18 + FINE_BITS);
+/// Stiffness of what does not give way.
+pub(crate) const RIGID: f64 = 1e6;
 
 /// Most rounds of Newton's method; each finds which planes push. The sum
 /// that is minimized is convex and piecewise quadratic, so it ends after a
-/// few rounds.
+/// few rounds, exactly.
 const ROUNDS: usize = 24;
 
-/// A step shorter than this ends the search: 1/131,072 of a unit.
-const SHORT_STEP: i64 = 1 << (FINE_BITS - 17);
-
-/// Fractional bits of the matrix in `balance` and `solve_symmetric`.
-const MATRIX_BITS: u32 = 40;
+#[inline]
+pub(crate) fn along(n: [f32; 3], x: [f64; 3]) -> f64 {
+    f64::from(n[0]) * x[0] + f64::from(n[1]) * x[1] + f64::from(n[2]) * x[2]
+}
 
 /// Where all pushes balance: the `x` that minimizes
 /// `|x - free|² + Σ stiff · missing²`. `guess`: where to begin looking. The
-/// sums are of whole numbers, so the order of the planes does not matter.
-pub(crate) fn balance(free: Fine3, guess: Fine3, planes: &[Plane]) -> Fine3 {
+/// planes must come in an order that does not depend on storage.
+pub(crate) fn balance(free: [f64; 3], guess: [f64; 3], planes: &[Plane]) -> [f64; 3] {
     let mut x = guess;
     for _ in 0..ROUNDS {
         // Gradient and (symmetric) matrix of second derivatives, halved.
-        let mut g = sub(x, free).map(i128::from);
-        let one = 1i128 << MATRIX_BITS;
-        let mut h = [one, one, one, 0, 0, 0];
+        let mut g = [x[0] - free[0], x[1] - free[1], x[2] - free[2]];
+        let mut h = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0];
         for p in planes {
             let missing = p.missing(x);
-            if missing > 0 {
-                let push = (i128::from(p.stiff) * i128::from(missing)) >> STIFF_BITS;
-                let n = p.normal;
+            if missing > 0.0 {
+                let n = p.normal.map(f64::from);
                 for k in 0..3 {
-                    g[k] -= (push * i128::from(n[k])) >> UNIT_BITS;
+                    g[k] -= p.stiff * missing * n[k];
+                    h[k] += p.stiff * n[k] * n[k];
                 }
-                let stiff = i128::from(p.stiff);
-                let by = |a: usize, b: usize| (stiff * i128::from(n[a] * n[b])) >> (STIFF_BITS + 2 * UNIT_BITS - MATRIX_BITS);
-                for (term, (a, b)) in h.iter_mut().zip([(0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (2, 0)]) {
-                    *term += by(a, b);
-                }
+                h[3] += p.stiff * n[0] * n[1];
+                h[4] += p.stiff * n[1] * n[2];
+                h[5] += p.stiff * n[2] * n[0];
             }
         }
         let step = solve_symmetric(h, g).map(|v| -v);
-        if step.iter().all(|c| c.abs() < SHORT_STEP) {
+        let length_sq = step[0] * step[0] + step[1] * step[1] + step[2] * step[2];
+        if length_sq < 1e-10 {
             break;
         }
         let t = best_step(free, x, step, planes);
-        x = part_way(x, step, t);
-        if t == 0 {
+        x = [0, 1, 2].map(|k| x[k] + t * step[k]);
+        if t == 0.0 {
             break;
         }
     }
     x
 }
 
-/// `x + t·step`, `t` in 2^30ths.
-#[inline]
-fn part_way(x: Fine3, step: Fine3, t: i64) -> Fine3 {
-    [0, 1, 2].map(|k| x[k] + round_shift_wide(i128::from(step[k]) * i128::from(t), UNIT_BITS))
-}
-
-/// The `t` in `0..=UNIT` for which `x + t·step` is best. The slope along the
+/// The `t` in `0..=1` for which `x + t·step` is best. The slope along the
 /// step grows with `t`, so halving finds about where it changes sign; the next
 /// round does the rest.
-fn best_step(free: Fine3, x: Fine3, step: Fine3, planes: &[Plane]) -> i64 {
-    let slope = |t: i64| {
-        let at = part_way(x, step, t);
-        let mut sum = wide_dot(sub(at, free), step);
+fn best_step(free: [f64; 3], x: [f64; 3], step: [f64; 3], planes: &[Plane]) -> f64 {
+    let slope = |t: f64| {
+        let at = [0, 1, 2].map(|k| x[k] + t * step[k]);
+        let mut sum = (0..3).map(|k| (at[k] - free[k]) * step[k]).sum::<f64>();
         for p in planes {
-            let push = (i128::from(p.stiff) * i128::from(p.missing(at))) >> STIFF_BITS;
-            sum -= push * i128::from(along(p.normal, step));
+            sum -= p.stiff * p.missing(at) * along(p.normal, step);
         }
         sum
     };
-    // The slope at the end is nothing but rounding if the step is right.
-    if slope(UNIT) <= -(slope(0) >> 20) {
-        return UNIT;
+    if slope(1.0) <= -1e-9 * slope(0.0) {
+        return 1.0;
     }
-    let (mut lo, mut hi) = (0, UNIT);
-    for halved in 0..UNIT_BITS {
-        if halved >= 8 && lo > 0 {
+    let (mut lo, mut hi) = (0.0, 1.0);
+    for halved in 0..60 {
+        if halved >= 8 && lo > 0.0 {
             break;
         }
-        let mid = (lo + hi) / 2;
-        if slope(mid) > 0 { hi = mid } else { lo = mid }
+        let mid = 0.5 * (lo + hi);
+        if slope(mid) > 0.0 { hi = mid } else { lo = mid }
     }
     lo
 }
 
-/// `h · v = g` for a symmetric positive matrix (xx, yy, zz, xy, yz, zx) in
-/// [`MATRIX_BITS`]. Always eliminates the largest term left, so no factor is
-/// above one and nothing overflows.
-fn solve_symmetric(h: [i128; 6], g: [i128; 3]) -> Fine3 {
-    /// Fractional bits of the factors.
-    const FACTOR_BITS: u32 = 56;
-    let [xx, yy, zz, xy, yz, zx] = h;
-    let m = [[xx, xy, zx], [xy, yy, yz], [zx, yz, zz]];
-    let largest = |a: usize, b: usize| if m[b][b] > m[a][a] { b } else { a };
-    let i = largest(largest(0, 1), 2);
-    let (mut j, mut k) = ((i + 1) % 3, (i + 2) % 3);
-    let factor = |v: i128, pivot: i128| (v << FACTOR_BITS) / pivot;
-    let times = |factor: i128, v: i128| (factor * v) >> FACTOR_BITS;
-    let (mut lj, mut lk) = (factor(m[i][j], m[i][i]), factor(m[i][k], m[i][i]));
-    let mut djj = m[j][j] - times(lj, m[i][j]);
-    let mut dkk = m[k][k] - times(lk, m[i][k]);
-    let djk = m[j][k] - times(lj, m[i][k]);
-    if dkk > djj {
-        (j, k, lj, lk, djj, dkk) = (k, j, lk, lj, dkk, djj);
-    }
-    let l = factor(djk, djj);
-    let dkk = dkk - times(l, djk);
-    let over = |v: i128, pivot: i128| quotient(v, pivot, MATRIX_BITS);
-    let gj = g[j] - times(lj, g[i]);
-    let gk = g[k] - times(lk, g[i]) - times(l, gj);
-    let vk = over(gk, dkk);
-    let vj = over(gj, djj) - times(l, vk);
-    let vi = over(g[i], m[i][i]) - times(lj, vj) - times(lk, vk);
-    let mut v = [0; 3];
-    (v[i], v[j], v[k]) = (vi as i64, vj as i64, vk as i64);
-    v
+/// `h · v = g` for a symmetric positive matrix (xx, yy, zz, xy, yz, zx).
+fn solve_symmetric(h: [f64; 6], g: [f64; 3]) -> [f64; 3] {
+    let [a, d, f, b, e, c] = h;
+    let (l1, l2) = (b / a, c / a);
+    let d2 = d - l1 * b;
+    let e2 = e - l1 * c;
+    let l3 = e2 / d2;
+    let f3 = f - l2 * c - l3 * e2;
+    let y = [g[0], g[1] - l1 * g[0], 0.0];
+    let z2 = g[2] - l2 * y[0] - l3 * y[1];
+    let z = z2 / f3;
+    let yy = y[1] / d2 - l3 * z;
+    let xx = y[0] / a - l1 * yy - l2 * z;
+    [xx, yy, z]
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::fine::FINE;
     use super::*;
-    use crate::fixed::unit;
 
-    fn plane(toward: Fixed3, bound: i64, stiff: i64) -> Plane {
-        Plane { normal: unit(toward).unwrap(), bound: bound * FINE, stiff: stiff << STIFF_BITS }
+    fn plane(normal: [f32; 3], bound: f64, stiff: f64) -> Plane {
+        Plane { normal, bound, stiff }
     }
 
     #[test]
     fn what_asks_for_nothing_does_not_push() {
-        let planes = [plane([1, 0, 0], -5, 1_000), plane([0, 1, 0], 1, 1_000_000)];
-        let free = [3, 2, 1].map(|c| c * FINE);
-        assert_eq!(balance(free, [0; 3], &planes), free);
+        let planes = [plane([1.0, 0.0, 0.0], -5.0, 1_000.0), plane([0.0, 1.0, 0.0], 1.0, RIGID)];
+        assert_eq!(balance([3.0, 2.0, 1.0], [0.0; 3], &planes), [3.0, 2.0, 1.0]);
     }
 
     /// Between two equally stiff ones it ends in the middle, and it moves
     /// aside if they press at an angle.
     #[test]
     fn pushes_balance() {
-        let x = balance([0; 3], [0; 3], &[plane([1, 0, 0], 300, 1_000), plane([-1, 0, 0], 0, 1_000)]);
-        assert!((x[0] - 150 * FINE).abs() < FINE / 10, "{x:?}");
-        let x = balance([0; 3], [0; 3], &[plane([3, 4, 0], 80, 1_000_000), plane([-3, 4, 0], 80, 1_000_000)]);
-        assert!(x[0].abs() < FINE / 100 && (x[1] - 100 * FINE).abs() < FINE / 100, "{x:?}");
-    }
-
-    /// `stiffness` is the ratio of the two shares, also where the shares
-    /// themselves have few digits left.
-    #[test]
-    fn stiffness_follows_the_shares() {
-        let one = 1i64 << STIFF_BITS;
-        assert_eq!(stiffness(1_000, 1, 0), 1_000 * one);
-        assert_eq!(stiffness(3, 7, 0), 3 * one / 7);
-        assert_eq!((stiffness(5, 1, UNIT), stiffness(5, 1, -UNIT)), (RIGID, 0));
-        // Shares 5/6 and 1/6; half of the rest goes over: 11/12 and 1/12.
-        assert_eq!(stiffness(5, 1, UNIT / 2), 11 * one);
-        assert!((stiffness(5, 1, -UNIT / 2) - 5 * one / 7).abs() <= 1);
-        assert_eq!(stiffness(u32::MAX.into(), 1, 0), RIGID);
+        let x = balance([0.0; 3], [0.0; 3], &[plane([1.0, 0.0, 0.0], 300.0, 1_000.0), plane([-1.0, 0.0, 0.0], 0.0, 1_000.0)]);
+        assert!((x[0] - 150.0).abs() < 0.1, "{x:?}");
+        let x = balance([0.0; 3], [0.0; 3], &[plane([0.6, 0.8, 0.0], 80.0, RIGID), plane([-0.6, 0.8, 0.0], 80.0, RIGID)]);
+        assert!(x[0].abs() < 0.01 && (x[1] - 100.0).abs() < 0.01, "{x:?}");
     }
 
     /// The result is the least of a convex sum: no small step makes it less.
@@ -400,31 +339,29 @@ mod tests {
     fn nothing_near_is_better() {
         let mut next = {
             let mut h = 7u64;
-            move |span: i64| {
+            move |span: f64| {
                 h = h.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-                (h >> 33) as i64 % span - span / 2
+                ((h >> 33) as f64 / (1u64 << 31) as f64 - 0.5) * span
             }
         };
         for case in 0..2_000 {
             let planes: Vec<Plane> = (0..1 + case % 9)
                 .map(|_| {
-                    let toward = [next(20_000), next(20_000), next(20_000) | 1];
-                    let stiff = 10i64.pow((next(6) + 3) as u32) * (1 + (next(8) + 4));
-                    plane(toward, next(2_000), stiff.min(1_000_000))
+                    let v = [next(2.0), next(2.0), next(2.0)];
+                    let len = along([1.0; 3], v.map(|c| c * c)).sqrt().max(1e-3);
+                    plane(v.map(|c| (c / len) as f32), next(2_000.0), 10f64.powf(2.5 + next(5.0)))
                 })
                 .collect();
-            let free = [next(2_000), next(2_000), next(2_000)].map(|c| c * FINE);
-            // In 2^32nds of a square unit, finer than the steps below ask for.
-            let cost = |x: Fine3| {
-                let moved = wide_dot(sub(x, free), sub(x, free)) >> 16;
-                let squares = |p: &Plane| ((i128::from(p.missing(x)).pow(2) >> 16) * i128::from(p.stiff)) >> STIFF_BITS;
-                moved + planes.iter().map(squares).sum::<i128>()
+            let free = [next(2_000.0), next(2_000.0), next(2_000.0)];
+            let cost = |x: [f64; 3]| {
+                let moved: f64 = (0..3).map(|k| (x[k] - free[k]).powi(2)).sum();
+                moved + planes.iter().map(|p| p.stiff * p.missing(x).powi(2)).sum::<f64>()
             };
-            let x = balance(free, [0; 3], &planes);
+            let x = balance(free, [0.0; 3], &planes);
             let again = balance(free, free, &planes);
-            assert!((0..3).all(|k| (x[k] - again[k]).abs() < FINE / 100), "case {case}: {x:?} or {again:?}, by where the search began");
+            assert!((0..3).all(|k| (x[k] - again[k]).abs() < 0.01), "case {case}: {x:?} or {again:?}, by where the search began");
             for a in 0..3 {
-                for by in [-FINE / 2, FINE / 2] {
+                for by in [-0.5, 0.5] {
                     let mut near = x;
                     near[a] += by;
                     assert!(cost(near) >= cost(x), "case {case}: {x:?} is not the best, {near:?} is better");

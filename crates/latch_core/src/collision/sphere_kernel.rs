@@ -2,7 +2,7 @@
 
 use super::fallback_normal::fallback_normal;
 use super::sweep_toi::first_touch;
-use crate::fixed::{add, along, dot, length_and_unit, part, ratio, scale, sub, unit, Fixed3, UNIT};
+use super::vec3::{add, dot, scale, sub};
 
 /// The grain being solved, as offsets from its stored start position:
 /// `shift` moves its start out of overlaps it began the tick with (this
@@ -10,22 +10,22 @@ use crate::fixed::{add, along, dot, length_and_unit, part, ratio, scale, sub, un
 /// shifted start (this becomes its velocity).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Mover {
-    pub shift: Fixed3,
-    pub off: Fixed3,
+    pub shift: [f32; 3],
+    pub off: [f32; 3],
     /// Some swept contact was active.
     pub touched: bool,
-    /// Largest correction a contact applied this sweep.
-    pub worst_push: i64,
+    /// Largest correction a contact applied this sweep, in units.
+    pub worst_push: f32,
 }
 
 /// A neighbour as the mover sees it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Neighbour {
     /// Mover's stored start minus the neighbour's stored start.
-    pub rel_start: Fixed3,
+    pub rel_start: [f32; 3],
     /// Neighbour's start shift and displacement.
-    pub shift: Fixed3,
-    pub off: Fixed3,
+    pub shift: [f32; 3],
+    pub off: [f32; 3],
     /// The neighbour's motion this tick is settled (asleep: it stays, or
     /// moves with its locked cluster): the mover takes the whole correction
     /// instead of half.
@@ -41,18 +41,18 @@ pub(crate) struct Neighbour {
     pub rows: (u32, u32),
 }
 
-/// Contact constants: lengths in 1/256 of a unit, shares and `up` in 2^30ths.
+/// Contact constants.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ContactModel {
     /// Centre distance at touch (sum of radii).
-    pub reach: i64,
+    pub reach: f32,
     /// Share of the tangential relative displacement removed per contact and tick.
-    pub friction: i64,
+    pub friction: f32,
     /// Unit vector against gravity (zero without gravity).
-    pub up: Fixed3,
+    pub up: [f32; 3],
     /// Squared relative displacement below which a contact counts as
     /// resting, so shock propagation applies.
-    pub resting_sq: i64,
+    pub resting_sq: f32,
 }
 
 impl ContactModel {
@@ -69,50 +69,43 @@ impl ContactModel {
     /// height rule, so each grain ends on the final position of what it
     /// rests on.
     #[inline]
-    fn share(&self, nb: &Neighbour, n: Fixed3, q: Fixed3, shock: bool) -> i64 {
+    fn share(&self, nb: &Neighbour, n: [f32; 3], q: [f32; 3], shock: bool) -> f32 {
         if nb.fixed {
-            return UNIT;
+            return 1.0;
         }
         if !shock && dot(q, q) > self.resting_sq {
             return match (nb.halo, nb.faster) {
-                (false, _) => UNIT / 2,
-                (true, true) => 0,
-                (true, false) => UNIT,
+                (false, _) => 0.5,
+                (true, true) => 0.0,
+                (true, false) => 1.0,
             };
         }
-        UNIT / 2 + along(n, self.up).clamp(-UNIT / 2, UNIT / 2)
+        let height = dot(n, self.up);
+        0.5 + 0.5 * (2.0 * height).clamp(-1.0, 1.0)
     }
 }
 
 impl Neighbour {
     #[inline]
-    fn unit(&self, v: Fixed3) -> Fixed3 {
-        unit(v).unwrap_or_else(|| self.fallback())
-    }
-
-    /// Length and unit vector of `v`.
-    #[inline]
-    fn length_and_unit(&self, v: Fixed3) -> (i64, Fixed3) {
-        length_and_unit(v).unwrap_or_else(|| (0, self.fallback()))
-    }
-
-    fn fallback(&self) -> Fixed3 {
-        fallback_normal(u64::from(self.rows.0), u64::from(self.rows.1))
+    fn unit(&self, v: [f32; 3]) -> [f32; 3] {
+        let len = dot(v, v).sqrt();
+        if len > 1e-3 { scale(v, 1.0 / len) } else { fallback_normal(u64::from(self.rows.0), u64::from(self.rows.1)) }
     }
 }
 
 /// Move the mover's start out of an overlap with the neighbour's start
 /// (its share of it). Returns the overlap seen.
 #[inline]
-pub(crate) fn separate_starts(mover: &mut Mover, nb: &Neighbour, model: &ContactModel) -> i64 {
+pub(crate) fn separate_starts(mover: &mut Mover, nb: &Neighbour, model: &ContactModel) -> f32 {
     let s = add(nb.rel_start, sub(mover.shift, nb.shift));
-    if dot(s, s) >= model.reach * model.reach {
-        return 0;
+    let dist_sq = dot(s, s);
+    if dist_sq >= model.reach * model.reach {
+        return 0.0;
     }
-    let (apart, n) = nb.length_and_unit(s);
-    let overlap = model.reach - apart;
+    let overlap = model.reach - dist_sq.sqrt();
+    let n = nb.unit(s);
     let q = sub(mover.off, nb.off);
-    mover.shift = add(mover.shift, scale(n, part(overlap, model.share(nb, n, q, true))));
+    mover.shift = add(mover.shift, scale(n, overlap * model.share(nb, n, q, true)));
     overlap
 }
 
@@ -123,7 +116,7 @@ pub(crate) fn separate_starts(mover: &mut Mover, nb: &Neighbour, model: &Contact
 /// A sleeping neighbour's path is known, not guessed. Two grains in flight
 /// that move nearly alike keep doing so: the mover may follow the neighbour.
 #[inline]
-fn guessed_end(nb: &Neighbour, s: Fixed3, mover_off: Fixed3, model: &ContactModel) -> Fixed3 {
+fn guessed_end(nb: &Neighbour, s: [f32; 3], mover_off: [f32; 3], model: &ContactModel) -> [f32; 3] {
     if !nb.halo || nb.fixed || dot(nb.off, nb.off) <= model.resting_sq {
         return nb.off;
     }
@@ -136,7 +129,8 @@ fn guessed_end(nb: &Neighbour, s: Fixed3, mover_off: Fixed3, model: &ContactMode
     // Mover's end relative to the neighbour's start, projected on its path.
     let end = add(s, mover_off);
     let len_sq = dot(nb.off, nb.off);
-    scale(nb.off, ratio(dot(end, nb.off), len_sq))
+    let t = (dot(end, nb.off) / len_sq).clamp(0.0, 1.0);
+    scale(nb.off, t)
 }
 
 /// Find when the two paths (from the shifted starts) first touch this tick;
@@ -148,32 +142,28 @@ fn guessed_end(nb: &Neighbour, s: Fixed3, mover_off: Fixed3, model: &ContactMode
 /// friction damps the tangential relative displacement. Returns the
 /// correction applied (0 if none).
 #[inline]
-pub(crate) fn respond(mover: &mut Mover, nb: &Neighbour, model: &ContactModel, last: bool) -> i64 {
+pub(crate) fn respond(mover: &mut Mover, nb: &Neighbour, model: &ContactModel, last: bool) -> f32 {
     let s = add(nb.rel_start, sub(mover.shift, nb.shift));
     let nb_off = guessed_end(nb, s, mover.off, model);
     let q = sub(mover.off, nb_off);
-    let Some((t, at)) = first_touch(s, q, model.reach) else {
-        return 0;
+    let Some((_, at)) = first_touch(s, q, model.reach) else {
+        return 0.0;
     };
     mover.touched = true;
+    let n = nb.unit(at);
+    let share = model.share(nb, n, q, last);
     // Pairs still overlapping at the (shifted) start may not get closer;
     // removing that overlap is the start shift's job, so it adds no velocity.
-    let (target, n) = if t == 0 {
-        let (apart, n) = nb.length_and_unit(s);
-        (model.reach.min(apart), n)
-    } else {
-        (model.reach, nb.unit(at))
-    };
-    let share = model.share(nb, n, q, last);
-    if share == 0 {
-        return 0;
+    let target = model.reach.min(dot(s, s).sqrt());
+    if share == 0.0 {
+        return 0.0;
     }
-    let push = part((target - along(add(s, q), n)).max(0), share);
+    let push = (target - dot(add(s, q), n)).max(0.0) * share;
     mover.off = add(mover.off, scale(n, push));
     if last {
         let rel = sub(mover.off, nb_off);
-        let tangent = sub(rel, scale(n, along(rel, n)));
-        mover.off = sub(mover.off, scale(tangent, part(model.friction, share)));
+        let tangent = sub(rel, scale(n, dot(rel, n)));
+        mover.off = sub(mover.off, scale(tangent, model.friction * share));
     }
     mover.worst_push = mover.worst_push.max(push);
     push

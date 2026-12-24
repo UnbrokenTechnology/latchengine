@@ -98,20 +98,25 @@ impl Player {
         Ok(())
     }
 
-    /// One sample of the devices, for the tick the server runs next and for
-    /// those it ran since the last sample. The late ones go through its
-    /// rollback; those too old for that are not worth sending.
+    /// A sample of the devices for the tick the server runs next. Ticks it
+    /// ran since the last sample (the window hung) get only what was held
+    /// then and still is. A key that is new, or was tapped, counts for the
+    /// newest tick alone. The late goals go through the server's rollback;
+    /// those too old for that are not worth sending.
     fn send_inputs(&mut self, next: u64) {
         let from = self.next_input.unwrap_or(next);
         if from > next || !self.connected {
             return;
         }
-        let goals = self.devices.sample(self.scene.camera.heading());
+        let yaw = self.scene.camera.heading();
+        // What was held is known only until the next sample is taken.
+        let held = self.devices.held(yaw);
+        let goals = self.devices.sample(yaw);
         for tick in from.max(next.saturating_sub(ROLLBACK_TICKS))..=next {
             let packet = InputPacket {
                 tick,
                 shown: self.view.tick().unwrap_or(0),
-                goals: goals.clone(),
+                goals: if tick < next { &held } else { &goals }.clone(),
             };
             if self.link.send(packet).is_err() {
                 // States that came before the end are still to be received.

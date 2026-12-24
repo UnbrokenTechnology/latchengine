@@ -5,12 +5,14 @@ mod common;
 use common::grains::*;
 use latch_core::ecs::EntityBuilder;
 use latch_core::feedback::Score;
-use latch_core::scheduler::{SimError, Simulation};
-use latch_core::{Game, Key, LevelBox, Position};
+use latch_core::collision::SphereBody;
+use latch_core::ecs::query::{Bvh, Ray, SpatialGrid};
+use latch_core::scheduler::{Schedule, SimError, Simulation, System};
+use latch_core::{Game, Key, LevelBox, Position, Velocity};
 use latch_net::authority::AuthorityMap;
 use latch_net::cell::{CellGrid, CELL_METRES};
 use latch_net::exchange::BorderExchange;
-use latch_net::in_process::peers;
+use latch_net::in_process::{peers, PeerSide};
 use latch_net::placed::Placed;
 use latch_net::territory::Territory;
 use latch_net::{CellId, NodeId};
@@ -80,6 +82,57 @@ fn servers_that_are_not_one_world_are_refused() {
     one.spawn(Key(1), grain([0; 3], moving(0))).unwrap();
     let [(_, a), _] = both([one, game(1)], [stranger.clone(), stranger], 3);
     assert!(text(&a).contains("not one of the servers"), "{}", text(&a));
+}
+
+/// One server with an exchange whose margin is 1,000, and a body of radius
+/// 100 that asks its views what is near and what a ray hits.
+fn look(radius: i32, ray: Position) {
+    let ask = System::new("ask")
+        .reads::<Position>()
+        .writes::<Velocity>()
+        .queries::<Position, SpatialGrid>()
+        .queries::<Position, Bvh>()
+        .each(move |chunk| {
+            for &at in chunk.read::<Position>()? {
+                let grid = chunk.query::<Position, SpatialGrid>()?;
+                grid.for_each_near(at, radius, |_| {});
+                let bvh = chunk.query::<Position, Bvh>()?;
+                bvh.first_hit(&Ray::between(at, ray));
+            }
+            Ok(())
+        });
+    let schedule = Schedule::build(vec![ask]).unwrap();
+    let mut game = Game::from_simulation(Simulation::new(schedule, 0));
+    let body = EntityBuilder::new()
+        .with(Position::default())
+        .with(Velocity::default())
+        .with(SphereBody { diameter: 200, mass: 1 });
+    game.spawn(Key(1), body).unwrap();
+    let land = Territory::new(AuthorityMap::new(|_| NodeId(0)), 1_000);
+    let nobody: [(NodeId, PeerSide); 0] = [];
+    game.join(BorderExchange::new(NodeId(0), land, nobody));
+    game.step().unwrap();
+}
+
+#[test]
+fn a_query_as_far_as_the_margin_is_answered() {
+    // Servers divide the world along x and z: any height is fine.
+    look(1_000, Position { x: 900, y: 50_000, z: -900 });
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "looks 1001 units far, but the border margin is Some(1000)")]
+fn a_search_beyond_the_margin_panics_in_debug_builds() {
+    look(1_001, Position::default());
+}
+
+/// 901 and the radius of the widest body.
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "looks 1001 units far, but the border margin is Some(1000)")]
+fn a_ray_beyond_the_margin_panics_in_debug_builds() {
+    look(0, Position { x: 0, y: 0, z: 901 });
 }
 
 #[test]
@@ -180,4 +233,131 @@ fn a_floor_reaches_as_far_as_its_edges() {
     // Turned by 90 degrees its long side lies along z.
     let turned = floor.rotated([0., 90., 0.]).unwrap().place();
     assert!(turned.reach[1] >= 20 * 100_000);
+}
+
+/// Two servers; `act(server, tick, game)` runs before each step.
+fn in_step(
+    act: impl Fn(u64, u64, &mut Game) + Sync,
+    sample: impl Fn(u64, &Simulation, &mut latch_core::scheduler::TickInputs) + Sync,
+) -> Result<u64, SimError> {
+    let (a, b) = peers();
+    let run = |me: u64, link| {
+        let mut game = game(1);
+        if me == 0 {
+            // Server 0's body can reach the one on the border without crossing.
+            game.spawn(Key(1), grain([-9_000, 0, 0], moving(0)))
+                .unwrap();
+            game.spawn(Key(2), grain([0, 0, 0], moving(0))).unwrap();
+        }
+        let link = [(NodeId(1 - me), link)];
+        let exchange = BorderExchange::new(NodeId(me), two_cells(1_000_000), link);
+        game.join(exchange.with_patience(PATIENCE));
+        for now in 0..60 {
+            act(me, now, &mut game);
+            game.step_with(|sim, inputs| sample(me, sim, inputs))?;
+        }
+        Ok::<u64, SimError>(game.simulation().state_hash())
+    };
+    std::thread::scope(|scope| {
+        let (a, b) = (scope.spawn(|| run(0, a)), scope.spawn(|| run(1, b)));
+        let (a, b) = (a.join().unwrap(), b.join().unwrap());
+        Ok(u64::wrapping_add(a?, b?))
+    })
+}
+
+#[test]
+fn an_input_late_after_the_servers_agreed_waits_for_the_next_tick() {
+    let give = |between: bool| {
+        in_step(
+            move |me, now, game| {
+                if between {
+                    game.agree().unwrap();
+                }
+                if me == 1 && now == 20 {
+                    game.input_at(12, Key(1), moving(300)).unwrap();
+                }
+            },
+            |_, _, _| {},
+        )
+    };
+    assert_eq!(give(true).unwrap(), give(false).unwrap());
+}
+
+/// The servers sample for the bodies they own. One that also samples for a
+/// body of the other server must not see it differently than its owner does.
+#[test]
+fn a_sample_for_an_entity_of_another_server_does_not_count() {
+    let run = |foreign: bool| {
+        in_step(
+            |_, _, _| {},
+            move |me, sim, inputs| {
+                if me == 0 && sim.tick_number() == 0 {
+                    inputs.set(Key(1), moving(300));
+                }
+                if foreign && me == 1 && !sim.contains(Key(1)) {
+                    inputs.set(Key(1), moving(-300));
+                }
+            },
+        )
+        .unwrap()
+    };
+    let touched = in_step(|_, _, _| {}, |_, _, _| {}).unwrap();
+    assert_ne!(run(false), touched, "the body moves");
+    assert_eq!(run(true), run(false));
+}
+
+/// Of two values for the same component and tick, the owner's counts.
+#[test]
+fn an_owner_overrules_what_another_server_gives() {
+    for (key, owner) in [(Key(1), 0), (Key(2), 1)] {
+        for late in [0, 6] {
+            let run = |both: bool| {
+                in_step(
+                    move |me, now, game| {
+                        if now == 5 + late && (both || me == owner) {
+                            let value = moving(if me == 0 { 100 } else { 200 });
+                            game.input_at(5, key, value).unwrap();
+                        }
+                    },
+                    |_, _, _| {},
+                )
+                .unwrap()
+            };
+            assert_eq!(run(true), run(false), "{key:?}, {late} late");
+        }
+    }
+}
+
+/// If neither owns the entity, the larger number counts.
+#[test]
+fn of_two_servers_that_do_not_own_an_entity_the_larger_number_counts() {
+    let nodes = [NodeId(0), NodeId(1), NodeId(2)];
+    let run = |both: bool| {
+        std::thread::scope(|scope| {
+            let ends = latch_net::in_process::mesh(&nodes).into_iter().enumerate();
+            let servers: Vec<_> = ends
+                .map(|(me, links)| {
+                    scope.spawn(move || {
+                        let mut game = game(1);
+                        if me == 0 {
+                            let body = grain([-90_000, 0, 0], moving(0));
+                            game.spawn(Key(1), body).unwrap();
+                        }
+                        let node = NodeId(me as u64);
+                        game.join(BorderExchange::new(node, two_cells(10), links));
+                        for now in 0..20 {
+                            if now == 5 && (me == 2 || both && me == 1) {
+                                game.input(Key(1), moving(100 * me as i16));
+                            }
+                            game.step().unwrap();
+                        }
+                        game.simulation().state_hash()
+                    })
+                })
+                .collect();
+            let hashes = servers.into_iter().map(|s| s.join().unwrap());
+            hashes.fold(0, u64::wrapping_add)
+        })
+    };
+    assert_eq!(run(true), run(false));
 }

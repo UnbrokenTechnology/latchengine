@@ -13,7 +13,7 @@ use latch_core::{
 };
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
@@ -45,10 +45,12 @@ pub trait Source<T: Intent>: Send + Sync + 'static {
     /// which may differ from the first time.
     fn live(&self) -> bool;
 
-    /// The earliest tick this source now answers differently for than when
-    /// it was last asked (a packet that came late). Asking clears it.
-    fn revised(&self) -> Option<u64> {
-        None
+    /// Every tick this source now answers differently for than when it was
+    /// last asked (packets that came late). Asking clears them. All of them,
+    /// not only the earliest: that one may be too old to run again while the
+    /// others still count.
+    fn revised(&self) -> BTreeSet<u64> {
+        BTreeSet::new()
     }
 }
 
@@ -129,8 +131,8 @@ impl WireIntent for Locomotion {
 pub struct Remote<T>(Arc<Mutex<Received<T>>>);
 struct Received<T> {
     goals: BTreeMap<u64, T>,
-    /// The earliest tick that changed since `Source::revised` was asked.
-    revised: Option<u64>,
+    /// The ticks that changed since `Source::revised` was asked.
+    revised: BTreeSet<u64>,
     /// The highest tick asked for: older than the window before it is dropped.
     asked: u64,
 }
@@ -138,7 +140,7 @@ impl<T> Default for Remote<T> {
     fn default() -> Self {
         Self(Arc::new(Mutex::new(Received {
             goals: BTreeMap::new(),
-            revised: None,
+            revised: BTreeSet::new(),
             asked: 0,
         })))
     }
@@ -158,13 +160,13 @@ impl<T: Intent> Remote<T> {
     /// an idle goal that comes late changes nothing.)
     pub fn receive_goal(&self, tick: u64, goal: T) -> bool {
         let mut received = lock(&self.0);
-        if tick + ROLLBACK_TICKS < received.asked {
+        if tick.saturating_add(ROLLBACK_TICKS) < received.asked {
             return false; // too old to be run again: nothing would read it
         }
         let old = received.goals.insert(tick, goal).unwrap_or_default();
         let changed = !same_bytes(&old, &goal);
         if changed {
-            received.revised = Some(received.revised.map_or(tick, |t| t.min(tick)));
+            received.revised.insert(tick);
         }
         changed
     }
@@ -201,8 +203,8 @@ impl<T: Intent> Source<T> for Remote<T> {
     fn live(&self) -> bool {
         false
     }
-    fn revised(&self) -> Option<u64> {
-        lock(&self.0).revised.take()
+    fn revised(&self) -> BTreeSet<u64> {
+        std::mem::take(&mut lock(&self.0).revised)
     }
 }
 
@@ -260,7 +262,7 @@ trait Route: std::any::Any + Send + Sync {
     fn reconcile(&mut self, key: Key, state: &Simulation, changed_world: bool) -> bool;
     fn sample(&mut self, key: Key, state: &Simulation, inputs: &mut TickInputs, again: bool);
     fn finish(&mut self, key: Key, tick: u64, state: &Simulation) -> bool;
-    fn revised(&self) -> Option<u64>;
+    fn revised(&self) -> BTreeSet<u64>;
     fn take_touched(&mut self) -> bool;
 }
 impl<T: Intent> Route for Slot<T> {
@@ -355,8 +357,10 @@ impl<T: Intent> Route for Slot<T> {
         }
         alive
     }
-    fn revised(&self) -> Option<u64> {
-        self.current.as_ref().and_then(|source| source.revised())
+    fn revised(&self) -> BTreeSet<u64> {
+        self.current
+            .as_ref()
+            .map_or_else(BTreeSet::new, |source| source.revised())
     }
     fn take_touched(&mut self) -> bool {
         std::mem::take(&mut self.touched)
@@ -495,10 +499,9 @@ impl Sources {
     /// the game is about to run past ticks again, take the slots back to
     /// the first of them.
     fn prepare(&mut self, game: &mut Game) -> Result<(), SimError> {
-        let revised = self.routes.values().filter_map(|slot| slot.revised()).min();
-        if let Some(tick) = revised {
-            // An error says the tick has left the window: that packet is
-            // refused, and `Game::rollbacks` counts it.
+        for tick in self.routes.values().flat_map(|slot| slot.revised()) {
+            // An error says the tick has left the window: that packet alone
+            // is refused, and `Game::rollbacks` counts it.
             let _ = game.rerun_from(tick);
         }
         // Other servers may have to go back further.

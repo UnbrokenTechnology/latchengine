@@ -1,0 +1,38 @@
+[package]
+name = "benchmark_harness"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+bench = false
+
+[dependencies]
+benchmark = { workspace = true }
+latch_core = { workspace = true }
+rayon = { workspace = true }
+
+[dev-dependencies]
+criterion = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_WindowsProgramming"] }
+
+[[bench]]
+name = "criterion"
+harness = false
+test = false
+
+[[bench]]
+name = "counters"
+harness = false
+test = false
+
+[lints.rust]
+# `inventory` checks for this system in code that lands in this crate.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("qnx"))'] }

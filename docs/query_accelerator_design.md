@@ -41,7 +41,7 @@ A game can write its own view with the `QueryView<T>` trait.
 **State.** Views are scratch: not in snapshots, hashes or history. After a rollback they are built again.
 
 **Limits.**
-- With several servers, the border margin must cover the query radius, or the ray length, plus the largest body ([border-exchange.md](border-exchange.md#the-margin)). This is not checked.
+- With several servers, the border margin must cover the query radius, or the ray length, plus the largest body ([border-exchange.md](border-exchange.md#the-margin)). In debug builds the grid and the BVH panic if asked to look farther, counting the largest body this server holds. The index is not checked: it lists only what is within the margin. Checking it before the first tick is planned ([#112](https://github.com/UnbrokenTechnology/latchengine/issues/112)). To follow one known entity at any distance, see [globally visible entities](border-exchange.md#planned-globally-visible-entities).
 - A grid search whose radius covers more than about two cells per entity scans everything instead, and allocates.
 - A ray has 2^30 steps between its ends; a hit is the first step inside a shape. An odd diameter counts 5 micrometres short in radius.
 

@@ -570,14 +570,6 @@ impl ComponentColumn {
         Ok(PagedSlicesMut::new(pages, self.rows_per_page))
     }
 
-    pub fn column_slice_read<T>(&self) -> Result<&[T], ColumnError> {
-        self.slice_read_typed::<T>(0..self.len)
-    }
-
-    pub fn column_slice_write<T>(&mut self) -> Result<&mut [T], ColumnError> {
-        self.slice_write_typed::<T>(0..self.len)
-    }
-
     pub fn swap_buffers(&mut self) {
         self.revision.take();
         std::mem::swap(&mut self.cur_pages, &mut self.nxt_pages);
@@ -981,18 +973,6 @@ impl ArchetypeStorage {
         Ok(&self.columns[idx])
     }
 
-    pub fn column_slice<T: Component>(&self) -> Result<&[T], StorageError> {
-        let component_id = <T as Component>::id();
-        let column = self.column(component_id)?;
-        column.column_slice_read::<T>().map_err(StorageError::from)
-    }
-
-    pub fn column_slice_mut<T: Component>(&mut self) -> Result<&mut [T], StorageError> {
-        let component_id = <T as Component>::id();
-        let column = self.column_mut(component_id)?;
-        column.column_slice_write::<T>().map_err(StorageError::from)
-    }
-
     pub fn alloc_row(&mut self, entity_id: EntityId) -> Result<usize, StorageError> {
         let gidx = self.entity_ids.alloc_one();
         for column in &mut self.columns {
@@ -1174,7 +1154,7 @@ impl ArchetypeStorage {
             );
         }
         column
-            .column_slice_read::<T>()
+            .slice_read_typed::<T>(0..column.len)
             .unwrap_or_else(|err| panic!("failed to borrow column for read: {err}"))
     }
 
@@ -1190,8 +1170,9 @@ impl ArchetypeStorage {
                 column.page_count()
             );
         }
+        let rows = 0..column.len;
         column
-            .column_slice_write::<T>()
+            .slice_write_typed::<T>(rows)
             .unwrap_or_else(|err| panic!("failed to borrow column for write: {err}"))
     }
 }

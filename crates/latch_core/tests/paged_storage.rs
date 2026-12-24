@@ -325,20 +325,24 @@ fn ranges_that_cross_a_page_are_refused_not_misread() {
 }
 
 #[test]
-#[ignore = "bug #87: World::column returns None for any archetype with more than one page"]
-fn whole_column_helper_works_or_fails_loudly_on_a_multi_page_archetype() {
-    // #8 "Done when": whole-archetype slice helpers are removed or work
-    // across pages. `World::column` returns `Option`, and a multi-page
-    // archetype comes back as `None`, the same answer as "no such archetype".
+fn a_whole_column_is_read_page_by_page_and_never_as_one_slice() {
+    // #87: a whole column of several pages is read through its pages; asking
+    // for it as one slice is an error, not "no such archetype".
     let mut world = World::with_page_budget(tiny_pages());
     let e = world.spawn(tag_only(0)).unwrap();
     for v in 1..10 {
         world.spawn(tag_only(v)).unwrap();
     }
     let archetype = archetype_of(&world, e);
-    assert!(world.storage(archetype).is_some());
-    let column = world.column::<Tag>(archetype);
-    assert_eq!(column.map(|c| c.len()), Some(10));
+    let column = world.storage(archetype).unwrap().column(Tag::id()).unwrap();
+    let pages = column.pages_read_typed::<Tag>().unwrap();
+    assert!(pages.pages().len() > 1);
+    let values: Vec<u64> = pages.pages().iter().flat_map(|p| p.iter().map(|t| t.value)).collect();
+    assert_eq!(values, (0..10).collect::<Vec<_>>());
+    assert!(matches!(
+        column.slice_read_typed::<Tag>(0..10),
+        Err(ColumnError::RangeCrossesPage { .. })
+    ));
 }
 
 #[test]

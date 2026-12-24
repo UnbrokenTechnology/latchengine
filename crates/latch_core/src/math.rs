@@ -1,11 +1,10 @@
 //! Maths that gives the same bits on every CPU and operating system.
 //!
-//! A step uses whole numbers only. Metres and degrees are converted when
-//! something is created, with what IEEE 754 defines exactly: `+ - * /`,
-//! `sqrt`, rounding, comparing and converting. `sin`, `exp`, `powi` and the
-//! like come from the platform's library and differ in the last bit between
-//! systems (`tests/same_bits_guard.rs` refuses them; the recordings in
-//! `latch_net/tests/golden` are the proof).
+//! Simulation code may use integers, and of floating point only what IEEE 754
+//! defines exactly: `+ - * /`, `sqrt`, rounding, comparing and converting.
+//! `sin`, `exp`, `powi` and the like come from the platform's library and
+//! differ in the last bit between systems (`tests/same_bits_guard.rs` refuses
+//! them; the recordings in `latch_net/tests/golden` are the proof).
 
 pub use glam::*;
 
@@ -14,8 +13,7 @@ use crate::scheduler::mix;
 /// Pseudo-random numbers (SplitMix64) in whole numbers only.
 ///
 /// In a system, take one per entity and tick from
-/// [`TickInfo::rng`](crate::scheduler::TickInfo::rng) and drop it with the
-/// tick. One kept across ticks, or shared by entities, would depend on what
+/// [`Rolls::of`](crate::scheduler::Rolls::of) and drop it with the tick. One kept across ticks, or shared by entities, would depend on what
 /// ran before.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Rng {

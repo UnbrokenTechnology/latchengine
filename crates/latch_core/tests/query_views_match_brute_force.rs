@@ -281,3 +281,19 @@ fn distance(center: [f64; 3], size: [f64; 3], angles: [f64; 3], p: [f64; 3]) -> 
         .sum::<f64>()
         .sqrt()
 }
+
+#[test]
+fn a_ray_aimed_at_an_entity_without_a_size_passes_through() {
+    let at = |x| Position { x, y: 0, z: 0 };
+    let mut world = World::new();
+    for (key, x) in [(1, 0), (2, 100_000)] {
+        world
+            .spawn(EntityBuilder::new().with(Key(key)).with(at(x)))
+            .unwrap();
+    }
+    let bvh: Bvh = build::<Position, _>(Bvh::default(), &world);
+    // From the one to the other, and through both.
+    for (from, to) in [(0, 100_000), (-5, 200_000)] {
+        assert_eq!(bvh.first_hit(&Ray::between(at(from), at(to))), None);
+    }
+}

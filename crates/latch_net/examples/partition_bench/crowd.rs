@@ -1,8 +1,7 @@
 //! The crowd: bodies spread out, meet in one place, stay and go home again.
 //! Whole numbers only; a body's next place depends on seed, tick and key.
 
-use latch_core::scheduler::TickInfo;
-use latch_core::Key;
+use latch_core::math::Rng;
 use latch_net::cell::CELL_METRES;
 
 pub const METRE: i32 = 100_000;
@@ -41,9 +40,14 @@ pub struct Plan {
     pub leave: u64,
 }
 
+/// One random number for a combination of numbers, the same everywhere.
+pub fn hash(numbers: &[u64]) -> u64 {
+    let next = |hash: u64, &n: &u64| Rng::new(hash ^ n).next_u64();
+    numbers.iter().fold(0, next)
+}
+
 fn draw(seed: u64, key: u64, epoch: u64, salt: u64, below: u64) -> i32 {
-    let info = TickInfo { tick: epoch, seed };
-    ((info.random(Key(key), salt) >> 16) % below) as i32
+    ((hash(&[seed, epoch, salt, key]) >> 16) % below) as i32
 }
 
 /// `count` bodies at home, four fifths of which will join the crowd. The

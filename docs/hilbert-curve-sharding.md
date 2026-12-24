@@ -109,34 +109,50 @@ What could stay as it is: fixed tick, rollback, the snapshot → transfer → re
 
 ## Measured: ranges against a hash ring
 
-`cargo run --release -p latch_net --example partition_bench -- run` (Dec 2026, [#27](https://github.com/UnbrokenTechnology/latchengine/issues/27)). A world of 3 x 3 km; four fifths of its bodies walk to one place (10 to 12.5 m/s), stand there one to the square metre for 48 s, and go home. Hand-overs and copies are counted, not estimated: `check` runs the same crowd through the real `BorderExchange`; every tick compared agrees.
+`cargo run --release -p latch_net --example partition_bench -- run` ([#27](https://github.com/UnbrokenTechnology/latchengine/issues/27)). A world of 3 x 3 km; four fifths of its bodies walk to one place (10 to 12.5 m/s), stand there one to the square meter for 48 s, and go home. Hand-overs and copies are counted, not estimated: `check` runs the same crowd through the real `BorderExchange`; every tick compared agrees.
 
-**Models, not engine code:** the ring (128 points per server), the ring that sheds (a server above 125% of the mean passes cells to the next one with room), the two Hilbert rules, and the crowd, whose bodies do not collide. Neighbours: two adjacent servers compare loads, as described above. Totals: each border also knows the load of the whole curve; cells still move between adjacent servers only. At most 5% of the mean load, or one cell, crosses a border per tick.
+**Models, not engine code:** the ring (128 points per server), the ring that sheds (a server above 125% of the mean passes cells to the next one with room), the two Hilbert rules, and the crowd, whose bodies do not collide. Neighbors: two adjacent servers compare loads, as described above. Totals: each border also knows the load of the whole curve; cells still move between adjacent servers only. At most 5% of the mean load, or one cell, crosses a border per tick.
 
-One million bodies, margin 12.2 m (bodies of 0.8 m and equal mass), medians of three seeds. "Stay" is while the crowd stands. Late start: nothing moves while the crowd gathers, then ticks until the heaviest server is at most 1.25 times the mean.
+The margin is 12.2 m (bodies of 0.8 m and equal mass). All numbers are medians of three seeds. "Stay" is while the crowd stands. Heaviest is the server with the most to do, against the mean number of bodies a server owns: by the bodies it owns, and with the copies it holds. Late start: nothing moves while the crowd gathers, then ticks until the heaviest server owns at most 1.25 times the mean.
 
-| Servers | Cells | Rule | Copies per tick, whole run | Copies per tick, stay | Heaviest / mean, stay | Late start: ticks |
-|---|---|---|---|---|---|---|
-| 16 | 192 m | ring | 242,000 | 243,000 | 2.80 | never |
-| | | ring that sheds | 250,000 | 261,000 | 1.25 | 8 |
-| | | Hilbert, neighbours | 104,000 | 163,000 | 1.46 | never |
-| | | Hilbert, totals | 102,000 | 166,000 | 1.32 | never |
-| 16 | 48 m | ring | 1,146,000 | 1,152,000 | 1.39 | never |
-| | | ring that sheds | 1,144,000 | 1,147,000 | 1.24 | 0 |
-| | | Hilbert, neighbours | 120,000 | 205,000 | 1.06 | 163 |
-| | | Hilbert, totals | 118,000 | 202,000 | 1.02 | 99 |
-| 64 | 48 m | ring | 1,236,000 | 1,242,000 | 2.01 | never |
-| | | ring that sheds | 1,236,000 | 1,244,000 | 1.25 | 119 |
-| | | Hilbert, neighbours | 249,000 | 403,000 | 1.59 | never |
-| | | Hilbert, totals | 248,000 | 411,000 | 1.13 | 139 |
+### A huge crowd: one million bodies, crowd 1 km wide
 
-- With cells of the same size the ranges copied less than the ring that sheds in every run: 10,000, 100,000 and a million bodies, 4, 16 and 64 servers, cells of 192, 48 and 24 m. Against the plain ring one seed at 100,000 bodies and 192 m cells went the other way while the crowd stood (up to 8% more).
-- Small cells balance better. They cost the ring almost five times the copies here and the ranges about a fifth more.
-- A cell cannot be split. Where one cell of the crowd holds more than a server's share (192 m cells on 64 servers, or a small crowd that fits in a few cells), no rule balances it.
-- With 192 m cells on 16 servers the ring that sheds balances best: it can hand a cell to any server, a range only to its neighbour.
-- Neighbours alone (question 7) leave a slope of loads across 64 servers. A larger limit per tick did not help; smaller cells did. Totals mend it.
-- With 48 m cells, totals that follow the crowd all the time had nothing to catch up. After a late start the ring that sheds is usually quicker, because any server can pass cells to any other.
-- Cells do go back and forth where the cells are too big to balance: at worst 28% of cell moves were undone within a second (totals, 100,000 bodies, 64 servers, 192 m). At a million bodies and 48 m cells it was under 4%.
+| Servers | Cells | Rule | Copies per tick, whole run | Copies per tick, stay | Heaviest, owned | Heaviest, with copies | Late start: ticks |
+|---|---|---|---|---|---|---|---|
+| 16 | 192 m | ring | 244,000 | 243,000 | 2.19 | 2.57 | never |
+| | | ring that sheds | 249,000 | 259,000 | 1.24 | 1.57 | 3 |
+| | | Hilbert, neighbors | 104,000 | 155,000 | 1.57 | 1.78 | never |
+| | | Hilbert, totals | 103,000 | 169,000 | 1.35 | 1.60 | never |
+| 16 | 48 m | ring | 1,148,000 | 1,153,000 | 1.28 | 2.70 | never |
+| | | ring that sheds | 1,148,000 | 1,152,000 | 1.23 | 2.62 | 0 |
+| | | Hilbert, neighbors | 120,000 | 204,000 | 1.08 | 1.33 | 195 |
+| | | Hilbert, totals | 119,000 | 211,000 | 1.03 | 1.31 | 102 |
+| 64 | 48 m | ring | 1,237,000 | 1,247,000 | 1.88 | 4.13 | never |
+| | | ring that sheds | 1,240,000 | 1,251,000 | 1.24 | 2.82 | 221 |
+| | | Hilbert, neighbors | 248,000 | 393,000 | 1.62 | 2.40 | never |
+| | | Hilbert, totals | 249,000 | 414,000 | 1.12 | 1.73 | 142 |
+
+### A crowd of players: 8,000 of 10,000 bodies in a circle 100 m wide, 16 servers
+
+| Cells | Rule | Copies per tick, stay | Heaviest, owned | Heaviest, with copies |
+|---|---|---|---|---|
+| 192 m | ring that sheds | 2,600 | 9.18 | 10.87 |
+| | Hilbert, totals | 2,200 | 9.18 | 10.87 |
+| 48 m | ring that sheds | 12,100 | 3.58 | 6.91 |
+| | Hilbert, totals | 9,100 | 3.58 | 6.85 |
+| 24 m | ring that sheds | 28,500 | 1.22 | 5.42 |
+| | Hilbert, totals | 17,800 | 1.81 | 4.47 |
+
+### What this shows
+
+- With cells of the same size the ranges copied less than the ring that sheds in every run: 10,000 and 100,000 bodies on 4, 16 and 64 servers with cells of 192, 48 and 24 m, and a million on 16 and 64 servers with 192 and 48 m. Against the plain ring a few smaller runs went the other way while the crowd stood.
+- Small cells balance a huge crowd better. They cost the ring almost five times the copies and the ranges about a fifth more.
+- A cell cannot be split. Where one cell of the crowd holds more than a server's share, no rule balances it.
+- A tight crowd is the hard case. Smaller cells spread who owns it, but most of it is then within the margin of several servers, so its copies become most of the work. How much a copy costs against an owned body is not measured.
+- With 192 m cells on 16 servers the ring that sheds balances a huge crowd best: it can hand a cell to any server, a range only to its neighbor.
+- Neighbors alone (question 7) leave a slope of loads across 64 servers. A limit of 20% per tick instead of 5% did not help; totals mend it.
+- Totals that follow a huge crowd all the time, with 48 m cells, have nothing to catch up.
+- Cells do go back and forth where they are too big to balance: with the Hilbert rules, at worst 29% of cell moves were undone within a second. At a million bodies and 48 m cells it was under 6%.
 
 Not measured: time per tick, network delay, bodies that collide, servers that join or leave.
 

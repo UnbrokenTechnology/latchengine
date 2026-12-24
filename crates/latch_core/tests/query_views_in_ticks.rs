@@ -153,9 +153,9 @@ fn threads_and_storage_order_change_nothing() {
             all_ticks = (all_ticks ^ hash).wrapping_mul(0x0000_0100_0000_01b3);
         }
     }
-    // The same on every CPU: found on macOS arm64, checked wherever this runs.
+    // The same on every CPU: found on Windows x86-64, checked wherever this runs.
     // A deliberate change to the scene or to the order of answers changes it.
-    assert_eq!(all_ticks, 0x9047_17b6_6d67_deb4, "{all_ticks:#018x}");
+    assert_eq!(all_ticks, 0x310a_c34e_dfae_8563, "{all_ticks:#018x}");
 }
 
 /// Copies reach as far as anything looks: the longest ray, or `REACH` and
@@ -251,13 +251,15 @@ fn a_view_shows_the_inputs_and_the_start_of_the_tick() {
             let at = Position { x: 700, y: 0, z: 0 };
             let found = grid.nearest(at, 10, |_| true).map_or(0, |n| n.key.0);
             world.for_each(&[<Seen as latch_core::ecs::Component>::id()], |storage| {
-                for seen in storage
+                let column = storage
                     .column_mut(<Seen as latch_core::ecs::Component>::id())
+                    .unwrap();
+                for page in column
+                    .pages_write_typed::<Seen>()
                     .unwrap()
-                    .column_slice_write::<Seen>()
-                    .unwrap()
+                    .into_tiles(usize::MAX)
                 {
-                    seen.grid = found;
+                    page.rows.iter_mut().for_each(|seen| seen.grid = found);
                 }
             });
             Ok(())

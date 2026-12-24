@@ -5,9 +5,8 @@
 //! smallest models that follow the design docs. Whole numbers only, and
 //! only what the servers knew after the tick before.
 
+use crate::crowd;
 use crate::tiles::Tiles;
-use latch_core::scheduler::TickInfo;
-use latch_core::Key;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
@@ -51,7 +50,7 @@ pub const BUDGET: u64 = 5;
 const EVEN: u64 = 2;
 
 fn hash(value: u64, salt: u64) -> u64 {
-    TickInfo { tick: 0, seed: 27 }.random(Key(value), salt)
+    crowd::hash(&[27, salt, value])
 }
 
 /// Position on the curve of cell (x, z) in a square of `across` cells.

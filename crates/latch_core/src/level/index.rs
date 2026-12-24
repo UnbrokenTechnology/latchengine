@@ -50,17 +50,19 @@ fn build(nodes: &mut Vec<Node>, boxes: &mut [Solid], start: usize) {
         leaf: (boxes.len() == 1).then_some(start),
     });
     if boxes.len() > 1 {
-        let extent = [0, 1, 2].map(|k| bounds.hi[k] - bounds.lo[k]);
-        let axis = if extent[0] >= extent[1].max(extent[2]) {
+        let extent = bounds.hi - bounds.lo;
+        let axis = if extent.x >= extent.y.max(extent.z) {
             0
-        } else if extent[1] >= extent[2] {
+        } else if extent.y >= extent.z {
             1
         } else {
             2
         };
         let midpoint = |b: &Solid| b.bounds.lo[axis] + b.bounds.hi[axis];
         let mid = boxes.len() / 2;
-        boxes.select_nth_unstable_by_key(mid, |b| (midpoint(b), b.id));
+        boxes.select_nth_unstable_by(mid, |a, b| {
+            midpoint(a).total_cmp(&midpoint(b)).then(a.id.cmp(&b.id))
+        });
         let (left, right) = boxes.split_at_mut(mid);
         build(nodes, left, start);
         build(nodes, right, start + mid);

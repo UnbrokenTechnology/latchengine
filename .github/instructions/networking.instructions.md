@@ -25,7 +25,7 @@ applyTo: "crates/latch_net/**"
 ```rust
 // ✅ ALLOWED
 let pos = entity.position + velocity * FIXED_DT;
-let mut rng = info.rng(key); // seed, tick and entity; see docs/same-bits.md
+let mut rng = chunk.rolls::<CriticalHit>()?.of(key); // a declared random stream; see docs/same-bits.md
 
 // ❌ FORBIDDEN
 let time = std::time::SystemTime::now();  // Non-deterministic
@@ -58,7 +58,7 @@ Average input-to-action latency: ~8 ms (half a tick).
 
 ### State history
 
-- Target: keep the states of the last 16 ticks next to the current one (Reddit Post 2: extra "previous" states, "1-tick ago", "2-ticks ago", ...). A tick-stamped input that arrives late restores its tick and re-simulates to now. Replay gives the same bits on any number of servers.
+- Target: keep the states of the last 16 ticks next to the current one. A tick-stamped input that arrives late restores its tick and re-simulates to now. Replay gives the same bits on any number of servers.
 - Built: `Simulation::save`/`restore` copy one whole tick boundary (`Snapshot`); restore and re-run give the same bits (`tests/schedule_replay.rs`, `tests/schedule_two_servers.rs`).
 - Built: the 16-tick history and tick-stamped late inputs ([`docs/rollback.md`](../../docs/rollback.md)); the embedded server, its client and the transport traits ([`docs/embedded-server.md`](../../docs/embedded-server.md)).
 - Not built: a transport over a network (QUIC, deltas, CRC), [#25](https://github.com/UnbrokenTechnology/latchengine/issues/25).
