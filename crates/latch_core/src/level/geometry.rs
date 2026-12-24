@@ -1,97 +1,48 @@
-//! Nearest points on a vertical segment and an oriented box. A sphere is a
-//! zero length segment.
-//!
-//! All numbers are whole (see `crate::fine`): lengths and places in 2^24ths of
-//! an engine unit, axes, normals and moments of a sweep in 2^60ths. Every
-//! result is rounded once, so it is off by a step or two of its last place.
-use super::{point, LevelBox};
-use crate::fine::{
-    along_axis, axis, length, on_axis, share_of, wide_dot, Fine3, AXIS, AXIS_BITS, FINE,
-};
-use crate::fixed::{add, sub};
+//! Exact nearest points on a vertical segment and an oriented box. All
+//! distances are in native position units. A sphere is a zero length segment.
+use super::{point, LevelBox, NORMAL};
 
-/// Steps of a place or length in one engine unit.
-pub const UNIT_STEPS: i64 = FINE;
-/// Steps of a moment, a cosine or a normal's coordinate in one.
-pub const WHOLE: i64 = AXIS;
+use glam::{DMat3, DQuat, DVec3};
 
-pub(super) const UP: [i64; 3] = [0, AXIS, 0];
-
-/// What rounding can make of a length that is really zero.
-pub(super) const ROUNDING: i64 = 4;
-/// Surfaces this near touch (a millionth of a unit).
-pub(super) const TOUCHING: i64 = FINE / 1_000_000;
-/// One tenth of a nanometre, for reconstructing points on a box face.
-pub(super) const FACE_TOLERANCE: i64 = FINE / 100_000;
-/// A cosine this small is rounding.
-pub(super) const NO_ANGLE: i64 = AXIS / 1_000_000_000;
-/// The least that a surface faces up and still has a height at a place
-/// (0.00006 degrees from vertical). Heights along it fit in the range.
-const STEEPEST: i64 = AXIS >> 20;
-
-/// Places in 2^24ths of a unit ([`UNIT_STEPS`]).
 #[derive(Clone, Copy, Debug)]
 pub struct Bounds {
-    pub lo: [i64; 3],
-    pub hi: [i64; 3],
+    pub lo: DVec3,
+    pub hi: DVec3,
 }
 impl Bounds {
-    #[inline]
     pub fn overlaps(self, b: Self) -> bool {
-        (0..3).all(|k| self.lo[k] <= b.hi[k] && self.hi[k] >= b.lo[k])
+        self.lo.cmple(b.hi).all() && self.hi.cmpge(b.lo).all()
     }
     pub fn include(self, b: Self) -> Self {
         Self {
-            lo: [0, 1, 2].map(|k| self.lo[k].min(b.lo[k])),
-            hi: [0, 1, 2].map(|k| self.hi[k].max(b.hi[k])),
+            lo: self.lo.min(b.lo),
+            hi: self.hi.max(b.hi),
         }
     }
 }
 
+// One tenth of a nanometre, for reconstructing points on a box face.
+pub(super) const FACE_TOLERANCE: f64 = 1e-5;
+
 pub struct Solid {
     pub(super) id: u64,
     pub(super) bounds: Bounds,
-    pub(super) center: Fine3,
-    /// The box's own x, y and z axes in the world.
-    pub(super) axes: [[i64; 3]; 3],
-    /// The world's x, y and z axes in the box.
-    local: [[i64; 3]; 3],
-    /// Not turned at all: its own axes are the world's.
-    upright: bool,
-    pub(super) half: Fine3,
+    center: DVec3,
+    axes: DMat3,
+    half: DVec3,
 }
-
-/// The nearest points of a mover and a solid.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 pub struct Contact {
     pub id: u64,
-    /// Distance of the surfaces in 2^24ths of a unit, negative if they overlap.
-    pub gap: i64,
-    /// Outward normal of the solid in 2^60ths.
-    pub normal: [i64; 3],
-}
-
-/// World axes of a box turned by the quaternion `q` (x, y, z, w). Exact up to
-/// the last place: the squares divide out what `q` lacks to length one.
-fn axes([x, y, z, w]: [i32; 4]) -> [[i64; 3]; 3] {
-    let [x, y, z, w] = [x, y, z, w].map(i128::from);
-    let whole = (x * x + y * y + z * z + w * w).max(1);
-    let part = |v: i128| ((v << AXIS_BITS) / whole) as i64;
-    [
-        [w * w + x * x - y * y - z * z, 2 * (x * y + w * z), 2 * (x * z - w * y)],
-        [2 * (x * y - w * z), w * w - x * x + y * y - z * z, 2 * (y * z + w * x)],
-        [2 * (x * z + w * y), 2 * (y * z - w * x), w * w - x * x - y * y + z * z],
-    ]
-    .map(|column| column.map(part))
-}
-
-/// `v` given along `axes`: its coordinates along what they are given in.
-#[inline]
-fn turned(axes: &[[i64; 3]; 3], v: [i64; 3]) -> [i64; 3] {
-    [0, 1, 2].map(|k| on_axis(v, [axes[0][k], axes[1][k], axes[2][k]]))
+    pub gap: f64,
+    pub normal: DVec3,
 }
 
 impl Solid {
+    /// Centre, orthonormal local axes and half extents in native units.
+    pub fn frame(&self) -> (DVec3, DMat3, DVec3) {
+        (self.center, self.axes, self.half)
+    }
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -101,44 +52,32 @@ impl Solid {
     /// Supply a stable, unique obstacle number to break simultaneous contacts.
     pub fn new(id: u64, b: LevelBox) -> Self {
         let center = point(b.center);
-        let half = point(b.size).map(|side| side / 2);
-        let axes = axes(b.rotation);
-        let local = [0, 1, 2].map(|k| [axes[0][k], axes[1][k], axes[2][k]]);
-        // Rounded outward.
-        let span = local.map(|row| {
-            let far = wide_dot(row.map(i64::abs), half);
-            ((far + i128::from(AXIS) - 1) >> AXIS_BITS) as i64
-        });
+        let half = point(b.size) * 0.5;
+        let rotation = DQuat::from_array(b.rotation.map(|a| a as f64 / NORMAL)).normalize();
+        let axes = DMat3::from_quat(rotation);
+        let span =
+            axes.x_axis.abs() * half.x + axes.y_axis.abs() * half.y + axes.z_axis.abs() * half.z;
         Self {
             id,
-            bounds: Bounds { lo: sub(center, span), hi: add(center, span) },
+            bounds: Bounds {
+                lo: center - span,
+                hi: center + span,
+            },
             center,
             axes,
-            local,
-            upright: axes == [[AXIS, 0, 0], UP, [0, 0, AXIS]],
             half,
         }
     }
 
-    /// The world's `v` along the box's own axes.
-    #[inline]
-    fn to_local(&self, v: [i64; 3]) -> [i64; 3] {
-        if self.upright { v } else { turned(&self.local, v) }
-    }
-    #[inline]
-    fn to_world(&self, v: [i64; 3]) -> [i64; 3] {
-        if self.upright { v } else { turned(&self.axes, v) }
-    }
-
     /// Most upward face containing this surface point, including incident
     /// faces at an edge. The normal of a rounded foot can differ from it.
-    pub(super) fn upward_face(&self, point: Fine3) -> [i64; 3] {
-        let local = self.to_local(sub(point, self.center));
-        let mut best = [0; 3];
+    pub(super) fn upward_face(&self, point: DVec3) -> DVec3 {
+        let local = self.axes.transpose() * (point - self.center);
+        let mut best = DVec3::ZERO;
         for i in 0..3 {
-            if (local[i].abs() - self.half[i]).abs() <= FACE_TOLERANCE {
-                let face = if local[i] < 0 { self.axes[i].map(|c| -c) } else { self.axes[i] };
-                if face[1] > best[1] {
+            if (local[i].abs() - self.half[i]).abs() < 1e-5 {
+                let face = self.axes.col(i) * local[i].signum();
+                if face.y > best.y {
                     best = face;
                 }
             }
@@ -147,135 +86,118 @@ impl Solid {
     }
 
     // Both corners and every point between them must lie inside the top.
-    pub(super) fn covers_top(&self, center: Fine3, half: Fine3) -> bool {
-        if self.axes[1] != UP {
+    pub(super) fn covers_top(&self, center: DVec3, half: DVec3) -> bool {
+        if self.axes.y_axis != DVec3::Y {
             return false;
         }
-        let from = self.to_local(sub(center, self.center));
-        [0, 2].into_iter().all(|k| {
-            let extent = on_axis(half, self.axes[k].map(i64::abs));
-            from[k].abs() + extent <= self.half[k] + FACE_TOLERANCE
-        })
+        let to_local = self.axes.transpose();
+        let extent = to_local.x_axis.abs() * half.x + to_local.z_axis.abs() * half.z;
+        let used = (to_local * (center - self.center)).abs() + extent;
+        used.x <= self.half.x + FACE_TOLERANCE && used.z <= self.half.z + FACE_TOLERANCE
     }
     // Clip both sides of a strip to the upward face and the allowed heights.
     // On a slope the height varies linearly with distance along the strip.
     pub(super) fn top_interval(
         &self,
-        start: Fine3,
-        direction: [i64; 3],
-        half_width: Fine3,
-        lowest: i64,
-        highest: i64,
-        minimum_up: i64,
-    ) -> Option<(i64, i64)> {
-        // Farther than any height or place.
-        const FAR: i128 = 1 << 58;
-        let local_start = self.to_local(sub(start, self.center));
-        let local_direction = self.to_local(direction);
-        let up = self.local[1];
-        for face in 0..3 {
-            if up[face].abs() + NO_ANGLE < minimum_up || up[face].abs() < STEEPEST {
+        start: DVec3,
+        direction: DVec3,
+        half_width: DVec3,
+        lowest: f64,
+        highest: f64,
+        minimum_up: f64,
+    ) -> Option<(f64, f64)> {
+        let to_local = self.axes.transpose();
+        let local_start = to_local * (start - self.center);
+        let local_direction = to_local * direction;
+        let up = to_local.y_axis;
+        for axis in 0..3 {
+            if up[axis].abs() + 1e-9 < minimum_up || up[axis].abs() < 1e-9 {
                 continue;
             }
-            let steep = i128::from(up[face]);
-            let mut first = i128::MIN;
-            let mut last = i128::MAX;
-            // Keep `coordinate` in `min..=max` along the strip; `rate` in 2^60ths.
-            let mut clip = |coordinate: i128, rate: i128, min: i64, max: i64| {
-                let (min, max) = (i128::from(min), i128::from(max));
-                if rate.abs() < i128::from(AXIS / 1_000_000_000_000) {
-                    let slack = i128::from(TOUCHING);
-                    return coordinate >= min - slack && coordinate <= max + slack;
+            let mut first = f64::NEG_INFINITY;
+            let mut last = f64::INFINITY;
+            let mut clip = |coordinate: f64, rate: f64, min: f64, max: f64| {
+                if rate.abs() < 1e-12 {
+                    return coordinate >= min - 1e-6 && coordinate <= max + 1e-6;
                 }
-                let (entry, exit) = (
-                    ((min - coordinate) << AXIS_BITS) / rate,
-                    ((max - coordinate) << AXIS_BITS) / rate,
-                );
+                let (entry, exit) = ((min - coordinate) / rate, (max - coordinate) / rate);
                 first = first.max(entry.min(exit));
                 last = last.min(entry.max(exit));
                 first <= last
             };
-            // What `up` times a height or slope is, without its lowest bits.
-            let rising = |by: i128, k: usize| (i128::from(up[k] >> 20) * by) >> (AXIS_BITS - 20);
             // Intersect the intervals on both long edges of the strip.
             // Convexity guarantees coverage everywhere between them.
-            if [half_width.map(|c| -c), half_width].into_iter().all(|offset| {
-                let edge_start = add(local_start, self.to_local(offset));
-                let to_face = self.half[face] * up[face].signum() - edge_start[face];
-                let height_offset = (i128::from(to_face) << AXIS_BITS) / steep;
-                if height_offset.abs() > FAR {
-                    return false;
-                }
-                let slope = -(i128::from(local_direction[face]) << AXIS_BITS) / steep;
-                clip(i128::from(start[1]) + height_offset, slope, lowest, highest)
-                    && (0..3).all(|k| {
-                        k == face
+            if [-half_width, half_width].into_iter().all(|offset| {
+                let edge_start = local_start + to_local * offset;
+                let height_offset =
+                    (self.half[axis] * up[axis].signum() - edge_start[axis]) / up[axis];
+                let slope = -local_direction[axis] / up[axis];
+                let face_start = edge_start + up * height_offset;
+                let face_direction = local_direction + up * slope;
+                clip(start.y + height_offset, slope, lowest, highest)
+                    && (0..3).all(|other_axis| {
+                        other_axis == axis
                             || clip(
-                                i128::from(edge_start[k]) + rising(height_offset, k),
-                                i128::from(local_direction[k]) + rising(slope, k),
-                                -self.half[k],
-                                self.half[k],
+                                face_start[other_axis],
+                                face_direction[other_axis],
+                                -self.half[other_axis],
+                                self.half[other_axis],
                             )
                     })
             }) {
-                return Some((first.max(-FAR) as i64, last.min(FAR) as i64));
+                return Some((first, last));
             }
         }
         None
     }
-    pub(super) fn narrow_direction(&self) -> [i64; 3] {
-        if self.half[0] <= self.half[2] {
-            self.axes[0]
+    pub(super) fn narrow_direction(&self) -> DVec3 {
+        if self.half.x <= self.half.z {
+            self.axes.x_axis
         } else {
-            self.axes[2]
+            self.axes.z_axis
         }
     }
-    pub(super) fn broad_face(&self, normal: [i64; 3], minimum: i64) -> bool {
-        (0..3).any(|k| {
-            on_axis(normal, self.axes[k]).abs() > AXIS - AXIS / 1_000_000_000_000
-                && self.half[(k + 1) % 3] >= minimum
-                && self.half[(k + 2) % 3] >= minimum
+    pub(super) fn broad_face(&self, normal: DVec3, minimum: f64) -> bool {
+        let local_normal = self.axes.transpose() * normal;
+        (0..3).any(|axis| {
+            local_normal[axis].abs() > 1. - 1e-12
+                && self.half[(axis + 1) % 3] >= minimum
+                && self.half[(axis + 2) % 3] >= minimum
         })
     }
 
     /// Signed surface gap and outward normal. Segment is half the straight
-    /// spine length. Position, segment and radius are in 2^24ths of a unit.
-    pub fn contact(&self, position: [i64; 3], segment: i64, radius: i64) -> Contact {
-        let p = self.to_local(sub(position, self.center));
-        let up = self.local[1];
+    /// spine length. Position, segment and radius are in engine units.
+    pub fn contact(&self, position: DVec3, segment: f64, radius: f64) -> Contact {
+        let local = self.axes.transpose();
+        let p = local * (position - self.center);
+        let up = local.y_axis;
         let delta = closest(p, up, segment, self.half);
-        // Off a face, not an edge or corner, there is nothing to work out.
-        if let Some(k) = (0..3).find(|&k| delta[k] != 0 && delta[(k + 1) % 3] == 0 && delta[(k + 2) % 3] == 0) {
-            let far = delta[k].abs();
-            if far > 1 {
-                let normal = self.axes[k].map(|c| c * delta[k].signum());
-                return Contact { id: self.id, gap: far - radius, normal };
-            }
-        }
-        let far = length(delta);
-        if far > 1 {
-            let n = delta.map(|c| ((i128::from(c) << AXIS_BITS) / i128::from(far)) as i64);
-            return Contact { id: self.id, gap: far - radius, normal: self.to_world(n) };
+        let length = delta.length();
+        if length > 1e-7 {
+            return Contact {
+                id: self.id,
+                gap: length - radius,
+                normal: self.axes * (delta / length),
+            };
         }
         // The axis itself intersects the box. The box extruded along the
         // segment has face normals from box faces and edge × segment.
-        let mut result = Contact { id: self.id, gap: i64::MIN, normal: [0; 3] };
-        let edges = [
-            ([0, AXIS, 0], [up[2], 0, -up[0]]),
-            ([AXIS, 0, 0], [0, -up[2], up[1]]),
-            ([0, 0, AXIS], [-up[1], up[0], 0]),
-        ];
-        for (face, across) in edges {
-            let across = if length(across) > NO_ANGLE { axis(across) } else { None };
-            for n in [Some(face), across].into_iter().flatten() {
-                let d = on_axis(p, n);
-                let gap = d.abs()
-                    - on_axis(self.half, n.map(i64::abs))
-                    - share_of(segment, on_axis(up, n).abs())
-                    - radius;
+        let mut result = Contact {
+            id: self.id,
+            gap: f64::NEG_INFINITY,
+            normal: DVec3::ZERO,
+        };
+        for a in [DVec3::Y, DVec3::X, DVec3::Z] {
+            for n in [a, a.cross(up).normalize_or_zero()] {
+                if n == DVec3::ZERO {
+                    continue;
+                }
+                let d = p.dot(n);
+                let gap = d.abs() - self.half.dot(n.abs()) - segment * up.dot(n).abs() - radius;
                 if gap > result.gap {
                     result.gap = gap;
-                    result.normal = self.to_world(if d < 0 { n.map(|c| -c) } else { n });
+                    result.normal = self.axes * if d < 0. { -n } else { n };
                 }
             }
         }
@@ -284,95 +206,85 @@ impl Solid {
 
     // Each closest point defines a separating plane. The whole box lies
     // behind it, so even a thin box cannot be skipped by this advance.
-    /// Sweep along step, returning the moment (in 2^60ths) and contact.
-    pub fn cast(
-        &self,
-        p: [i64; 3],
-        step: [i64; 3],
-        segment: i64,
-        radius: i64,
-    ) -> Option<(i64, Contact)> {
+    /// Sweep along step, returning the fraction travelled and contact.
+    pub fn cast(&self, p: DVec3, step: DVec3, segment: f64, radius: f64) -> Option<(f64, Contact)> {
         // A shared face plane still separates a mover skimming a flush
         // join from the entire next tile. Reject it before iterating toward
         // its rounded edge, where a near-tangent normal can lift the mover.
-        let from = self.to_local(sub(p, self.center));
-        let travel = self.to_local(step);
+        let local = self.axes.transpose();
+        let from = local * (p - self.center);
+        let travel = local * step;
+        let extent = self.half + local.y_axis.abs() * segment + DVec3::splat(radius);
         for i in 0..3 {
-            let extent = self.half[i] + share_of(segment, self.local[1][i].abs()) + radius;
-            if from[i].abs() >= extent - ROUNDING && from[i].signum() * travel[i] >= -ROUNDING {
+            if from[i].abs() >= extent[i] - 1e-7 && from[i].signum() * travel[i] >= -1e-8 {
                 return None;
             }
         }
-        let mut t = 0;
+        let mut t = 0.;
         for _ in 0..48 {
-            let c = self.contact(add(p, along_axis(step, t)), segment, radius);
-            let closing = -on_axis(step, c.normal);
-            if closing <= ROUNDING {
+            let c = self.contact(p + step * t, segment, radius);
+            let closing = -step.dot(c.normal);
+            if closing <= 1e-8 {
                 return None;
             }
-            if c.gap <= TOUCHING {
+            if c.gap <= 1e-6 {
                 return Some((t, c));
             }
-            // Rounded down: a moment too early is safe.
-            let next = i128::from(t) + (i128::from(c.gap) << AXIS_BITS) / i128::from(closing);
-            if next > i128::from(AXIS + (AXIS >> 33)) {
+            t += c.gap / closing;
+            if t > 1. + 1e-10 {
                 return None;
             }
-            t = next.min(i128::from(AXIS)) as i64;
+            t = t.min(1.);
         }
         // Conservative stop at the last safe point on grazing approaches.
-        Some((t, self.contact(add(p, along_axis(step, t)), segment, radius)))
+        Some((t, self.contact(p + step * t, segment, radius)))
     }
 }
 
-/// From the box of half extents `b` to the nearest point of the segment of
-/// half length `h` along the axis `u` through `p`.
-fn closest(p: Fine3, u: [i64; 3], h: i64, b: Fine3) -> Fine3 {
-    let delta = |v: Fine3| [0, 1, 2].map(|k| v[k] - v[k].clamp(-b[k], b[k]));
-    if h == 0 {
+fn closest(p: DVec3, u: DVec3, h: f64, b: DVec3) -> DVec3 {
+    let delta = |v: DVec3| v - v.clamp(-b, b);
+    if h == 0. {
         return delta(p);
     }
-    if u == UP {
-        return delta([p[0], p[1] - p[1].clamp(-h, h), p[2]]);
+    if u == DVec3::Y {
+        let v = p - DVec3::Y * p.y.clamp(-h, h);
+        return delta(v);
     }
     // Distance squared is a quadratic between crossings of the six face
     // planes. Minimize it on every interval, including its endpoints.
     let mut cuts = [-h; 8];
     let mut count = 1;
     for i in 0..3 {
-        if u[i] == 0 {
+        if u[i] == 0. {
             continue;
         }
         for face in [-b[i], b[i]] {
-            let t = (i128::from(face - p[i]) << AXIS_BITS) / i128::from(u[i]);
-            if t > i128::from(-h) && t < i128::from(h) {
-                cuts[count] = t as i64;
+            let t = (face - p[i]) / u[i];
+            if t > -h && t < h {
+                cuts[count] = t;
                 count += 1;
             }
         }
     }
     cuts[count] = h;
-    cuts[..=count].sort_unstable();
-    let mut best = delta(sub(p, along_axis(u, h)));
-    let mut least = wide_dot(best, best);
+    cuts[..=count].sort_unstable_by(f64::total_cmp);
+    let mut best = delta(p - u * h);
     for pair in cuts[..=count].windows(2) {
-        let mid = pair[0] + (pair[1] - pair[0]) / 2;
-        let d = delta(add(p, along_axis(u, mid)));
-        if d == [0; 3] {
+        let mid = (pair[0] + pair[1]) * 0.5;
+        let d = delta(p + u * mid);
+        if d == DVec3::ZERO {
             return d;
         }
-        let slope = [0, 1, 2].map(|k| if d[k] == 0 { 0 } else { u[k] });
-        let steep = wide_dot(slope, slope) >> AXIS_BITS;
-        let t = if steep == 0 {
+        let slope = DVec3::select(d.cmpne(DVec3::ZERO), u, DVec3::ZERO);
+        let denom = slope.length_squared();
+        let t = if denom == 0. {
             mid
         } else {
-            (i128::from(mid) - wide_dot(d, slope) / steep)
-                .clamp(i128::from(pair[0]), i128::from(pair[1])) as i64
+            (mid - d.dot(slope) / denom).clamp(pair[0], pair[1])
         };
-        let candidate = delta(add(p, along_axis(u, t)));
-        let far = wide_dot(candidate, candidate);
-        if far < least {
-            (best, least) = (candidate, far);
+        let candidate = delta(p + u * t);
+        if candidate.length_squared() < best.length_squared() {
+            best = candidate;
         }
     }
     best

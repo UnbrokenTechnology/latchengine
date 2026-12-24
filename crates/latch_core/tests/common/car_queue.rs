@@ -43,8 +43,8 @@ pub fn car_params() -> SphereParams {
         walls: BoxWalls { min: [-ROAD, CAR / 2, 0], max: [ROAD, i32::MAX, 0] },
         gravity: [0, -251, 0],
         contact_margin: CAR / 4,
-        linear_damping: latch_core::Fraction::new(0.99),
-        tangent_friction: latch_core::Fraction::new(0.2),
+        linear_damping: 0.99,
+        tangent_friction: 0.2,
         sleep: SleepParams::OFF,
     }
 }

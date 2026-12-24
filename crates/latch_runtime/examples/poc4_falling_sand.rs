@@ -48,8 +48,8 @@ const PARTICLE_DIAMETER: i32 = PARTICLE_RADIUS * 2;
 const FLOOR_Y: i32 = -UNITS_PER_NDC / 2; // keep pile within view
 const COLLISION_ITERATIONS: usize = 10;
 const GRAVITY: i16 = -50; // units per tick², straight down
-const COLLISION_LINEAR_DAMPING: f64 = 0.9;
-const COLLISION_TANGENT_FRICTION: f64 = 0.2;
+const COLLISION_LINEAR_DAMPING: f32 = 0.9;
+const COLLISION_TANGENT_FRICTION: f32 = 0.2;
 
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
@@ -113,8 +113,8 @@ fn sand_sphere_params() -> SphereParams {
         },
         gravity: [0, GRAVITY, 0],
         contact_margin: PARTICLE_DIAMETER / 4,
-        linear_damping: latch_core::Fraction::new(COLLISION_LINEAR_DAMPING),
-        tangent_friction: latch_core::Fraction::new(COLLISION_TANGENT_FRICTION),
+        linear_damping: COLLISION_LINEAR_DAMPING,
+        tangent_friction: COLLISION_TANGENT_FRICTION,
         sleep: SleepParams::for_diameter(PARTICLE_DIAMETER),
     }
 }

@@ -2,9 +2,9 @@
 //! grains the awake ones disturbed.
 
 use super::region_buffer::RegionBuffer;
+use super::vec3::{add, dot, offset, sub};
 use super::wake_marks::WakeMarks;
 use super::SphereParams;
-use crate::fixed::{add, length, offset, sub, ONE};
 
 impl RegionBuffer {
     /// For every awake owned grain: `still` if it moved at most
@@ -18,23 +18,23 @@ impl RegionBuffer {
         if sleep.ticks == 0 {
             return;
         }
-        let diameter = i64::from(params.diameter) * ONE;
+        let diameter = params.diameter as f32;
         for i in 0..self.own {
             if self.asleep[i] {
                 continue;
             }
             let moved = add(self.shift[i], self.off[i]);
-            let step = moved.iter().fold(0, |m: i64, v| m.max(v.abs()));
-            let mut worst = 0;
+            let step = moved.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+            let mut worst = 0.0f32;
             for n in self.nbr_start[i] as usize..self.nbr_start[i + 1] as usize {
                 let j = self.nbrs[n] as usize;
-                if step > i64::from(sleep.wake_speed) * ONE && self.asleep[j] && !self.falling[j] {
+                if step > sleep.wake_speed as f32 && self.asleep[j] && !self.falling[j] {
                     marks.mark(self.rows[j]);
                 }
                 let gap = add(offset(self.start[i], self.start[j]), sub(moved, add(self.shift[j], self.off[j])));
-                worst = worst.max(diameter - length(gap));
+                worst = worst.max(diameter - dot(gap, gap).sqrt());
             }
-            self.still[i] = step <= i64::from(sleep.rest_speed) * ONE && worst <= i64::from(sleep.rest_overlap) * ONE;
+            self.still[i] = step <= sleep.rest_speed as f32 && worst <= sleep.rest_overlap as f32;
         }
     }
 }

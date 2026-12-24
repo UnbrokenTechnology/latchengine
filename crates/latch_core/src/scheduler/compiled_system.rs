@@ -1,4 +1,5 @@
 use super::system::SystemCode;
+use super::DeclaredStream;
 use crate::ecs::query::ViewId;
 use crate::ecs::ComponentId;
 
@@ -14,6 +15,8 @@ pub(crate) struct CompiledSystem {
     pub lookups: Vec<ComponentId>,
     /// Views it may ask.
     pub queries: Vec<ViewId>,
+    /// Random streams it rolls.
+    pub streams: Vec<DeclaredStream>,
     /// Components a row must have: reads and writes (sorted).
     pub filter: Vec<ComponentId>,
     pub code: SystemCode,

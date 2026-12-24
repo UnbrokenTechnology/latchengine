@@ -1,26 +1,24 @@
 //! Passes over all bodies, each reading only the pass before it.
 
 use super::body::Body;
+use super::fixed::{add, from_units, round_to_units, sub, to_f32, to_fixed, Fixed3};
 use super::light_body::{is_light_for, Heavier, Light, Press};
 use super::link_groups::LinkGroups;
-use super::pair_push::{together, PairState, Side, Wish, PUSH, PUSH_BITS};
+use super::pair_push::{together, PairState, Side, Wish};
 use super::relations::{reach, Relations};
 use super::wake::Wake;
 use crate::collision::grain_envelope::keep_in_envelope;
 use crate::collision::region_solve::contact_model;
 use crate::collision::rest_state::next_rest;
 use crate::collision::sphere_kernel::ContactModel;
+use crate::collision::vec3::{self, dot};
 use crate::collision::{GrainMotion, SphereParams};
-use crate::fixed::{add, along, dot, from_units, length, offset, part, ratio, round_to_units, scale, sub, within_push, Fixed3, ONE, UNIT};
 use rayon::prelude::*;
 
 /// How many relations are assumed to push a body in the first pass, when
 /// none has been counted yet, if its neighbours are as big as itself. 2 is
 /// exact for a queue and settles piles.
-const FIRST_GUESS: i64 = 2;
-
-/// Above this many diameters the first guess grows no further.
-const MOST_AROUND: i64 = 1 << 10;
+const FIRST_GUESS: f32 = 2.0;
 
 /// Bodies per parallel task (only scheduling, never the result).
 const TASK: usize = 512;
@@ -174,7 +172,7 @@ fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactMode
     }
     let entry = relations.first(i);
     let mut struck = me.struck;
-    let mut until = UNIT;
+    let mut until = 1.0_f32;
     let sleeps = body.asleep && !me.struck;
     let (mut end, mut off, mut pressed) = (me.end, sub(me.off, me.pressed), Fixed3::default());
     let mut by_heavier = Fixed3::default();
@@ -193,14 +191,14 @@ fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactMode
             me: side(body, &me, other, pass),
             other: side(other, it, body, pass),
             reach: reach(body, other),
-            start: sub(add(offset(body.motion.pos, other.motion.pos), me.shift), it.shift),
-            end: sub(sub(me.end, me.shift), sub(it.end, it.shift)),
-            off: sub(me.off, it.off),
+            start: to_f32(sub(add(start_offset(body, other), me.shift), it.shift)),
+            end: to_f32(sub(sub(me.end, me.shift), sub(it.end, it.shift))),
+            off: to_f32(sub(me.off, it.off)),
         };
         // A sleeping body does not yield to what merely leans on it, but a
         // hit moves it at once: otherwise a pebble would stop a truck.
         if sleeps || other_sleeps {
-            let strikes = pair.strikes(i64::from(params.sleep.wake_speed) * ONE);
+            let strikes = pair.strikes(params.sleep.wake_speed as f32);
             if sleeps && !strikes {
                 continue;
             }
@@ -215,10 +213,10 @@ fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactMode
         // finish the correction. Reserve the final pass for friction.
         if !pass.last {
             if let Some((time, error)) = place.contact {
-                let margin = i64::from(params.contact_margin.max(0)) * ONE;
+                let margin = params.contact_margin.max(0) as f32;
                 if error > margin {
-                    let remaining = ratio(margin, 2 * error);
-                    until = until.min(time + part(UNIT - time, remaining));
+                    let remaining = 0.5 * margin / error;
+                    until = until.min(time + (1. - time) * remaining);
                 }
             }
         }
@@ -232,7 +230,7 @@ fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactMode
             // The lighter one works out the push, the heavier one takes it a
             // pass later. (One that sleeps works out nothing.)
             if light {
-                heavier.push(Heavier { entry: k, state: it, pair });
+                heavier.push(Heavier { entry: k, body: other, state: it, pair });
             } else {
                 let theirs = before.presses[relations.mirror(entry + k)];
                 pressed = add(pressed, theirs.push);
@@ -266,8 +264,8 @@ fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactMode
         off_pushes += u32::from(by_heavier != Fixed3::default());
         pressed = add(pressed, by_heavier);
     }
-    if until < UNIT {
-        end = add(me.shift, scale(sub(me.end, me.shift), until));
+    if until < 1. {
+        end = add(me.shift, to_fixed(vec3::scale(to_f32(sub(me.end, me.shift)), until)));
         ends.clear();
     }
     let by = together(starts);
@@ -289,23 +287,22 @@ fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactMode
 
 /// `state`, kept near the body's path and inside the walls.
 fn confine(body: &Body, state: PassState, params: &SphereParams, model: &ContactModel) -> PassState {
-    let envelope = i64::from(params.contact_margin) * (ONE / 2);
-    // Pairs that were not found related cannot touch near the path.
-    let shift = inside_walls(body, keep_in_envelope(state.shift, [0; 3], envelope));
-    let end = inside_walls(body, keep_in_envelope(state.end, from_units(body.disp), envelope));
+    let envelope = params.contact_margin as f32 * 0.5;
+    let shift = inside_walls(body, near_path(state.shift, [0.0; 3], envelope));
+    let end = inside_walls(body, near_path(state.end, body.disp.map(|v| v as f32), envelope));
     // Walls stop the momentum too; the envelope does not.
-    let stop = |off: Fixed3| sub(inside_walls(body, add(shift, within_push(off))), shift);
+    let stop = |off: Fixed3| sub(inside_walls(body, add(shift, off)), shift);
     let own = stop(sub(state.off, state.pressed));
     let off = stop(add(own, state.pressed));
-    let half_fall = -along(from_units(params.gravity.map(i32::from)), model.up) / 2;
-    let lifted = |from: Fixed3| along(sub(end, from), model.up);
+    let half_fall = -0.5 * dot(params.gravity.map(f32::from), model.up);
+    let lifted = |from: Fixed3| dot(to_f32(sub(end, from)), model.up);
     PassState {
         shift,
         end,
         off,
         pressed: sub(off, own),
-        held: half_fall > 0 && lifted(from_units(body.disp)) >= half_fall,
-        stopped: half_fall > 0 && lifted(add(shift, off)) >= half_fall,
+        held: half_fall > 0.0 && lifted(from_units(body.disp)) >= half_fall,
+        stopped: half_fall > 0.0 && lifted(add(shift, off)) >= half_fall,
         ..state
     }
 }
@@ -314,9 +311,8 @@ fn confine(body: &Body, state: PassState, params: &SphereParams, model: &Contact
 fn side(body: &Body, state: &PassState, other: &Body, pass: Pass) -> Side {
     let pushes = |counted: u32| {
         // How many neighbours of the other's size fit around this body.
-        let (own, theirs) = (i64::from(body.diameter), i64::from(other.diameter));
-        let around = ((own + theirs) * (PUSH / 2) / theirs).min(MOST_AROUND * PUSH);
-        if pass.first { FIRST_GUESS * (around * around >> PUSH_BITS).max(PUSH) } else { i64::from(counted.max(1)) * PUSH }
+        let around = (body.diameter as f32 + other.diameter as f32) / (2.0 * other.diameter as f32);
+        if pass.first { (FIRST_GUESS * around * around).max(FIRST_GUESS) } else { (counted as f32).max(1.0) }
     };
     Side {
         key: body.key,
@@ -329,6 +325,18 @@ fn side(body: &Body, state: &PassState, other: &Body, pass: Pass) -> Side {
     }
 }
 
+fn start_offset(a: &Body, b: &Body) -> Fixed3 {
+    [0, 1, 2].map(|k| (i64::from(a.motion.pos[k]) - i64::from(b.motion.pos[k])) << 8)
+}
+
+/// Keep the point at `offset` from a body's start within `envelope` of its
+/// path `0..disp`: pairs that were not found related cannot touch then.
+fn near_path(offset: Fixed3, disp: [f32; 3], envelope: f32) -> Fixed3 {
+    let wanted = to_f32(offset);
+    let kept = keep_in_envelope(wanted, disp, envelope);
+    if kept == wanted { offset } else { to_fixed(kept) }
+}
+
 /// Keep the point at `offset` from the body's start inside the walls. The
 /// path lies inside them (see `Body::new`), so this never takes a point
 /// farther from the path.
@@ -336,7 +344,7 @@ fn inside_walls(body: &Body, offset: Fixed3) -> Fixed3 {
     [0, 1, 2].map(|a| {
         let start = i64::from(body.motion.pos[a]);
         let (lo, hi) = (i64::from(body.walls.min[a]) - start, i64::from(body.walls.max[a]) - start);
-        offset[a].max(lo * ONE).min(hi * ONE)
+        offset[a].max(lo << 8).min(hi << 8)
     })
 }
 
@@ -365,11 +373,11 @@ impl Solved {
         if params.sleep.ticks > 0 && rest >= params.sleep.ticks && !state.struck && !body.linked {
             return GrainMotion { pos, vel: [0; 3], rest };
         }
-        let damping = if state.touched { params.linear_damping.share() } else { UNIT };
+        let damping = if state.touched { params.linear_damping } else { 1.0 };
         // Only contacts lift a body out of something it stands on.
-        let shift = if state.lifted { state.shift } else { [0; 3] };
-        let carried = carried_velocity(shift, state.off, params);
-        let vel = scale(carried, damping).map(|v| round_to_units(v).clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16);
+        let shift = if state.lifted { to_f32(state.shift) } else { [0.0; 3] };
+        let carried = carried_velocity(shift, to_f32(state.off), params);
+        let vel = carried.map(|v| (v * damping).round().clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16);
         GrainMotion { pos, vel, rest }
     }
 
@@ -379,15 +387,16 @@ impl Solved {
     fn is_at_rest(&self, i: usize, moved: Fixed3, scene: Scene) -> bool {
         let Scene { bodies, relations, params, .. } = scene;
         let (body, sleep) = (&bodies[i], &params.sleep);
-        if sleep.ticks == 0 || largest(moved) > i64::from(sleep.rest_speed) * ONE {
+        if sleep.ticks == 0 || largest(moved) > i64::from(sleep.rest_speed) << 8 {
             return false;
         }
         relations.of(i).iter().all(|&j| {
             let (other, it) = (&bodies[j as usize], &self.before_last[j as usize]);
-            let apart = offset(body.motion.pos, other.motion.pos);
-            let gap = sub(add(apart, moved), it.end);
+            let start = start_offset(body, other);
+            let end = add(start, moved);
+            let gap = to_f32(sub(end, it.end));
             let minimum = reach(body, other) - most_at_rest(body, other, params);
-            if length(gap) < minimum {
+            if dot(gap, gap).sqrt() < minimum {
                 return false;
             }
             if body.motion.rest.saturating_add(1) < sleep.ticks {
@@ -396,30 +405,31 @@ impl Solved {
             // Both bodies can fall asleep on this pass. We cannot read
             // the other's last step. Give each half the remaining room
             // along the old normal, using the actual whole-unit step.
-            let distance = length(apart);
-            let step = whole_units(moved);
+            let apart = to_f32(start);
+            let distance = dot(apart, apart).sqrt();
+            let step = moved.map(|v| round_to_units(v) as f32);
             let room = distance - minimum;
             let closing = -dot(step, apart);
             if sleep.rest_overlap == 0 {
                 // Exact contact is allowed even with no overlap budget.
-                room >= 0 && 2 * closing <= distance * room
+                room >= 0.0 && 2.0 * closing <= distance * room
             } else {
-                room > 0 && 2 * closing < distance * room
+                room > 0.0 && 2.0 * closing < distance * room
             }
         })
     }
 
     /// Leave one hop to tell a sleeper if its support moved away.
-    pub fn step_before_last(&self, i: usize) -> Fixed3 {
-        whole_units(self.before_last[i].end)
+    pub fn step_before_last(&self, i: usize) -> [f32; 3] {
+        self.before_last[i].end.map(|v| round_to_units(v) as f32)
     }
 }
 
 /// How far two bodies may overlap and still count as at rest.
-pub(crate) fn most_at_rest(a: &Body, b: &Body, params: &SphereParams) -> i64 {
+pub(crate) fn most_at_rest(a: &Body, b: &Body, params: &SphereParams) -> f32 {
     // `rest_overlap` is meant for spheres of `params.diameter`.
-    let smaller = i64::from(a.diameter.min(b.diameter).min(params.diameter));
-    i64::from(params.sleep.rest_overlap) * ONE * smaller / i64::from(params.diameter)
+    let smaller = a.diameter.min(b.diameter).min(params.diameter) as f32 / params.diameter as f32;
+    params.sleep.rest_overlap as f32 * smaller
 }
 
 /// The velocity a body keeps: its displacement, without the moving out of
@@ -433,20 +443,15 @@ pub(crate) fn most_at_rest(a: &Body, b: &Body, params: &SphereParams) -> i64 {
 /// more), so hits keep the total momentum. The default solver's rule
 /// (`velocity_from_motion`) takes the smaller of two motions per body, which
 /// loses most of it within a second.
-fn carried_velocity(shift: Fixed3, off: Fixed3, params: &SphereParams) -> Fixed3 {
-    let down = from_units(params.gravity.map(i32::from));
+fn carried_velocity(shift: [f32; 3], off: [f32; 3], params: &SphereParams) -> [f32; 3] {
+    let down = params.gravity.map(f32::from);
     let g_sq = dot(down, down);
-    if g_sq == 0 {
+    if g_sq == 0.0 {
         return off;
     }
-    let lifted = ratio(-dot(shift, down), g_sq);
-    let falling = ratio(dot(off, down), g_sq);
-    sub(off, scale(down, lifted.min(falling)))
-}
-
-/// `v` to the nearest whole unit, as the end position is stored.
-fn whole_units(v: Fixed3) -> Fixed3 {
-    v.map(|c| round_to_units(c) * ONE)
+    let lifted = (-dot(shift, down) / g_sq).clamp(0.0, 1.0);
+    let falling = (dot(off, down) / g_sq).max(0.0);
+    vec3::sub(off, vec3::scale(down, lifted.min(falling)))
 }
 
 fn largest(v: Fixed3) -> i64 {
@@ -465,8 +470,8 @@ mod tests {
             walls: BoxWalls::OPEN,
             gravity: [0, -50, 0],
             contact_margin: 500,
-            linear_damping: crate::Fraction::new(0.9),
-            tangent_friction: crate::Fraction::new(0.2),
+            linear_damping: 0.9,
+            tangent_friction: 0.2,
             sleep: SleepParams::for_diameter(2_000),
         };
         let body = |key, x| {
@@ -480,9 +485,9 @@ mod tests {
         let mut state = Solved { last: vec![PassState::default(); 2], before_last: vec![PassState::default(); 2] };
         // Three units to spare. Both see a stationary neighbour in the
         // previous pass. Rounding 1.5 units inward twice costs four.
-        for (step, sleeps) in [(3 * ONE / 2, false), (ONE, true)] {
-            for (i, direction) in [1, -1].into_iter().enumerate() {
-                state.last[i].end = [direction * step, 0, 0];
+        for (step, sleeps) in [(1.5, false), (1.0, true)] {
+            for (i, direction) in [1.0, -1.0].into_iter().enumerate() {
+                state.last[i].end = to_fixed([direction * step, 0.0, 0.0]);
                 assert_eq!(state.finish(i, scene, Wake::None).rest == params.sleep.ticks, sleeps);
             }
         }

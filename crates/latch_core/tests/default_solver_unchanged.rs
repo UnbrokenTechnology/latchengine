@@ -1,6 +1,6 @@
 //! The default solver (`order_free` off) gives exactly the states it gave
-//! when it began to count in whole numbers. Until then the hashes were those
-//! of c427551, before spheres could have their own size, mass and links.
+//! before spheres could have their own size, mass and links. The hashes were
+//! taken on the commit before that (c427551).
 
 mod common;
 
@@ -40,7 +40,7 @@ fn piles_keep_their_hashes() {
 }
 
 const EXPECTED: [(u64, u64); 3] = [
-    (2_286_266_164_331_082_621, 9_083_036_905_320_157_390),
-    (1_516_335_175_304_591_181, 16_420_277_894_209_662_149),
-    (7_908_979_226_025_258_687, 14_058_843_893_289_280_128),
+    (7_827_314_891_404_888_666, 12_767_815_658_942_103_788),
+    (8_481_048_726_897_189_174, 17_544_916_091_031_159_990),
+    (10_288_527_906_598_623_891, 706_410_708_178_290_123),
 ];

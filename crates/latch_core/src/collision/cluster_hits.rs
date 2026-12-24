@@ -4,19 +4,18 @@ use super::grain_record::{GrainRecord, ASLEEP, FALLING};
 use super::join_sets::JoinSets;
 use super::region_partition::RegionPartition;
 use super::sweep_toi::first_touch;
+use super::vec3::{dot, offset};
 use super::SphereParams;
-use crate::fixed::{dot, from_units, offset, ratio, ONE};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 
-/// Later than any moment of the tick.
-const NEVER: u32 = u32::MAX;
+const NEVER: u32 = f32::INFINITY.to_bits();
 
 /// What the moving clusters hit, as one flag or number per group or grain.
 #[derive(Default)]
 pub(crate) struct ClusterHits {
-    /// Per group of touching grains (by its root): earliest time
-    /// (in 2^30ths of the tick) the group meets something that does not give way.
+    /// Per group of touching grains (by its root): earliest time (0..=1 of the tick, as f32 bits: these order like the
+    /// numbers) the group meets something that does not give way.
     stopped_at: Vec<AtomicU32>,
     /// Per locked cluster (by its root): it meets another moving cluster at
     /// least as large.
@@ -53,9 +52,9 @@ pub(crate) struct Groups<'a> {
 const LOOSENED_DIAMETERS: i64 = 2;
 
 impl ClusterHits {
-    pub fn stopped_at(&self, root: u32) -> Option<u32> {
-        let t = self.stopped_at[root as usize].load(Relaxed);
-        (t != NEVER).then_some(t)
+    pub fn stopped_at(&self, root: u32) -> Option<f32> {
+        let bits = self.stopped_at[root as usize].load(Relaxed);
+        (bits != NEVER).then(|| f32::from_bits(bits))
     }
 
     pub fn jolted(&self, root: u32) -> bool {
@@ -70,8 +69,8 @@ impl ClusterHits {
         self.rides[k].load(Relaxed)
     }
 
-    fn stop(&self, root: u32, t: i64) {
-        self.stopped_at[root as usize].fetch_min(t as u32, Relaxed);
+    fn stop(&self, root: u32, t: f32) {
+        self.stopped_at[root as usize].fetch_min(t.max(0.0).to_bits(), Relaxed);
     }
 
     fn jolt(&self, root: u32) {
@@ -157,7 +156,7 @@ impl ClusterHits {
                     } else {
                         continue;
                     };
-                    self.stop(touching.root(k as u32), ratio(gap, d.abs()));
+                    self.stop(touching.root(k as u32), gap.max(0) as f32 / d.abs() as f32);
                 }
                 Some(Sweep::of(r))
             })
@@ -205,11 +204,11 @@ impl ClusterHits {
                             }
                             let r = offset(mover.motion.pos, other.motion.pos);
                             let rel = [0, 1, 2].map(|a| mover.disp[a] - other.disp[a]);
-                            let q = from_units(rel);
-                            if dot(r, q) >= 0 || (!asleep && near(mover.disp, other.disp)) {
+                            let q = rel.map(|v| v as f32);
+                            if dot(r, q) >= 0.0 || (!asleep && near(mover.disp, other.disp)) {
                                 return;
                             }
-                            let Some((t, _)) = first_touch(r, q, i64::from(reach) * ONE) else {
+                            let Some((t, _)) = first_touch(r, q, reach as f32) else {
                                 return;
                             };
                             let root = touching.root(i as u32);
