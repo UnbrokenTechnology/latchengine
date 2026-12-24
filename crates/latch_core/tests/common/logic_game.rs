@@ -84,6 +84,9 @@ pub struct Tether {
 }
 define_component!(Tether, 8_109, "LogicTether");
 
+latch_core::define_random_stream!(FireRolls, 1);
+latch_core::define_random_stream!(RegenRolls, 2);
+
 pub const HALF_WIDTH: i32 = 20_000;
 pub const STRAIN_LIMIT: i32 = 4_000;
 
@@ -163,17 +166,19 @@ fn fire() -> System {
     System::new("fire")
         .reads::<Pos>()
         .writes::<Spawner>()
+        .rolls::<FireRolls>()
         .each(|c| {
             let keys = c.keys()?;
             let pos = c.read::<Pos>()?;
             let spawners = c.write::<Spawner>()?;
+            let rolls = c.rolls::<FireRolls>()?;
             for i in 0..c.len() {
                 spawners[i].timer -= 1;
                 if spawners[i].timer > 0 {
                     continue;
                 }
                 spawners[i].timer = spawners[i].period;
-                let r = c.info().random(keys[i], 1);
+                let r = rolls.of(keys[i]).next_u64();
                 let vel = Vel {
                     x: (r % 401) as i32 - 200,
                     y: ((r >> 16) % 401) as i32 - 200,
@@ -203,16 +208,20 @@ fn age() -> System {
 }
 
 fn regen() -> System {
-    System::new("regen").writes::<Health>().each(|c| {
-        let keys = c.keys()?;
-        let health = c.write::<Health>()?;
-        for i in 0..c.len() {
-            let r = c.info().random(keys[i], 2);
-            let h = &mut health[i];
-            h.hp = (h.hp + (r % 5) as i32 - 2).clamp(0, h.max);
-        }
-        Ok(())
-    })
+    System::new("regen")
+        .writes::<Health>()
+        .rolls::<RegenRolls>()
+        .each(|c| {
+            let keys = c.keys()?;
+            let health = c.write::<Health>()?;
+            let rolls = c.rolls::<RegenRolls>()?;
+            for i in 0..c.len() {
+                let r = rolls.of(keys[i]).next_u64();
+                let h = &mut health[i];
+                h.hp = (h.hp + (r % 5) as i32 - 2).clamp(0, h.max);
+            }
+            Ok(())
+        })
 }
 
 fn steer() -> System {

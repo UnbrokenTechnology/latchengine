@@ -36,7 +36,7 @@ pub(crate) fn gather_bodies<G: GrainComponents>(
             let shapes = shapes.as_ref().map(|s| s.pages()[page]);
             for (row, ((&key, &p), &v)) in keys.iter().zip(*positions).zip(*velocities).enumerate() {
                 let shape = shapes.map_or(usual, |s| s[row]);
-                if !params.can_hold(shape.diameter) || shape.mass == 0 {
+                if shape.diameter <= 0 || shape.mass == 0 {
                     return Err(ResolverError::BadBody { key, shape });
                 }
                 let motion = G::load(p, v);

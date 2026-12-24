@@ -1,6 +1,8 @@
 //! A system: declared access plus the code that runs.
 
-use super::{command::Command, AccessError, Chunk, Key, TickInfo};
+use super::{
+    command::Command, AccessError, Chunk, DeclaredStream, Key, RandomStream, Rolls, TickInfo,
+};
 use crate::ecs::query::{QueryView, QueryViews, ViewId};
 use crate::ecs::{Component, ComponentId, World};
 use crate::events::{Event, Occurred};
@@ -18,11 +20,12 @@ pub(crate) type WorldFn = Box<
 
 /// A world system queues the same facts and end-of-tick removals as row systems.
 pub struct WorldOutput<'a> {
-    pub(crate) tick: u64,
+    pub(crate) info: &'a TickInfo,
     pub(crate) system: usize,
     pub(crate) name: &'a str,
     pub(crate) queries: &'a [ViewId],
     pub(crate) views: &'a QueryViews,
+    pub(crate) streams: &'a [DeclaredStream],
     pub(crate) commands: &'a mut Vec<Command>,
     pub(crate) events: &'a mut Vec<Occurred>,
 }
@@ -33,10 +36,14 @@ impl<'a> WorldOutput<'a> {
     }
     pub fn emit<E: Event>(&mut self, entity: Key, event: E) {
         self.events
-            .push(Occurred::new(self.tick, entity, self.system, event));
+            .push(Occurred::new(self.info.tick, entity, self.system, event));
     }
     pub fn despawn(&mut self, key: Key) {
         self.commands.push(Command::Despawn(key));
+    }
+    /// As [`Chunk::rolls`].
+    pub fn rolls<S: RandomStream>(&self) -> Result<Rolls, AccessError> {
+        Rolls::declared::<S>(self.name, self.streams, self.info)
     }
 }
 
@@ -71,12 +78,15 @@ pub(crate) enum SystemCode {
 ///   It does not narrow the rows the system runs over.
 /// * `queries::<T, V>()`: the system asks a [`QueryView`] such as
 ///   `SpatialGrid` about all entities with `T`, border copies included.
+/// * `rolls::<S>()`: the system rolls random numbers from stream `S`, and
+///   no other system does.
 pub struct System {
     pub(crate) name: String,
     pub(crate) reads: Vec<ComponentId>,
     pub(crate) writes: Vec<ComponentId>,
     pub(crate) lookups: Vec<ComponentId>,
     pub(crate) queries: Vec<(ViewId, &'static str)>,
+    pub(crate) streams: Vec<DeclaredStream>,
     pub(crate) code: Option<SystemCode>,
 }
 
@@ -88,6 +98,7 @@ impl System {
             writes: Vec::new(),
             lookups: Vec::new(),
             queries: Vec::new(),
+            streams: Vec::new(),
             code: None,
         }
     }
@@ -113,6 +124,11 @@ impl System {
     pub fn queries<T: Component, V: QueryView<T>>(mut self) -> Self {
         self.queries
             .push((ViewId::of::<T, V>(), std::any::type_name::<V>()));
+        self
+    }
+
+    pub fn rolls<S: RandomStream>(mut self) -> Self {
+        self.streams.push(DeclaredStream::of::<S>());
         self
     }
 
@@ -172,7 +188,8 @@ impl System {
         self
     }
 
-    /// Like run_world, with deterministic events and deferred despawns.
+    /// Like run_world, with deterministic events, deferred despawns and
+    /// random numbers.
     pub fn run_world_with_output(
         mut self,
         mut run: impl FnMut(&mut World, &TickInfo, &mut WorldOutput<'_>) -> Result<(), SystemError>

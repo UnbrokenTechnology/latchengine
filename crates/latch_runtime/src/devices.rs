@@ -17,6 +17,8 @@ struct Shortcut {
     number: u32,
     down: bool,
     tapped: bool,
+    /// Was it down at the last sample?
+    sampled: bool,
     publish: Box<dyn Fn(bool)>,
     serve: Box<dyn Fn() -> Inlet>,
 }
@@ -53,6 +55,7 @@ impl Devices {
             number,
             down: false,
             tapped: false,
+            sampled: false,
             publish: Box::new(move |active| writer.set(if active { goal } else { T::default() })),
             // Both sides know the goal, so only the key's state travels.
             serve: Box::new(move || {
@@ -96,6 +99,7 @@ impl Devices {
         for s in &mut self.shortcuts {
             (s.publish)(s.down || s.tapped);
             s.tapped = false;
+            s.sampled = s.down;
         }
     }
     /// The game moves to a server: from now on its sources get the goals
@@ -109,6 +113,19 @@ impl Devices {
         let mut inlets: Vec<_> = seats.chain(shortcuts).collect();
         inlets.sort_by_key(|(number, _)| *number);
         inlets.into_iter().map(|(_, inlet)| inlet).collect()
+    }
+    /// What every seat wanted in ticks that ran since the last `sample`:
+    /// only what was held then and still is. Ask before the next `sample`.
+    pub(crate) fn held(&self, yaw: f32) -> Vec<SeatGoal> {
+        let shortcuts = self.shortcuts.iter().map(|s| SeatGoal {
+            seat: s.number,
+            goal: vec![u8::from(s.down && s.sampled)],
+        });
+        let seats = self.seats.iter().map(|(controls, number, _)| SeatGoal {
+            seat: *number,
+            goal: controls.held(yaw).encode().to_vec(),
+        });
+        shortcuts.chain(seats).collect()
     }
     /// What every seat wants now, to send to the server.
     pub(crate) fn sample(&mut self, yaw: f32) -> Vec<SeatGoal> {

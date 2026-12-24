@@ -1,6 +1,6 @@
 # Border exchange: several servers, one world
 
-The world is split into cells of 192 m. Each cell has one authoritative server. Together the servers compute, bit for bit, the game one server would: bodies collide across a border, walk over it and rest on it, and a late input takes all servers back together. Today they run in one process, one thread each.
+The world is split into cells of 192 m. Each cell has one authoritative server. Together the servers compute, bit for bit, the game one server would: bodies collide across a border, walk over it and rest on it, and a late input takes all servers back together. They run in one process, one thread each.
 
 ```rust
 let owners = AuthorityMap::two_cells(NodeId(0), NodeId(1));   // or any function of the cell
@@ -31,8 +31,8 @@ Nothing else changes: `Game::step`, `Sources`, `Authority` and `Server` work as 
 - **A server gets a copy of everything within `margin` of any of its cells.** It owns nothing outside its cells, so it has everything within the margin of everything it owns. The copies are the scheduler's border copies: a second world, read only, sent anew every tick.
 - **Hand-over: snapshot, transfer, resume, inside one boundary.** The old owner copies the entity, removes it and sends it. The new owner has it before the tick starts. So in every tick each entity has exactly one owner. The old owner also works out who needs copies (itself included), so one round of packets is enough.
 - **Servers run in step.** A server waits for the packets of the others before it runs a tick. It still never waits for a client.
-- **A late input takes all servers back.** Before each new tick every server tells the others the inputs it was given and the oldest tick it must run again. All take the earliest, go back and run forward with the usual exchange. An input may therefore be given to any server, also one that does not own the entity. If two servers give different values for the same component and tick, the one with the larger `NodeId` counts, everywhere.
-- **What sources answer is shared too.** A server asks its sources for the entities it owns, then sends the answers for entities others hold copies of. Both sides start the tick from the same state.
+- **A late input takes all servers back.** Before each new tick every server tells the others the inputs it was given and the oldest tick it must run again. All take the earliest, go back and run forward with the usual exchange. An input may therefore be given to any server, also one that does not own the entity. If two servers give different values for the same component and tick, that of the entity's owner in that tick counts, everywhere. If neither owns it, that of the larger `NodeId` counts.
+- **What sources answer is shared too.** A server asks its sources for the entities it owns, then sends the answers for entities others hold copies of. Both sides start the tick from the same state. What a server samples for an entity it does not own does not count.
 
 Per tick each server sends every other one: one proposal (new ticks only), one border packet, one input packet.
 
@@ -65,8 +65,16 @@ About 5 (at 100,000) and 52 (at a million) bodies per tick leave each server. Be
 
 Known ways to make it cheaper, not built: write the copies into the world of the tick before instead of building it anew, and send only the components that systems look up.
 
+## Planned: globally visible entities
+
+Decided, not built ([#111](https://github.com/UnbrokenTechnology/latchengine/issues/111)). A flag on an entity gives every server a copy of it every tick, at any distance. It is for the rare entity that something far away depends on, such as the detonator of a remote-controlled bomb. Set it very rarely: the cost is flagged entities times servers.
+
+The thing that reacts watches the thing that acts. The detonator changes only itself; the bomb holds the detonator's `Key`, looks it up and explodes. So only the owner changes an entity, and nobody has to find out who owns the bomb.
+
 ## Not built
 
+- **Checking how far queries look before the first tick**, in release builds too ([#112](https://github.com/UnbrokenTechnology/latchengine/issues/112)).
+- **Remote views**, such as a screen that shows what a far camera sees ([#113](https://github.com/UnbrokenTechnology/latchengine/issues/113)).
 - **Links between bodies** (`DistanceLink`, any relation entity). They have no place, so they are refused. The rule is known (a linked group is copied whole, [order-free solver](order-free-solver.md#two-servers)), but finding a group that lies on several servers takes more than one round of packets.
 - **Sources and clients that follow their actor.** After a hand-over the new owner has no source for it and the seat of the old one is retired, so the actor stands still unless it gets inputs by key. An AI sees only what its own server owns. A client is shown only its own server's entities.
 - **Pickups across a border**: collector and item must be on one server ([architecture-layers.md](architecture-layers.md#facts-and-responses)).

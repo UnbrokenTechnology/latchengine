@@ -134,7 +134,7 @@ fn platform_edges() {
                         f64::from(rest.position.y),
                         f64::from(rest.position.z),
                     );
-                    if detached == 0 && surface.gap(centre, 58000., 32000.) > 1. {
+                    if detached == 0 && surface.contact(centre, 58000., 32000.).gap > 1. {
                         detached = tick;
                     }
                     if !rest.body.is_supported() && leave == 0 {

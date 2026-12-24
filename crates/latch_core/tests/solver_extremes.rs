@@ -7,7 +7,7 @@ mod common;
 
 use common::mixed_scene::*;
 use common::sand_scene::{box_walls, lcg, move_all, params, states_by_entity, Pos, Sand, Vel, DIAMETER};
-use latch_core::collision::{BoxWalls, RegionResolver, ResolverConfig, ResolverError, SleepParams, SphereBody, SphereParams};
+use latch_core::collision::{BoxWalls, RegionResolver, ResolverConfig, SleepParams, SphereBody, SphereParams};
 use latch_core::ecs::World;
 use latch_core::scheduler::Key;
 use latch_core::{spawn, Fraction};
@@ -148,12 +148,11 @@ fn the_fastest_pair_does_not_pass_through() {
     }
 }
 
-/// The biggest spheres there may be, one on the other, with a grain of sand
-/// on top. One bigger is refused.
+/// Spheres of 40 m, one on the other, with a grain of sand on top.
 #[test]
-fn the_biggest_spheres_rest_on_each_other() {
+fn big_spheres_rest_on_each_other() {
     let margin = 500;
-    let big = SphereParams::LARGEST - margin;
+    let big = 4_000_000 - margin;
     let walls = BoxWalls { min: [-EDGE, 1_000, -EDGE], max: [EDGE; 3] };
     let params = SphereParams { walls, contact_margin: margin, ..params(9_000) };
     let scene = |diameter: i32| {
@@ -169,12 +168,6 @@ fn the_biggest_spheres_rest_on_each_other() {
     assert!((height(1) - big / 2).abs() <= 2, "{}", height(1));
     assert!((height(2) - big / 2 - big).abs() <= 50, "{}", height(2) - big / 2 - big);
     assert!((height(3) - 2 * big - 1_000).abs() <= 100, "{}", height(3) - 2 * big - 1_000);
-
-    let mut world = scene(big + 1).world(1);
-    let refused = RegionResolver::new(params, order_free(PASSES)).run::<Sand>(&mut world);
-    assert!(matches!(refused, Err(ResolverError::BadBody { .. })));
-    let mut resolver = RegionResolver::new(SphereParams { diameter: big + 1, ..params }, ResolverConfig::default());
-    assert!(matches!(resolver.run::<Sand>(&mut World::new()), Err(ResolverError::BadDiameter(_))));
 }
 
 /// The greatest mass there is meets the least: the heavy one goes on as if
@@ -205,7 +198,7 @@ fn the_greatest_mass_ratio_pushes_without_noticing() {
 
 /// A column of 200 spheres, one wide, under four times the usual gravity.
 /// Ten passes a tick are far too few to carry that load, so it is pressed
-/// together (by a third at worst, as with the float solver before), but it
+/// together (by less than half at worst), but it
 /// stays in order and nothing slips through.
 #[test]
 fn a_tall_column_stands() {

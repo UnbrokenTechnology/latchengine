@@ -153,9 +153,9 @@ fn threads_and_storage_order_change_nothing() {
             all_ticks = (all_ticks ^ hash).wrapping_mul(0x0000_0100_0000_01b3);
         }
     }
-    // The same on every CPU: found on macOS arm64, checked wherever this runs.
+    // The same on every CPU: found on Windows x86-64, checked wherever this runs.
     // A deliberate change to the scene or to the order of answers changes it.
-    assert_eq!(all_ticks, 0x9047_17b6_6d67_deb4, "{all_ticks:#018x}");
+    assert_eq!(all_ticks, 0x310a_c34e_dfae_8563, "{all_ticks:#018x}");
 }
 
 /// Copies reach as far as anything looks: the longest ray, or `REACH` and

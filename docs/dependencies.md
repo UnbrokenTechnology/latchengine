@@ -64,7 +64,7 @@ This document explains every external dependency and whether we should keep, rep
 
 ### Removed, no crate used them
 
-Decided Dec 21 2026: remove what we do not use, add it back when something needs it.
+What we do not use is removed. It comes back when something needs it.
 
 | Dependency | It was declared for | Add it back when |
 |---|---|---|
@@ -77,7 +77,7 @@ Decided Dec 21 2026: remove what we do not use, add it back when something needs
 
 ## Dependency Count Analysis
 
-**Total unique crates after `cargo build`**: 223 crates (counted before the removals above)
+**Total unique external crates on Windows (`cargo tree --workspace`)**: 137
 
 **Direct dependencies in the workspace table**: 13
 - latch_* (9 internal), not counted

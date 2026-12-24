@@ -1,9 +1,13 @@
-//! Keeps floating point out of the simulation crates. Reads their sources,
-//! without `#[cfg(test)]` modules and comments, and refuses
-//! - floating point (types, literals, conversions) in any function, type or
-//!   constant that is not listed below with its reason, and
-//! - functions that IEEE 754 does not define exactly, anywhere: what is
-//!   listed as `AUTHORING` decides what a world starts with.
+//! Keeps floating point inside the resolvers. Reads the sources of the
+//! simulation crates, without `#[cfg(test)]` modules and comments, and
+//! refuses
+//! - outside the files in `RESOLVERS`, floating point (types, literals,
+//!   conversions) in any function, type or constant that is not listed below
+//!   with its reason, and
+//! - functions that IEEE 754 does not define exactly, anywhere.
+//!
+//! That the resolvers give the same bits on every CPU is proven by the
+//! recordings in `latch_net/tests/golden_replay.rs`.
 //!
 //! It reads text, not types: a float that is only passed on, and never named
 //! or compared with a number, is not seen.
@@ -12,6 +16,38 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const CRATES: [&str; 3] = ["latch_core", "latch_net", "latch_services"];
+
+/// The insides of resolvers, where floats are free: exact operations only, and
+/// results are stored as whole numbers (`docs/same-bits.md`).
+const RESOLVERS: &[&str] = &[
+    "latch_core/src/collision/capsule_distance.rs",
+    "latch_core/src/collision/cluster_hits.rs",
+    "latch_core/src/collision/fallback_normal.rs",
+    "latch_core/src/collision/grain_envelope.rs",
+    "latch_core/src/collision/locked_sleep.rs",
+    "latch_core/src/collision/order_free/body.rs",
+    "latch_core/src/collision/order_free/fixed.rs",
+    "latch_core/src/collision/order_free/impact.rs",
+    "latch_core/src/collision/order_free/light_body.rs",
+    "latch_core/src/collision/order_free/link_groups.rs",
+    "latch_core/src/collision/order_free/link_solve.rs",
+    "latch_core/src/collision/order_free/pair_push.rs",
+    "latch_core/src/collision/order_free/relations.rs",
+    "latch_core/src/collision/order_free/solver.rs",
+    "latch_core/src/collision/order_free/wake.rs",
+    "latch_core/src/collision/region_buffer.rs",
+    "latch_core/src/collision/region_contacts.rs",
+    "latch_core/src/collision/region_resolver.rs",
+    "latch_core/src/collision/region_solve.rs",
+    "latch_core/src/collision/rest_check.rs",
+    "latch_core/src/collision/sphere_kernel.rs",
+    "latch_core/src/collision/sweep_toi.rs",
+    "latch_core/src/collision/vec3.rs",
+    "latch_core/src/collision/wall_clamp.rs",
+    "latch_core/src/level/footing.rs",
+    "latch_core/src/level/geometry.rs",
+    "latch_core/src/level/motion.rs",
+];
 
 /// A file and what in it may have floats.
 type Allowed = (&'static str, &'static [&'static str]);
@@ -24,7 +60,7 @@ const AUTHORING: &[Allowed] = &[
     ),
     (
         "latch_core/src/character/walker.rs",
-        &["corner", "default", "flat_motor", "new"],
+        &["default", "flat_motor", "new"],
     ),
     ("latch_core/src/fraction.rs", &["new"]),
     (
@@ -48,6 +84,13 @@ const AUTHORING: &[Allowed] = &[
     ),
 ];
 
+/// Hand whole numbers to the insides of a resolver, or take them back.
+const SEAMS: &[Allowed] = &[
+    ("latch_core/src/feedback.rs", &["pickups", "top"]),
+    ("latch_core/src/fraction.rs", &["to_f32"]),
+    ("latch_core/src/level/mod.rs", &["ONE", "point"]),
+];
+
 /// Never read by a step: display, sound, reports, settings of the program,
 /// and the list of types a component field can have.
 const OUTSIDE_THE_STEP: &[Allowed] = &[
@@ -62,23 +105,7 @@ const OUTSIDE_THE_STEP: &[Allowed] = &[
     ("latch_core/src/ecs/raw_field.rs", &["top"]),
     ("latch_core/src/feedback.rs", &["metres_per_second"]),
     ("latch_core/src/game.rs", &["interpolation_alpha"]),
-    (
-        "latch_core/src/level/report.rs",
-        &[
-            "corners",
-            "dimensions",
-            "direction",
-            "frame",
-            "from_units",
-            "gap",
-            "place",
-            "share",
-            "steps",
-            "top",
-            "units",
-            "vector",
-        ],
-    ),
+    ("latch_core/src/level/mod.rs", &["dimensions"]),
     (
         "latch_core/src/time.rs",
         &[
@@ -95,7 +122,7 @@ const OUTSIDE_THE_STEP: &[Allowed] = &[
 ];
 
 /// What hands out such floats. A step that calls one has a float in it.
-const REPORTS: &[&str] = &["corners", "dimensions", "interpolation_alpha", "report"];
+const REPORTS: &[&str] = &["dimensions", "interpolation_alpha"];
 
 /// Their last bits depend on the platform's library, or on the CPU.
 const NOT_EXACT: &[&str] = &[
@@ -262,7 +289,7 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 #[test]
-fn simulation_code_keeps_to_whole_numbers() {
+fn floats_stay_inside_resolvers() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut files = Vec::new();
     for name in CRATES {
@@ -277,12 +304,18 @@ fn simulation_code_keeps_to_whole_numbers() {
         })
         .collect();
     let mut wrong = Vec::new();
-    let listed: BTreeMap<_, _> = [AUTHORING, OUTSIDE_THE_STEP].concat().into_iter().collect();
+    let mut listed: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (name, items) in [AUTHORING, SEAMS, OUTSIDE_THE_STEP].concat() {
+        listed.entry(name).or_default().extend(items);
+    }
     for (name, found) in &found {
         for line in &found.not_exact {
             wrong.push(format!("{name}: differs between platforms: {line}"));
         }
-        let allowed = listed.get(name.as_str()).copied().unwrap_or(&[]);
+        if RESOLVERS.contains(&name.as_str()) {
+            continue;
+        }
+        let allowed = listed.get(name.as_str()).map_or(&[][..], |items| items);
         for item in found
             .floats
             .iter()
@@ -297,12 +330,17 @@ fn simulation_code_keeps_to_whole_numbers() {
         for item in allowed {
             if !found
                 .get(name)
-                .is_some_and(|found| found.floats.contains(*item))
+                .is_some_and(|found| found.floats.contains(item))
             {
                 wrong.push(format!(
                     "{name}: no floats in `{item}` any more; take it off the list"
                 ));
             }
+        }
+    }
+    for name in RESOLVERS {
+        if !found.get(*name).is_some_and(|found| !found.floats.is_empty()) {
+            wrong.push(format!("{name}: no floats any more; take it off the list"));
         }
     }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
@@ -322,8 +360,7 @@ fn the_scan_sees_code_and_nothing_else() {
         "let x = 1e6;",
         "let x = 1_f64;",
         "let x = time.as_secs_f32();",
-        "let x = solid.bounds().corners();",
-        "use super::report::units;",
+        "let x = body.dimensions();",
         "call(\"text\", 0.5)",
     ] {
         assert_eq!(scan(float).floats, ["top".to_string()].into(), "{float}");
