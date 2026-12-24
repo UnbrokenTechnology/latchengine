@@ -36,7 +36,7 @@ Lightweight identifiers for rows in archetype storage.
 - **Proposal (Dec 11 2026), `Entity(u64)` bit layout:** `[63..52] server (12 bits) | [51..32] generation (20 bits) | [31..0] index (32 bits)`.
   - `index()` stays the low 32 bits; `generation` shrinks from 32 to 20 bits and the top 12 bits name the server that minted the id.
   - No collisions: two servers can never mint the same id, because the server field differs. Server ids are unique for the cluster's lifetime and handed out by the Raft leader.
-  - Migration keeps the id. The server field means "minted by", not "owned by"; ownership comes from the cell / hash ring. The receiving host indexes the foreign id in its entity map and gives it a local row; it does not renumber, so references held by other entities, clients and scripts stay valid.
+  - Migration keeps the id. The server field means "minted by", not "owned by"; ownership comes from the cell. The receiving host indexes the foreign id in its entity map and gives it a local row; it does not renumber, so references held by other entities, clients and scripts stay valid.
   - Limits: 4096 minting servers per cluster, 4,294,967,296 indices per server, 1,048,576 reuses of one slot before generation wraps (compare generations modulo 2^20).
   - Single-player and standalone use server 0, so the layout costs nothing there.
 - No per-entity heap or object allocation.
