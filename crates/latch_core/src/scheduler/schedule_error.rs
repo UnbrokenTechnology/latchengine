@@ -15,6 +15,12 @@ pub enum ScheduleError {
     WritesKey { name: String },
     #[error("system '{name}' writes {count} components; at most 64 are supported")]
     TooManyWrites { name: String, count: usize },
+    #[error("system '{system}' queries {view} of component {component}, which is not registered")]
+    UnknownView {
+        system: String,
+        view: &'static str,
+        component: ComponentId,
+    },
     #[error(
         "random streams {first} and {second} both have number {id}, so they would \
          roll the same numbers; give one of them another number"

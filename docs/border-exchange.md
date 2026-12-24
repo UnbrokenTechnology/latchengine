@@ -38,7 +38,7 @@ Per tick each server sends every other one: one proposal (new ticks only), one b
 
 ## The margin
 
-The game must say how far its systems look from an entity, at the start of a tick. **Too small a margin is not noticed: the result then differs from one server.** For colliding bodies it is `RegionResolver::copy_distance(widest, fastest step)`, which needs the [order-free solver](order-free-solver.md#two-servers). For `Game::new()` characters touch only level boxes, so a few metres are enough. Level boxes count with their whole extent: a floor over many cells is copied to every server near any part of it.
+The game must say how far its systems look from an entity, at the start of a tick. **Too small a margin is not noticed: the result then differs from one server.** For colliding bodies it is `RegionResolver::copy_distance(widest, fastest step)`, which needs the [order-free solver](order-free-solver.md#two-servers). For `Game::new()` characters touch only level boxes, so a few metres are enough. A system with [query views](query_accelerator_design.md#0-what-is-built) looks as far as its largest search radius or longest ray, plus the size of the largest body it may find. Level boxes count with their whole extent: a floor over many cells is copied to every server near any part of it.
 
 ## What is refused
 
@@ -65,8 +65,16 @@ About 5 (at 100,000) and 52 (at a million) bodies per tick leave each server. Be
 
 Known ways to make it cheaper, not built: write the copies into the world of the tick before instead of building it anew, and send only the components that systems look up.
 
+## Planned: globally visible entities
+
+Decided, not built ([#111](https://github.com/UnbrokenTechnology/latchengine/issues/111)). A flag on an entity gives every server a copy of it every tick, at any distance. It is for the rare entity that something far away depends on, such as the detonator of a remote-controlled bomb. Set it very rarely: the cost is flagged entities times servers.
+
+The thing that reacts watches the thing that acts. The detonator changes only itself; the bomb holds the detonator's `Key`, looks it up and explodes. So only the owner changes an entity, and nobody has to find out who owns the bomb.
+
 ## Not built
 
+- **Checking how far queries look** against the margin ([#112](https://github.com/UnbrokenTechnology/latchengine/issues/112)).
+- **Remote views**, such as a screen that shows what a far camera sees ([#113](https://github.com/UnbrokenTechnology/latchengine/issues/113)).
 - **Links between bodies** (`DistanceLink`, any relation entity). They have no place, so they are refused. The rule is known (a linked group is copied whole, [order-free solver](order-free-solver.md#two-servers)), but finding a group that lies on several servers takes more than one round of packets.
 - **Sources and clients that follow their actor.** After a hand-over the new owner has no source for it and the seat of the old one is retired, so the actor stands still unless it gets inputs by key. An AI sees only what its own server owns. A client is shown only its own server's entities.
 - **Pickups across a border**: collector and item must be on one server ([architecture-layers.md](architecture-layers.md#facts-and-responses)).

@@ -4,6 +4,7 @@ use super::command::Command;
 use super::compiled_system::CompiledSystem;
 use super::key_index::KeyedWorld;
 use super::{AccessError, Key, RandomStream, Rolls, TickInfo};
+use crate::ecs::query::{QueryView, QueryViews};
 use crate::ecs::{ArchetypeStorage, ColumnError, Component, ComponentId, EntityBuilder};
 use std::cell::Cell;
 use std::ptr::NonNull;
@@ -24,6 +25,7 @@ pub struct Chunk<'a> {
     pub(crate) len: usize,
     pub(crate) owned: KeyedWorld<'a>,
     pub(crate) ghosts: KeyedWorld<'a>,
+    pub(crate) views: &'a QueryViews,
     pub(crate) commands: &'a Mutex<Vec<Command>>,
     /// Bit `i` set: the write view of `system.writes[i]` was taken.
     pub(crate) taken: Cell<u64>,
@@ -126,6 +128,19 @@ impl<'a> Chunk<'a> {
             Some(value) => Ok(Some(value)),
             None => self.ghosts.get::<T>(key).map_err(column),
         }
+    }
+
+    /// This tick's view `V` of component `T`, declared with `queries`:
+    ///
+    /// ```ignore
+    /// let grid = chunk.query::<Position, SpatialGrid>()?;
+    /// grid.for_each_near(position, radius, |near| neighbours += 1);
+    /// ```
+    ///
+    /// It shows all entities, border copies included, as they were at the
+    /// start of the tick.
+    pub fn query<T: Component, V: QueryView<T>>(&self) -> Result<&'a V, AccessError> {
+        super::query_access::declared::<T, V>(&self.system.name, &self.system.queries, self.views)
     }
 
     /// Despawn the entity at `row` of this chunk at the end of the tick.

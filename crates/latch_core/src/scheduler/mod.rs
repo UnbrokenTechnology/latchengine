@@ -45,6 +45,7 @@ mod history;
 mod key;
 mod key_index;
 mod neighbours;
+mod query_access;
 mod random_stream;
 mod relation_owner;
 mod schedule;

@@ -1,5 +1,92 @@
 # Generic Query Accelerator System Design
 
+## 0. What is built
+
+The grid, the BVH and the inverted index are built and wired into the scheduler ([#33](https://github.com/UnbrokenTechnology/latchengine/issues/33)). Sections 1 to 12 are the design they come from; where the two differ, this section is right. Code: `crates/latch_core/src/ecs/query/`.
+
+| View | Question | Calls |
+|---|---|---|
+| `SpatialGrid` (the default) | what is near, by centre | `for_each_near`, `nearest` |
+| `Bvh` | what does this ray hit; what is near, by surface, when sizes differ | `first_hit`, `first_hit_where`, `hits`, `for_each_near` |
+| `InvertedIndex` | who has this value (faction, team) | `get`, `values` |
+
+"What is near" and "what does this ray hit" need no registration: every schedule offers both on `Position`.
+
+```rust
+System::new("look")
+    .reads::<Position>()
+    .writes::<Target>()
+    .queries::<Position, Bvh>()
+    .each(|chunk| {
+        let bvh = chunk.query::<Position, Bvh>()?;
+        // bvh.first_hit(&Ray::between(from, to))
+        Ok(())
+    })
+```
+
+Other components opt in when the schedule is built:
+
+```rust
+let mut views = QueryViews::standard();
+views.register::<Faction, _>(InvertedIndex::default()); // Faction implements Attribute
+let schedule = Schedule::build_with_views(systems, views)?;
+```
+
+A game can write its own view with the `QueryView<T>` trait.
+
+**When.** The views that some system declares are built once per tick, after the inputs and before the first system, from owned entities and border copies. They show the state at the start of the tick. A view no system declares costs nothing. A system may not query a view after an earlier system wrote a component the view is built from: `Schedule::build` refuses it, as it does for lookups.
+
+**Order.** Answers come in an order fixed by the place in the world and the `Key`: the grid by cell then key, the BVH by Morton code then key (level boxes first), `hits` by distance along the ray then key, the index by value then key. Threads, storage order and which server owns what do not change it. All of it is integer math.
+
+**State.** Views are scratch: not in snapshots, hashes or history. After a rollback they are built again.
+
+**Limits.**
+- With several servers, the border margin must cover the query radius, or the ray length, plus the largest body ([border-exchange.md](border-exchange.md#the-margin)). This is not checked ([#112](https://github.com/UnbrokenTechnology/latchengine/issues/112)). To follow one known entity at any distance, see [globally visible entities](border-exchange.md#planned-globally-visible-entities).
+- A grid search whose radius covers more than about two cells per entity scans everything instead, and allocates.
+- A ray has 2^30 steps between its ends; a hit is the first step inside a shape. An odd diameter counts 5 micrometres short in radius.
+
+**Not built:** sweep-and-prune, CSR graph, event index, `for_pairs`, swept shapes, incremental updates. Collision and the level index still use their own structures.
+
+### Cost
+
+Average / median / slowest ms per tick over 60 ticks, after 10 to warm up. Machine: Kevin, Windows x86-64, 24 threads. One body per cubic metre in a layer 4 m high, all moving. "Build" is the whole rebuild; every other row asks one question **per body**, for all bodies, on all threads. The loop over everything runs at 10,000 bodies only.
+
+`cargo run --release -p latch_core --example query_bench`
+
+Alike sizes (radius 0.1 to 0.5 m):
+
+| Part | 10,000 bodies | 100,000 | 1,000,000 |
+|---|---|---|---|
+| grid: build | 0.24 / 0.23 / 0.36 | 0.84 / 0.84 / 0.90 | 3.85 / 3.81 / 4.15 |
+| BVH: build | 0.39 / 0.39 / 0.42 | 1.14 / 1.14 / 1.24 | 8.82 / 8.76 / 9.54 |
+| index: build | 0.20 / 0.20 / 0.24 | 1.19 / 1.18 / 1.26 | 5.02 / 4.99 / 5.50 |
+| grid: centres within 1 m | 0.38 / 0.38 / 0.47 | 2.35 / 2.32 / 2.66 | 31.31 / 30.97 / 35.65 |
+| BVH: surfaces within 0.5 m | 0.37 / 0.40 / 0.44 | 3.10 / 3.08 / 3.33 | 43.04 / 42.41 / 54.54 |
+| BVH: first hit of a 50 m ray | 1.61 / 1.59 / 2.37 | 17.35 / 17.25 / 19.09 | 206.35 / 203.27 / 253.87 |
+| index: keys of a faction | 0.05 / 0.05 / 0.11 | 0.07 / 0.07 / 0.09 | 0.27 / 0.27 / 0.35 |
+| loop: centres within 1 m | 5.38 / 4.67 / 6.95 | not run | not run |
+| loop: surfaces within 0.5 m | 6.67 / 7.67 / 7.86 | not run | not run |
+| loop: keys of a faction | 1.37 / 1.34 / 1.84 | not run | not run |
+
+Mixed sizes (one body in 1,000 has a radius of 5 to 20 m):
+
+| Part | 10,000 bodies | 100,000 | 1,000,000 |
+|---|---|---|---|
+| grid: build | 0.22 / 0.22 / 0.25 | 0.83 / 0.83 / 0.94 | 4.03 / 4.02 / 4.86 |
+| BVH: build | 0.38 / 0.38 / 0.42 | 1.16 / 1.16 / 1.24 | 8.84 / 8.82 / 9.45 |
+| index: build | 0.21 / 0.21 / 0.23 | 1.17 / 1.17 / 1.23 | 4.99 / 4.96 / 5.48 |
+| grid: centres within 1 m | 0.38 / 0.38 / 0.42 | 2.37 / 2.33 / 2.80 | 32.16 / 31.41 / 38.25 |
+| BVH: surfaces within 0.5 m | 0.53 / 0.54 / 0.59 | 4.33 / 4.26 / 4.94 | 61.50 / 61.12 / 72.92 |
+| BVH: first hit of a 50 m ray | 1.65 / 1.54 / 2.19 | 17.13 / 16.85 / 18.86 | 203.95 / 204.79 / 230.70 |
+| index: keys of a faction | 0.05 / 0.05 / 0.08 | 0.07 / 0.07 / 0.14 | 0.24 / 0.24 / 0.45 |
+| loop: centres within 1 m | 6.44 / 6.73 / 7.46 | not run | not run |
+| loop: surfaces within 0.5 m | 7.41 / 7.69 / 7.90 | not run | not run |
+| loop: keys of a faction | 1.54 / 1.50 / 1.84 | not run | not run |
+
+Allocations: none in 20 rebuilds of all three views once warm, and a 50-tick game allocates as often with views as without (`tests/query_views_allocate_nothing.rs`, inside a rayon pool).
+
+Tests: `tests/query_views_match_brute_force.rs` (each view against a loop, several seeds) and `tests/query_views_in_ticks.rs` (threads, storage order, two servers, rollback).
+
 ## 1. Core Idea: Query Accelerators (QAs)
 A **QA** is a read-only structure (per tick) built from the **current** world buffer and consumed by systems to answer queries without per-entity searches/allocations.
 

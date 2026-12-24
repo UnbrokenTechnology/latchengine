@@ -14,6 +14,7 @@ pub mod mixed_pair;
 pub mod mixed_scene;
 pub mod pile_overlap;
 pub mod pressed_in;
+pub mod query_scene;
 pub mod sand_scene;
 pub mod server_pair;
 pub mod sim_tick;

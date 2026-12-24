@@ -56,7 +56,7 @@ No rule for resolvers in general is decided ([#12](https://github.com/UnbrokenTe
 | Making the three passes the official tick model in the ECS doc | **Open** ([#12 comment](https://github.com/UnbrokenTechnology/latchengine/issues/12#issuecomment-7625471074)). The scheduler covers the ordering without it. | – |
 
 Known gaps:
-- `crates/latch_core/src/ecs/query/` still has the older `RelationBuffer` and `QueryRegistry`. Collision no longer uses them, and the scheduler's relations are not built on them.
+- `crates/latch_core/src/ecs/query/` still has the older `RelationBuffer` and `QueryRegistry` beside the query views. Collision no longer uses them, and the scheduler's relations are not built on them.
 - `run_world` systems see no border copies unless they use `run_world_with_copies` ([system-scheduler.md](system-scheduler.md#not-done-yet)).
 
 Alternative for "solve every relation generically": contacts and joints both write position, so one resolver per relation kind would break the one-resolver-per-component rule and undo each other's work. One motion resolver that takes several relation kinds, each giving "find my pairs" and "correct this pair", keeps the rule. Not decided.
@@ -89,6 +89,7 @@ Idea, not built: "sub-tick processing for graph coloring" at borders for cross-e
 | A tick depends only on the state at its start and its inputs, so restore + re-run gives the same bits, on any number of servers or threads | **Built** and tested in one process (one to four servers) | `tests/schedule_replay.rs`, `tests/schedule_two_servers.rs`, `crates/latch_net/tests/border_exchange.rs` |
 | The same bits on every CPU and operating system | **Built** and tested on Windows x86-64 and macOS arm64, not yet on Linux | [same-bits.md](same-bits.md), `crates/latch_net/tests/golden_replay.rs`, [#14](https://github.com/UnbrokenTechnology/latchengine/issues/14) |
 | One authoritative server per 192 m cell; hand-over as snapshot, transfer, resume; read-only border copies | **Built** for servers in one process, any number and any assignment of cells; links between bodies are refused at present | [border-exchange.md](border-exchange.md), [#27](https://github.com/UnbrokenTechnology/latchengine/issues/27) |
+| Globally visible entities: a rarely set flag that gives every server a copy, at any distance; what reacts watches what acts | **Decided**, not built | [border-exchange.md](border-exchange.md#planned-globally-visible-entities), [#111](https://github.com/UnbrokenTechnology/latchengine/issues/111) |
 | Save and restore the whole owned state at a tick boundary (`Snapshot`: tick, seed, every owned column's current buffer) | **Built** | `scheduler/snapshot.rs`; snapshot cost in `examples/schedule_bench.rs` |
 | Bytes from scripts, the network and saves are checked against the declared component layout; a save whose layout changed is refused | **Built**: `Snapshot::to_bytes`/`from_bytes`, `define_component!(T { fields }, "name")` | `ecs/layout.rs`, [scheduler docs](system-scheduler.md#when-a-component-changes) |
 | After `Game::restore`, the caller queues recorded inputs again from `next_tick()` | **Built** | [GETTING_STARTED.md](../GETTING_STARTED.md) |
@@ -121,7 +122,7 @@ Idea, not built: "sub-tick processing for graph coloring" at borders for cross-e
 | Upright character, boxes, ramps, stairs | **Built** | [solid-level.md](solid-level.md), [walking.md](walking.md) |
 | Capsules, boxes and ball joints as general bodies | **Decided** as later work | [#51](https://github.com/UnbrokenTechnology/latchengine/issues/51) |
 | 100,000 awake grains in one 16 ms tick | **Open** | [#54](https://github.com/UnbrokenTechnology/latchengine/issues/54) |
-| Uniform grid as the default accelerator; BVH for ray casts and mixed sizes | **Decided** (grid default); BVH, SAP and other accelerators not built | [query_accelerator_design.md](query_accelerator_design.md), [#33](https://github.com/UnbrokenTechnology/latchengine/issues/33) |
+| Uniform grid as the default accelerator; BVH for ray casts and mixed sizes | **Built**: grid, BVH and inverted index as query views. SAP, CSR graph and event index not built | [query_accelerator_design.md](query_accelerator_design.md), [#33](https://github.com/UnbrokenTechnology/latchengine/issues/33) |
 | Hilbert-ordered grid cells for cache locality | **Idea**, benchmark first | [#18](https://github.com/UnbrokenTechnology/latchengine/issues/18) |
 
 Alternatives compared, none chosen:
@@ -174,4 +175,4 @@ Sources: [PR #85](https://github.com/UnbrokenTechnology/latchengine/pull/85), wi
 | Item | Status | Where |
 |---|---|---|
 | Criterion timings and a one-shot count of instructions, cycles and allocations, behind a `#[benchmark]` macro, both comparing with a baseline | **Built**. Cache misses are not counted yet ([#17](https://github.com/UnbrokenTechnology/latchengine/issues/17)) | [benchmarks.md](benchmarks.md), `crates/bench/` |
-| Scheduler, region resolver and order-free solver benchmarks | **Built** | `crates/latch_core/examples/` |
+| Scheduler, query view, region resolver and order-free solver benchmarks | **Built** | `crates/latch_core/examples/` |

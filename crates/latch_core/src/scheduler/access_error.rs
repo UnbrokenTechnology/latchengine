@@ -19,6 +19,12 @@ pub enum AccessError {
         system: String,
         component: ComponentId,
     },
+    #[error("system '{system}' queries {view} of component {component} without declaring it")]
+    UndeclaredQuery {
+        system: String,
+        view: &'static str,
+        component: ComponentId,
+    },
     #[error("system '{system}' rolls random stream {stream} without declaring it")]
     UndeclaredStream {
         system: String,

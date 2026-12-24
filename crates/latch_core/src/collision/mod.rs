@@ -21,6 +21,7 @@ mod cell_bins;
 mod cluster_hits;
 mod counting_sort;
 mod disjoint_writer;
+pub(crate) use disjoint_writer::DisjointWriter;
 mod distance_link;
 mod fallback_normal;
 mod floor_contact;

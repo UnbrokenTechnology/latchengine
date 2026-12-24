@@ -3,6 +3,7 @@
 use super::compiled_system::CompiledSystem;
 use super::system::SystemCode;
 use super::{DeclaredStream, Key, ScheduleError, System};
+use crate::ecs::query::QueryViews;
 use crate::ecs::{Component, ComponentId};
 
 /// Systems that run together: none writes a component another one in the
@@ -33,14 +34,24 @@ pub(crate) struct Stage {
 pub struct Schedule {
     pub(crate) systems: Vec<CompiledSystem>,
     pub(crate) stages: Vec<Stage>,
+    pub(crate) views: QueryViews,
 }
 
 impl Schedule {
+    /// With the [standard](QueryViews::standard) query views.
     pub fn build(systems: Vec<System>) -> Result<Self, ScheduleError> {
+        Self::build_with_views(systems, QueryViews::standard())
+    }
+
+    /// With the query views that `views` registers.
+    pub fn build_with_views(
+        systems: Vec<System>,
+        mut views: QueryViews,
+    ) -> Result<Self, ScheduleError> {
         let mut compiled: Vec<CompiledSystem> = Vec::with_capacity(systems.len());
         let mut stage_of: Vec<usize> = Vec::with_capacity(systems.len());
         for system in systems {
-            let system = compile(system)?;
+            let system = compile(system, &mut views)?;
             if compiled.iter().any(|s| s.name == system.name) {
                 return Err(ScheduleError::DuplicateName { name: system.name });
             }
@@ -84,6 +95,7 @@ impl Schedule {
         Ok(Self {
             systems: compiled,
             stages,
+            views,
         })
     }
 
@@ -113,12 +125,13 @@ impl Schedule {
     }
 }
 
-fn compile(system: System) -> Result<CompiledSystem, ScheduleError> {
+fn compile(system: System, views: &mut QueryViews) -> Result<CompiledSystem, ScheduleError> {
     let System {
         name,
         reads,
         writes,
-        lookups,
+        mut lookups,
+        queries,
         streams,
         code,
     } = system;
@@ -128,6 +141,17 @@ fn compile(system: System) -> Result<CompiledSystem, ScheduleError> {
         .into_iter()
         .filter(|c| !writes.contains(c))
         .collect();
+    // A view reads other entities, so it is a lookup of all it is built from.
+    for &(id, view) in &queries {
+        let Some(reads) = views.use_view(id) else {
+            return Err(ScheduleError::UnknownView {
+                system: name,
+                view,
+                component: id.component,
+            });
+        };
+        lookups.extend_from_slice(reads);
+    }
     let lookups = sorted(lookups);
     if reads.is_empty() && writes.is_empty() {
         return Err(ScheduleError::EmptyAccess { name });
@@ -147,6 +171,7 @@ fn compile(system: System) -> Result<CompiledSystem, ScheduleError> {
         reads,
         writes,
         lookups,
+        queries: queries.into_iter().map(|(id, _)| id).collect(),
         streams,
         filter,
         code,
