@@ -1,7 +1,16 @@
-# Hilbert Curve Sharding (an idea to try)
+# Hilbert curve sharding
 
-> **Status: an idea to try. Not decided, not implemented.**
-> The current server-authority design is in `.github/instructions/networking.instructions.md` (fixed ~192 m cells, consistent hash ring). That design still applies. This page records an alternative Steven wants to try, so it is not lost. Do not build it until it has been benchmarked and agreed. Use 2 has been [measured](#measured-ranges-against-a-hash-ring); Use 1 has not.
+> **Status.** Use 2, servers own ranges of a Hilbert curve: **decided, not built**. Use 1, grid cells in curve order in memory: an idea, to be measured first ([#18](https://github.com/UnbrokenTechnology/latchengine/issues/18)).
+
+## The decision
+
+- **Each server owns one contiguous range of cells along a Hilbert curve**, so its area is in one piece and most neighbors are on the same server.
+- **Ranges follow the load all the time.** Each border between two ranges knows the load of the whole curve and heads for an even share. Cells move only between servers whose ranges touch.
+- **Each game sets its cell size.** The planned default is 48 m. `CellGrid` takes any size; its default is 192 m until ranges are built.
+
+Why: ranges copied fewer bodies across borders than a hash ring that sheds load in every run, and with 48 m cells they kept a huge crowd balanced ([measured](#measured-ranges-against-a-hash-ring)).
+
+**Not solved: a tight crowd of players.** Most of it is within the margin of several servers whatever the cell size. The cost of a copy has to be measured first.
 
 ## Source
 
@@ -86,26 +95,16 @@ And from his Post 3 reply (2025-11-29), on Use 1:
 - **Rebalancing is simple.** Moving a boundary on a 1D list is easy. Moving boundaries in a 2D grid is not. Shedding only boundary cells, and only to the adjacent server, keeps each server's area in one piece.
 - **Use 1 (memory layout):** Hilbert-ordered grid cells would put vertical and diagonal neighbours closer in RAM. That could mean fewer cache-line fetches per neighbour scan. He was not sure this beats the cost of computing the index, and wanted to measure it.
 
-## How it relates to the current networking doc
+## Ranges compared with a hash ring
 
-The current design (`.github/instructions/networking.instructions.md`, `docs/architecture.md`):
-
-- **Cells:** "Fixed spatial regions (~192 m grid, tunable)". "One cell = one authoritative server instance". MMO scaling: "Cell size: 128-256 m with 2-cell hysteresis".
-- **Scheduling:** "Consistent hash ring". "Workers auto-balance load via consistent hashing".
-- **Hand-off:** "snapshot → transfer → resume (no dual authority)".
-- **Membership:** gossip (SWIM-style), embedded Raft leader, "Automatic reassignment on failure".
-
-Differences:
-
-| | Current doc | Hilbert idea |
+| | Hash ring | Hilbert ranges |
 |---|---|---|
-| Unit of authority | One fixed ~192 m cell per server instance | A contiguous range of (smaller) cells along a Hilbert curve |
-| How cells map to servers | Consistent hash ring: cells land on pseudo-random points, so neighbouring cells usually go to different servers | Contiguous ranges: neighbouring cells usually go to the same server |
-| What is balanced | Number of cells (the ring spreads keys evenly) | Number of entities (roughly total entities / server count) |
-| Reaction to crowds | None described beyond reassignment on failure | Overloaded server sheds boundary cells to the adjacent server |
-| Server joins/leaves | Ring moves few keys | Ranges would be split or merged (not yet described) |
+| How cells map to servers | Cells land on pseudo-random points, so neighboring cells usually go to different servers | Neighboring cells usually go to the same server |
+| What is balanced | Number of cells | Load |
+| Reaction to crowds | None, unless a server sheds cells | A range gives up cells at its ends |
+| Server joins or leaves | Few keys move | Ranges are split or merged (not designed) |
 
-What could stay as it is: fixed tick, rollback, the snapshot → transfer → resume hand-off, gossip membership, Raft leader, combat bubbles. The idea changes how cells are assigned to servers. It does not change how one transfer works.
+Ranges change how cells are assigned to servers. They do not change the fixed tick, rollback, the hand-over (snapshot, transfer, resume), gossip membership or combat bubbles.
 
 ## Measured: ranges against a hash ring
 
@@ -150,7 +149,7 @@ The margin is 12.2 m (bodies of 0.8 m and equal mass). All numbers are medians o
 - A cell cannot be split. Where one cell of the crowd holds more than a server's share, no rule balances it.
 - A tight crowd is the hard case. Smaller cells spread who owns it, but most of it is then within the margin of several servers, so its copies become most of the work. How much a copy costs against an owned body is not measured.
 - With 192 m cells on 16 servers the ring that sheds balances a huge crowd best: it can hand a cell to any server, a range only to its neighbor.
-- Neighbors alone (question 7) leave a slope of loads across 64 servers. A limit of 20% per tick instead of 5% did not help; totals mend it.
+- Neighbors alone leave a slope of loads across 64 servers. A limit of 20% per tick instead of 5% did not help; totals mend it.
 - Totals that follow a huge crowd all the time, with 48 m cells, have nothing to catch up.
 - Cells do go back and forth where they are too big to balance: with the Hilbert rules, at worst 29% of cell moves were undone within a second. At a million bodies and 48 m cells it was under 6%.
 
@@ -158,14 +157,11 @@ Not measured: time per tick, network delay, bodies that collide, servers that jo
 
 ## Open questions
 
-1. Does it replace the consistent hash ring, or only the cell-to-server assignment (with the ring kept for bubbles, services or other work)?
-2. Cell size along the curve: keep ~192 m cells, or use much smaller cells so boundaries can move in small steps?
-3. 2D or 3D curve? Most large worlds shard on the ground plane. What curve order fits the i32 world (about 43 km per axis at the default scale)?
-4. Load measure: entity count (his text), players, or measured CPU time per cell?
-5. Who decides a boundary move, and when? The Raft leader, or the two neighbours? How is the move made deterministic and tick-aligned so that rollback and replay still work?
-6. Hysteresis and rate limits, so boundaries do not swing back and forth.
-7. Only adjacent servers can swap load. If server A is overloaded and C is idle, load must pass through B. How fast can that cascade be?
-8. Where does a newly joined server go on the curve, and how are a leaving server's cells split between its two neighbours?
-9. Hilbert locality is not perfect. Where the curve folds, neighbouring cells can be on different servers. How do cross-server interactions work there (combat bubbles, the existing border handling)?
-10. Does replay stay identical with a different number of servers? He wants that (Post 2 reply).
-11. Use 1 needs measurement first. That needs a cache-miss benchmark, such as the xctrace-based harness from Post 4, which is not in this repo.
+1. What does a copy cost against an owned body? It decides the cell size for tight crowds.
+2. 2D or 3D curve? Most large worlds shard on the ground plane. What curve order fits the i32 world (about 43 km per axis at the default scale)?
+3. Load measure: entities owned, entities owned and copied, players, or measured CPU time per cell?
+4. Who decides a border move, and when? The Raft leader, or the two neighbors? How is the move tied to a tick so that rollback and replay still work?
+5. Hysteresis and rate limits, so borders do not swing back and forth.
+6. Load from an overloaded server to an idle one passes through the servers between them. After a late start that took 98 to 463 ticks for a million bodies with 48 m cells. Is that fast enough?
+7. Where does a newly joined server go on the curve, and how are a leaving server's cells split between its two neighbors?
+8. Use 1 needs a benchmark that counts cache misses.

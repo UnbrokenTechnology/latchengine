@@ -10,7 +10,7 @@ use crate::tiles::Tiles;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rule {
-    /// The hash ring of the networking doc: cells never move.
+    /// A consistent hash ring: cells never move.
     Ring,
     /// The ring with bounded loads: a server above 125% of the mean passes
     /// cells on to the next one on the ring with room.

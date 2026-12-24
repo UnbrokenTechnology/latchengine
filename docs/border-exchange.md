@@ -18,7 +18,7 @@ Nothing else changes: `Game::step`, `Sources`, `Authority` and `Server` work as 
 | Part | Crate | Job |
 |---|---|---|
 | `CellGrid`, `CellId` | `latch_net::cell` | Which cell a position is in, in whole numbers. Squares on x and z, any height |
-| `AuthorityMap` | `latch_net::authority` | Which server owns a cell: **one function**. A hash ring or Hilbert ranges replace it and nothing else |
+| `AuthorityMap` | `latch_net::authority` | Which server owns a cell: **one function**. Hilbert ranges will replace it and nothing else |
 | `Territory` | `latch_net::territory` | Who owns an entity, and who needs a copy of it |
 | `BorderExchange` | `latch_net::exchange` | The protocol, for any number of servers |
 | `PeerEnd` | `latch_net::transport` | The connection between two servers. `in_process::peers()` is the only implementation |
@@ -78,7 +78,7 @@ The thing that reacts watches the thing that acts. The detonator changes only it
 - **Links between bodies** (`DistanceLink`, any relation entity). They have no place, so they are refused. The rule is known (a linked group is copied whole, [order-free solver](order-free-solver.md#two-servers)), but finding a group that lies on several servers takes more than one round of packets.
 - **Sources and clients that follow their actor.** After a hand-over the new owner has no source for it and the seat of the old one is retired, so the actor stands still unless it gets inputs by key. An AI sees only what its own server owns. A client is shown only its own server's entities.
 - **Pickups across a border**: collector and item must be on one server ([architecture-layers.md](architecture-layers.md#facts-and-responses)).
-- Separate processes, a wire format for `EntityBatch`, discovery, the hash ring or ranges, failover, combat bubbles, a tick shared through the wall clock.
+- Separate processes, a wire format for `EntityBatch`, discovery, Hilbert ranges, failover, combat bubbles, a tick shared through the wall clock.
 - Running ahead without waiting. A server could guess the copies and run again when they differ; in one process there is nothing to gain.
 - Hysteresis at the border. A body that trembles on it is handed over each time; that costs one record and changes no result.
 

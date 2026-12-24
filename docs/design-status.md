@@ -103,8 +103,8 @@ Idea, not built: "sub-tick processing for graph coloring" at borders for cross-e
 | Spawns from outside the tick (a player joining) logged as inputs | **Built** for `Game::spawn` (logged per tick, added again when the tick is run again); despawns from outside the tick have no call yet | [rollback.md](rollback.md) |
 | How to store the 16 past states: a full snapshot per tick, copies of only the pages written, or deltas | **Built**, measured: copies of the columns written, into reused buffers; columns not written are shared. Per page and without a copy are **ideas** | [rollback.md](rollback.md#what-it-costs) |
 | A server knows from the tick clock that it is falling behind and sheds load to nearby servers | **Idea** | – |
-| Servers join and leave like pods; work moves to new ones | **Idea**; gossip, Raft and the hash ring are in the networking doc, load-driven moves are not | [#27](https://github.com/UnbrokenTechnology/latchengine/issues/27) |
-| Assign servers contiguous Hilbert-curve ranges sized by entity count | **Idea**, measured against a hash ring | [hilbert-curve-sharding.md](hilbert-curve-sharding.md), [#18](https://github.com/UnbrokenTechnology/latchengine/issues/18) |
+| Servers join and leave like pods; work moves to new ones | **Idea**; gossip and Raft are in the networking doc | [#27](https://github.com/UnbrokenTechnology/latchengine/issues/27) |
+| Assign servers contiguous Hilbert-curve ranges sized by entity count | **Decided**, not built; measured against a hash ring | [hilbert-curve-sharding.md](hilbert-curve-sharding.md), [#18](https://github.com/UnbrokenTechnology/latchengine/issues/18) |
 | Background work queue: about 1.5 ms per frame for pathfinding, streaming and AI; jobs yield with resume tokens; deterministic jobs run on snapshots and commit at the next tick | **Idea**; the budget is in the defaults table | – |
 | Optional state-hash challenges between nodes; per-session tokens | **Idea** | – |
 

@@ -74,7 +74,7 @@ A Rust-first, scripting language compatible (TypeScript/JavaScript first; any la
 - Simulation: fixed 16 ms tick (62.5 Hz), 2-tick input buffer, 16-tick (256 ms) rollback
 - Authority: Cells (spatial regions) + Combat Bubbles (temporary combat instances)
 - Replication: Delta compression, interest management, lag compensation
-- Self-organizing servers: Gossip (SWIM) + Raft leader election + consistent hashing
+- Self-organizing servers: Gossip (SWIM) + Raft leader election + Hilbert-curve ranges of cells
 - Determinism: Seeded RNG, no wall-clock, stable iteration, platform-stable math
 
 ## Asset Pipeline
