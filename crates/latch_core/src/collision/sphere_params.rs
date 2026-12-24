@@ -1,6 +1,7 @@
 //! Constants of the sphere contact model.
 
 use super::{BoxWalls, SleepParams};
+use crate::Fraction;
 
 /// Motion and contact model for equal spheres. All lengths are in engine units.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -16,9 +17,9 @@ pub struct SphereParams {
     /// predicted path, so no unlisted pair can touch.
     pub contact_margin: i32,
     /// Velocity factor applied once per tick to grains that touched anything.
-    pub linear_damping: f32,
+    pub linear_damping: Fraction,
     /// Share of the tangential relative displacement removed per contact and tick.
-    pub tangent_friction: f32,
+    pub tangent_friction: Fraction,
     /// When grains fall asleep and wake.
     pub sleep: SleepParams,
 }

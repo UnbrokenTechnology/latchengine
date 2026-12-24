@@ -1,6 +1,6 @@
 use latch_core::{
     ecs::EntityBuilder,
-    level,
+    level::{self, NORMAL},
     scheduler::{Schedule, Simulation, TickInputs},
     Body, Game, Key, LevelBox, Position, Velocity,
 };
@@ -24,6 +24,11 @@ fn pos(game: &Game) -> Position {
 }
 fn go(game: &mut Game, x: f64, y: f64, z: f64) {
     game.input(PLAYER, Velocity::metres_per_second(x, y, z).unwrap());
+}
+/// What the player stands on, as a unit vector.
+fn normal(g: &Game) -> [f64; 3] {
+    let normal = g.ground(PLAYER).unwrap().normal;
+    normal.map(|c| f64::from(c) / f64::from(NORMAL))
 }
 fn ticks(game: &mut Game, n: usize) {
     for _ in 0..n {
@@ -99,9 +104,9 @@ fn sphere_contacts_edges_and_corners_without_a_square_invisible_margin() {
             Body::sphere(0.3).unwrap(),
         );
         ticks(&mut game, 1);
-        let ground = game.ground(PLAYER).unwrap();
-        assert!((ground.normal[0] - 0.4).abs() < 0.0001);
-        assert!((ground.normal[2] - dz / 0.3).abs() < 0.0001);
+        let normal = normal(&game);
+        assert!((normal[0] - 0.4).abs() < 0.0001);
+        assert!((normal[2] - dz / 0.3).abs() < 0.0001);
     }
     let mut g = Game::new();
     g.spawn_box(Key(1), block([0., 0., 0.], [2.; 3])).unwrap();
@@ -154,7 +159,7 @@ fn flush_tiles_do_not_slow_movers() {
                     at([-1. + speed * TICK_SECS * i as f64, height, 0.]),
                     "tick {i}"
                 );
-                assert_eq!(g.ground(PLAYER).unwrap().normal, [0., 1., 0.]);
+                assert_eq!(normal(&g), [0., 1., 0.]);
             }
         }
     }
@@ -181,7 +186,7 @@ fn slope_rest_descent_and_jump() {
     go(&mut g, -4., 0., 1.);
     for i in 1..=40 {
         ticks(&mut g, 1);
-        let normal = g.ground(PLAYER).unwrap().normal;
+        let normal = normal(&g);
         assert!((normal[0] + 0.5).abs() < 1e-7);
         assert!((pos(&g).y - start.y + (6400. * i as f64 / 3f64.sqrt()).round() as i32).abs() <= 2);
     }
@@ -502,7 +507,7 @@ fn diagonal_grade_supports_a_stationary_character() {
     go(&mut g, 0., -30., 0.);
     ticks(&mut g, 15);
     let p = pos(&g);
-    let n = g.ground(PLAYER).unwrap().normal;
+    let n = normal(&g);
     assert!(n[0].abs() > 0.05 && n[2].abs() > 0.05);
     assert!((p.y as f64 - 60000. - 42000. / n[1]).abs() < 2.);
     ticks(&mut g, 100);

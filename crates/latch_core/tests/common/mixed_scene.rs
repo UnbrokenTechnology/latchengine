@@ -260,7 +260,7 @@ pub fn empty_space() -> SphereParams {
     SphereParams {
         gravity: [0; 3],
         walls: latch_core::collision::BoxWalls::OPEN,
-        linear_damping: 1.0,
+        linear_damping: latch_core::Fraction::ALL,
         sleep: latch_core::collision::SleepParams::OFF,
         ..super::sand_scene::params(super::sand_scene::DIAMETER)
     }

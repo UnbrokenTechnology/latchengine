@@ -1,6 +1,6 @@
 //! Exact nearest points on a vertical segment and an oriented box. All
 //! distances are in native position units. A sphere is a zero length segment.
-use super::{point, LevelBox, NORMAL};
+use super::{point, LevelBox, ONE};
 
 use glam::{DMat3, DQuat, DVec3};
 
@@ -53,7 +53,7 @@ impl Solid {
     pub fn new(id: u64, b: LevelBox) -> Self {
         let center = point(b.center);
         let half = point(b.size) * 0.5;
-        let rotation = DQuat::from_array(b.rotation.map(|a| a as f64 / NORMAL)).normalize();
+        let rotation = DQuat::from_array(b.rotation.map(|a| a as f64 / ONE)).normalize();
         let axes = DMat3::from_quat(rotation);
         let span =
             axes.x_axis.abs() * half.x + axes.y_axis.abs() * half.y + axes.z_axis.abs() * half.z;
