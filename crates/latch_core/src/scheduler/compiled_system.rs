@@ -1,4 +1,5 @@
 use super::system::SystemCode;
+use super::DeclaredStream;
 use crate::ecs::ComponentId;
 
 /// A system after validation, with normalized access lists.
@@ -10,6 +11,8 @@ pub(crate) struct CompiledSystem {
     pub writes: Vec<ComponentId>,
     /// Components read on other entities (sorted, deduplicated).
     pub lookups: Vec<ComponentId>,
+    /// Random streams it rolls.
+    pub streams: Vec<DeclaredStream>,
     /// Components a row must have: reads and writes (sorted).
     pub filter: Vec<ComponentId>,
     pub code: SystemCode,

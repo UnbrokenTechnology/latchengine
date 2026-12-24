@@ -19,6 +19,11 @@ pub enum AccessError {
         system: String,
         component: ComponentId,
     },
+    #[error("system '{system}' rolls random stream {stream} without declaring it")]
+    UndeclaredStream {
+        system: String,
+        stream: &'static str,
+    },
     #[error("system '{system}' took the write view of component {component} twice in one chunk")]
     WriteTakenTwice {
         system: String,

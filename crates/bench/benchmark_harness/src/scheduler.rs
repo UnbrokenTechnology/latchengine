@@ -32,6 +32,7 @@ define_component!(Health, 8_304, "HarnessHealth");
 #[repr(C)]
 struct Cooldown(i32);
 define_component!(Cooldown, 8_305, "HarnessCooldown");
+latch_core::define_random_stream!(Regenerate, 1);
 
 fn schedule() -> Schedule {
     Schedule::build(vec![
@@ -47,13 +48,17 @@ fn schedule() -> Schedule {
                 }
                 Ok(())
             }),
-        System::new("regenerate").writes::<Health>().each(|c| {
-            let (keys, health) = (c.keys()?, c.write::<Health>()?);
-            for (h, key) in health.iter_mut().zip(keys) {
-                h.now = (h.now + (c.info().random(*key, 2) % 5) as i32 - 2).clamp(0, h.max);
-            }
-            Ok(())
-        }),
+        System::new("regenerate")
+            .writes::<Health>()
+            .rolls::<Regenerate>()
+            .each(|c| {
+                let (keys, health) = (c.keys()?, c.write::<Health>()?);
+                let rolls = c.rolls::<Regenerate>()?;
+                for (h, key) in health.iter_mut().zip(keys) {
+                    h.now = (h.now + (rolls.of(*key).next_u64() % 5) as i32 - 2).clamp(0, h.max);
+                }
+                Ok(())
+            }),
         System::new("cool down").writes::<Cooldown>().each(|c| {
             for cooldown in c.write::<Cooldown>()?.iter_mut() {
                 cooldown.0 = if cooldown.0 <= 0 { 30 } else { cooldown.0 - 1 };

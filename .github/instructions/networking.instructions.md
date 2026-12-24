@@ -25,7 +25,7 @@ applyTo: "crates/latch_net/**"
 ```rust
 // ✅ ALLOWED
 let pos = entity.position + velocity * FIXED_DT;
-let rng = seeded_rng(entity.id, tick);
+let mut rng = chunk.rolls::<CriticalHit>()?.of(key); // a declared random stream; see docs/same-bits.md
 
 // ❌ FORBIDDEN
 let time = std::time::SystemTime::now();  // Non-deterministic

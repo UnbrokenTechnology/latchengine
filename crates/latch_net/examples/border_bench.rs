@@ -46,6 +46,7 @@ struct Thrust {
     z: i32,
 }
 define_component!(Thrust { x, z }, "border_bench.Thrust");
+latch_core::define_random_stream!(Regen, 1);
 
 const CELL: i32 = CELL_METRES * 100_000;
 
@@ -65,14 +66,18 @@ fn schedule() -> Schedule {
             }
             Ok(())
         });
-    let regen = System::new("regen").writes::<Health>().each(|c| {
-        let (keys, h) = (c.keys()?, c.write::<Health>()?);
-        for i in 0..c.len() {
-            let r = c.info().random(keys[i], 2);
-            h[i].hp = (h[i].hp + (r % 5) as i32 - 2).clamp(0, h[i].max);
-        }
-        Ok(())
-    });
+    let regen = System::new("regen")
+        .writes::<Health>()
+        .rolls::<Regen>()
+        .each(|c| {
+            let (keys, h) = (c.keys()?, c.write::<Health>()?);
+            let rolls = c.rolls::<Regen>()?;
+            for i in 0..c.len() {
+                let r = rolls.of(keys[i]).next_u64();
+                h[i].hp = (h[i].hp + (r % 5) as i32 - 2).clamp(0, h[i].max);
+            }
+            Ok(())
+        });
     let cooldown = System::new("cooldown").writes::<Cooldown>().each(|c| {
         for x in c.write::<Cooldown>()?.iter_mut() {
             x.left = if x.left <= 0 { 30 } else { x.left - 1 };

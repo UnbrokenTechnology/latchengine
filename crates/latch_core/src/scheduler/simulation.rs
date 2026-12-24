@@ -600,8 +600,10 @@ impl Simulation {
             prepare_world_system(world, system, swaps);
             if let SystemCode::World(f) = &mut system.code {
                 let mut output = super::WorldOutput {
-                    tick: info.tick,
+                    info,
                     system: index,
+                    name: &system.name,
+                    streams: &system.streams,
                     commands: commands.get_mut().unwrap(),
                     events: pending.get_mut().unwrap(),
                 };

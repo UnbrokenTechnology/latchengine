@@ -2,9 +2,12 @@
 //! joined by the exchange, and compares them tick by tick.
 #![allow(dead_code)]
 
+pub mod golden;
 pub mod grains;
 #[path = "../../../latch_core/tests/common/logic_game.rs"]
 pub mod logic_game;
+#[path = "../../../latch_core/tests/common/mixed_scene.rs"]
+pub mod mixed_scene;
 #[path = "../../../latch_core/tests/common/sand_scene.rs"]
 pub mod sand_scene;
 
@@ -29,7 +32,7 @@ impl Placed for logic_game::Pos {
     }
 }
 
-/// An input for `tick`, given to server `to` before it runs `tick + late`.
+/// An input for `tick`, given to server `to` (modulo their number) before it runs `tick + late`.
 #[derive(Clone, Copy, Debug)]
 pub struct Given<T> {
     pub tick: u64,
@@ -78,7 +81,7 @@ pub struct Ran {
     pub traffic: Traffic,
 }
 
-const SEED: u64 = 0xC0FFEE;
+pub const SEED: u64 = 0xC0FFEE;
 
 impl<T: Component + Copy + Send + Sync> Case<'_, T> {
     fn length(&self) -> u64 {
@@ -87,17 +90,28 @@ impl<T: Component + Copy + Send + Sync> Case<'_, T> {
 
     /// One server, every input on time.
     pub fn alone(&self) -> Ran {
+        self.one_server(false)
+    }
+
+    /// One server that gets the late inputs late and rolls back for them.
+    pub fn alone_with_rollback(&self) -> Ran {
+        self.one_server(true)
+    }
+
+    fn one_server(&self, late: bool) -> Ran {
         let mut game = Game::from_simulation(Simulation::new((self.schedule)(), SEED));
         for (key, entity) in (self.scene)() {
             game.spawn(key, entity).unwrap();
         }
-        for i in &self.inputs {
-            game.input_at(i.tick, i.key, i.value).unwrap();
-        }
         let mut log = Log::default();
-        for _ in 0..self.length() {
-            game.step().unwrap();
-            log.note(game.next_tick() - 1, game.simulation());
+        for now in 0..self.length() {
+            for i in &self.inputs {
+                if i.tick + if late { i.late } else { 0 } == now {
+                    game.input_at(i.tick, i.key, i.value).unwrap();
+                }
+            }
+            game.step_observed(|_, _| {}, |tick, sim| log.note(tick, sim))
+                .unwrap();
         }
         Ran {
             log,
@@ -144,7 +158,7 @@ impl<T: Component + Copy + Send + Sync> Case<'_, T> {
         let mut log = Log::default();
         for now in 0..self.length() {
             for i in &self.inputs {
-                if i.to == me && i.tick + i.late == now {
+                if i.to % servers == me && i.tick + i.late == now {
                     game.input_at(i.tick, i.key, i.value).unwrap();
                 }
             }

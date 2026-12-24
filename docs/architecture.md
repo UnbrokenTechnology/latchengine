@@ -70,7 +70,7 @@ Temporary high-frequency simulation regions spawned during combat. Merge back af
 - Seeded RNG (no `rand::random()`)
 - No wall-clock reads in gameplay
 - Stable iteration order (ECS)
-- Platform-stable math (controlled SIMD)
+- The same bits on every CPU, proven by recorded games: see [same-bits.md](same-bits.md)
 
 ### Rollback Networking
 

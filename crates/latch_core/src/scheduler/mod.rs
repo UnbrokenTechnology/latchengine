@@ -8,6 +8,8 @@
 //! * [`System`]: a name, the components it reads, writes and looks up on
 //!   other entities, and its code: a function over tiles of rows ([`Chunk`])
 //!   or, for whole-world code such as collision, a function of the world.
+//! * [`RandomStream`]: one reason to roll random numbers, declared by the
+//!   one system that rolls it.
 //! * [`Schedule`]: systems in order. Their result is the same as running
 //!   them one after another in that order; the schedule groups independent
 //!   systems into stages that run in parallel, and rejects at build time
@@ -43,6 +45,7 @@ mod history;
 mod key;
 mod key_index;
 mod neighbours;
+mod random_stream;
 mod relation_owner;
 mod schedule;
 mod schedule_error;
@@ -62,8 +65,11 @@ pub use chunk::Chunk;
 pub use entity_batch::EntityBatch;
 pub use entity_record::EntityRecord;
 pub use history::{History, ROLLBACK_TICKS};
+pub(crate) use key::mix;
 pub use key::{Key, KEY_COMPONENT_ID};
 pub use neighbours::{Neighbours, Proposal};
+pub(crate) use random_stream::DeclaredStream;
+pub use random_stream::{RandomStream, Rolls};
 pub use relation_owner::relation_owner;
 pub use schedule::Schedule;
 pub use schedule_error::ScheduleError;
