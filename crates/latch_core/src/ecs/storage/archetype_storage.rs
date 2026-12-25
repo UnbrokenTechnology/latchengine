@@ -11,7 +11,10 @@ use std::{
     ops::Range,
     ptr::{self, NonNull},
     slice,
-    sync::{Arc, OnceLock},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc, OnceLock,
+    },
 };
 use thiserror::Error;
 
@@ -144,11 +147,9 @@ impl BytePage {
         idx
     }
 
-    fn extend(&mut self, count: usize) -> Range<usize> {
+    fn extend(&mut self, count: usize) {
         assert!(self.len + count <= self.capacity_rows);
-        let start = self.len;
         self.len += count;
-        start..self.len
     }
 
     fn slice_bytes(&self, row_start: usize, rows: usize) -> &[u8] {
@@ -278,14 +279,24 @@ pub enum StorageError {
     EntityPool(PoolError),
     #[error("index {index} out of bounds for len {len}")]
     IndexOutOfBounds { index: usize, len: usize },
-    #[error("not enough entity ids provided (expected {expected}, got {got})")]
-    NotEnoughEntities { expected: usize, got: usize },
+}
+
+/// Names the contents a column had at some time. No other contents of any
+/// column in this process ever get the same one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Revision(u64);
+
+impl Revision {
+    fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
 }
 
 pub struct ComponentColumn {
     // A cache can hold this token while the current buffer is unchanged.
-    // Only watched columns allocate one. A restored column gets a new token.
-    revision: OnceLock<Arc<()>>,
+    // Only watched columns take one. A restored column gets a new token.
+    revision: OnceLock<Revision>,
     plan: ColumnPlan,
     rows_per_page: usize,
     stride: usize,
@@ -294,13 +305,16 @@ pub struct ComponentColumn {
     mask: usize,
     cur_pages: Vec<BytePage>,
     nxt_pages: Vec<BytePage>,
+    /// Emptied pages (one per buffer), for the next rows: a page is asked
+    /// for once.
+    spare: Vec<[BytePage; 2]>,
     len: usize,
 }
 
 impl ComponentColumn {
-    /// Identity of the current contents for read-only caches. Compare with Arc::ptr_eq.
-    pub fn revision(&self) -> &Arc<()> {
-        self.revision.get_or_init(|| Arc::new(()))
+    /// Identity of the current contents, for read-only caches.
+    pub fn revision(&self) -> Revision {
+        *self.revision.get_or_init(Revision::next)
     }
 
     pub fn new(plan: ColumnPlan, rows_per_page: usize) -> Self {
@@ -318,6 +332,7 @@ impl ComponentColumn {
             mask,
             cur_pages: Vec::new(),
             nxt_pages: Vec::new(),
+            spare: Vec::new(),
             revision: OnceLock::new(),
             len: 0,
         }
@@ -384,22 +399,34 @@ impl ComponentColumn {
         gidx
     }
 
-    pub fn alloc_bulk(&mut self, mut count: usize) -> Vec<Range<usize>> {
+    /// Append `count` rows. They hold no values yet.
+    pub fn alloc_bulk(&mut self, mut count: usize) {
         self.revision.take();
-        let mut spans = Vec::new();
         while count > 0 {
             let page_idx = self.ensure_page_with_space();
             let available = self.rows_per_page - self.cur_pages[page_idx].len();
             let take = available.min(count);
-            let range_local = self.cur_pages[page_idx].extend(take);
+            self.cur_pages[page_idx].extend(take);
             self.nxt_pages[page_idx].extend(take);
-            let start = (page_idx << self.shift) | range_local.start;
-            let end = start + take;
-            spans.push(start..end);
             self.len += take;
             count -= take;
         }
-        spans
+    }
+
+    /// Drop every row and keep the memory.
+    pub fn clear(&mut self) {
+        self.revision.take();
+        self.len = 0;
+        while !self.cur_pages.is_empty() {
+            self.retire_last_page();
+        }
+    }
+
+    fn retire_last_page(&mut self) {
+        if let (Some(mut cur), Some(mut nxt)) = (self.cur_pages.pop(), self.nxt_pages.pop()) {
+            (cur.len, nxt.len) = (0, 0);
+            self.spare.push([cur, nxt]);
+        }
     }
 
     pub fn write_cur_at(&mut self, gidx: usize, bytes: &[u8]) -> Result<(), ColumnError> {
@@ -643,16 +670,10 @@ impl ComponentColumn {
             .map(|page| page.is_full())
             .unwrap_or(true)
         {
-            self.cur_pages.push(BytePage::with_capacity(
-                self.rows_per_page,
-                self.stride,
-                self.align,
-            ));
-            self.nxt_pages.push(BytePage::with_capacity(
-                self.rows_per_page,
-                self.stride,
-                self.align,
-            ));
+            let new = || BytePage::with_capacity(self.rows_per_page, self.stride, self.align);
+            let [cur, nxt] = self.spare.pop().unwrap_or_else(|| [new(), new()]);
+            self.cur_pages.push(cur);
+            self.nxt_pages.push(nxt);
         }
         self.cur_pages.len() - 1
     }
@@ -698,18 +719,20 @@ impl ComponentColumn {
             return Ok(());
         }
 
-        let mut cur_tmp = vec![0u8; self.stride];
-        {
-            let src = self.cur_pages[from_page].row_bytes(from_local);
-            cur_tmp.copy_from_slice(src);
+        let stride = self.stride;
+        for pages in [&mut self.cur_pages, &mut self.nxt_pages] {
+            if from_page == to_page {
+                let page = &mut pages[to_page];
+                let bytes = page.slice_bytes_mut(0, page.len);
+                let from = from_local * stride;
+                bytes.copy_within(from..from + stride, to_local * stride);
+            } else {
+                let [from, to] = pages
+                    .get_disjoint_mut([from_page, to_page])
+                    .expect("two pages of the column");
+                to.write_row(to_local, from.row_bytes(from_local));
+            }
         }
-        let mut nxt_tmp = vec![0u8; self.stride];
-        {
-            let src = self.nxt_pages[from_page].row_bytes(from_local);
-            nxt_tmp.copy_from_slice(src);
-        }
-        self.cur_pages[to_page].write_row(to_local, &cur_tmp);
-        self.nxt_pages[to_page].write_row(to_local, &nxt_tmp);
         Ok(())
     }
 
@@ -731,8 +754,7 @@ impl ComponentColumn {
             .map(|page| page.len() == 0)
             .unwrap_or(false)
         {
-            self.cur_pages.pop();
-            self.nxt_pages.pop();
+            self.retire_last_page();
         }
     }
 
@@ -825,6 +847,11 @@ impl ArchetypeStorage {
     #[inline]
     pub fn plan(&self) -> &ArchetypePlan {
         self.plan.as_ref()
+    }
+
+    /// The plan to hold on to without a copy.
+    pub(crate) fn shared_plan(&self) -> &Arc<ArchetypePlan> {
+        &self.plan
     }
 
     #[inline]
@@ -985,33 +1012,26 @@ impl ArchetypeStorage {
         Ok(gidx)
     }
 
-    pub fn alloc_bulk(
-        &mut self,
-        count: usize,
-        mut entities: impl Iterator<Item = EntityId>,
-    ) -> Result<Vec<Range<usize>>, StorageError> {
-        let spans = self.entity_ids.alloc_bulk(count);
-        let mut written = 0usize;
-        for span in &spans {
-            for gidx in span.clone() {
-                if let Some(eid) = entities.next() {
-                    self.entity_ids.write_at(gidx, eid);
-                    written += 1;
-                } else {
-                    return Err(StorageError::NotEnoughEntities {
-                        expected: count,
-                        got: written,
-                    });
-                }
-            }
+    /// Append `count` rows, the entities of which `entity` gives by row. The
+    /// caller writes their values.
+    pub fn alloc_bulk(&mut self, count: usize, mut entity: impl FnMut(usize) -> EntityId) {
+        for row in self.len..self.len + count {
+            let at = self.entity_ids.alloc_one();
+            debug_assert_eq!(row, at, "entity id allocation mismatch");
+            self.entity_ids.write_at(at, entity(row));
         }
         for column in &mut self.columns {
-            let column_spans = column.alloc_bulk(count);
-            debug_assert_eq!(spans, column_spans, "column bulk allocation mismatch");
+            column.alloc_bulk(count);
+            debug_assert_eq!(column.len, self.len + count, "column allocation mismatch");
         }
         self.len += count;
-        debug_assert_eq!(self.len, self.entity_ids.len_total());
-        Ok(spans)
+    }
+
+    /// Drop every row and keep the memory.
+    pub fn clear(&mut self) {
+        self.entity_ids.clear();
+        self.columns.iter_mut().for_each(ComponentColumn::clear);
+        self.len = 0;
     }
 
     /// Add rows at the end or drop rows from the end until there are `rows`.
@@ -1019,7 +1039,7 @@ impl ArchetypeStorage {
     pub(crate) fn resize(&mut self, rows: usize) -> Result<(), StorageError> {
         if rows > self.len {
             let more = rows - self.len;
-            self.alloc_bulk(more, std::iter::repeat_n(EntityId::MAX, more))?;
+            self.alloc_bulk(more, |_| EntityId::MAX);
         } else {
             // The highest rows, so no other row moves.
             self.free_bulk_swap_remove((rows..self.len).collect(), |_, _| {})?;

@@ -13,8 +13,8 @@ use super::{EntityBatch, EntityRecord, Key, Schedule, SimError, TickInfo, TickIn
 use crate::ecs::query::{CopyMargin, ViewSource};
 use crate::ecs::storage::ComponentColumn;
 use crate::ecs::{
-    ArchetypeId, ArchetypeLayout, ColumnError, Component, ComponentId, Entity, EntityBuilder,
-    PageBudget, World,
+    raw_codec, ArchetypeId, ArchetypeLayout, ColumnError, Component, ComponentId, Entity,
+    EntityBuilder, PageBudget, World, WorldError,
 };
 use crate::{game::Axis, Position, Velocity};
 use latch_env::memory::Memory;
@@ -285,42 +285,53 @@ impl Simulation {
             snapshot.tick,
             snapshot.seed,
             snapshot.archetypes.iter().map(|image| {
-                let columns = image.columns.iter().map(Vec::as_slice).collect();
+                let columns = image.columns.iter().map(Vec::as_slice);
                 (&image.layout, image.rows, columns)
             }),
         )
     }
 
-    /// Rebuild the owned state from whole columns: per archetype its
-    /// layout, row count and one byte run per component in layout order.
-    pub(crate) fn restore_columns<'a>(
+    /// Fill the world anew from whole columns: per archetype its layout, row
+    /// count and one byte run per component in layout order. The world's
+    /// memory is used again. Columns that do not fit are refused before
+    /// anything changes.
+    pub(crate) fn restore_columns<'a, C>(
         &mut self,
         tick: u64,
         seed: u64,
-        archetypes: impl Iterator<Item = (&'a ArchetypeLayout, usize, Vec<&'a [u8]>)>,
-    ) -> Result<(), SimError> {
-        let budget = self.world.page_budget();
-        let mut world = World::with_page_budget(budget);
-        let mut keys = KeyIndex::default();
-        keys.reserve(self.keys.len());
-        for (layout, rows, columns) in archetypes {
-            let entities = world.spawn_raw_bulk(layout, rows, &columns)?;
-            let key_column = layout.components().iter().position(|&c| c == Key::id());
-            if let Some(k) = key_column {
-                let (raw, _) = columns[k].as_chunks::<8>();
-                for (bytes, entity) in raw.iter().zip(entities) {
-                    keys.insert(Key(u64::from_le_bytes(*bytes)), entity);
-                }
+        archetypes: impl Iterator<Item = (&'a ArchetypeLayout, usize, C)> + Clone,
+    ) -> Result<(), SimError>
+    where
+        C: Iterator<Item = &'a [u8]> + Clone,
+    {
+        for (layout, rows, columns) in archetypes.clone() {
+            let (expected, got) = (layout.components().len(), columns.clone().count());
+            if expected != got {
+                return Err(WorldError::ComponentCountMismatch { expected, got }.into());
+            }
+            for (&component, bytes) in layout.components().iter().zip(columns) {
+                raw_codec(component)?.check_column(rows, bytes)?;
             }
         }
+        self.world.clear();
+        self.keys.clear();
+        for (layout, rows, columns) in archetypes.filter(|&(_, rows, _)| rows > 0) {
+            let key_column = layout.components().iter().position(|&c| c == Key::id());
+            let raw = key_column.and_then(|k| columns.clone().nth(k));
+            let mut raw = raw.unwrap_or(&[]).as_chunks::<8>().0.iter();
+            let keys = &mut self.keys;
+            self.world.append_rows(layout, rows, columns, |entity| {
+                if let Some(bytes) = raw.next() {
+                    keys.insert(Key(u64::from_le_bytes(*bytes)), entity);
+                }
+            })?;
+        }
         if let Some(axis) = self.plane {
-            axis.project(&mut world);
+            axis.project(&mut self.world);
         }
         self.events.clear();
-        self.restored_slots = world.allocated_slots();
-        self.world = world;
-        self.keys = keys;
-        self.ghosts = World::with_page_budget(budget);
+        self.restored_slots = self.world.allocated_slots();
+        self.ghosts.clear();
         self.ghost_keys.clear();
         self.restores = self.restores.wrapping_add(1);
         self.tick = tick;
@@ -379,7 +390,7 @@ impl Simulation {
                     placed.push((Key(u64::from_le_bytes(*raw)), either.id, row));
                 }
             }
-            self.world.resize_archetype(&either.layout, b.len())?;
+            self.world.resize_archetype(either.layout(), b.len())?;
         }
         for (key, archetype, row) in placed {
             let entity = self.world.assign_row(left.remove(&key), archetype, row)?;
@@ -391,7 +402,7 @@ impl Simulation {
 
         for archetype in &frame.archetypes {
             let was = before(archetype.id);
-            let components = archetype.layout.components();
+            let components = archetype.layout().components();
             for (index, (&component, image)) in
                 components.iter().zip(&archetype.columns).enumerate()
             {
@@ -733,4 +744,30 @@ fn spawn_record(world: &mut World, record: &EntityRecord) -> Result<crate::ecs::
     let layout = ArchetypeLayout::new(parts.iter().map(|(id, _)| *id).collect());
     let slices: Vec<&[u8]> = parts.iter().map(|(_, bytes)| *bytes).collect();
     Ok(world.spawn_raw(&layout, &slices)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn columns_that_do_not_fit_are_refused_before_anything_changes() {
+        let mut sim = Simulation::new(Schedule::build(Vec::new()).unwrap(), 1);
+        let at = EntityBuilder::new().with(Position { x: 1, y: 2, z: 3 });
+        sim.spawn(Key(1), at).unwrap();
+        let hash = sim.state_hash();
+        let good = ArchetypeLayout::new(vec![Key::id()]);
+        let bad = ArchetypeLayout::new(vec![Key::id(), Position::id()]);
+        let (key, short) = (7u64.to_le_bytes(), [0; 5]);
+        let mut columns = [&key[..], &short[..]];
+        if bad.components()[0] != Key::id() {
+            columns.reverse();
+        }
+        for count in [2, 1] {
+            let images = [(&good, vec![&key[..]]), (&bad, columns[..count].to_vec())];
+            let images = images.iter().map(|(l, c)| (*l, 1, c.iter().copied()));
+            assert!(sim.restore_columns(9, 9, images).is_err());
+            assert_eq!((sim.state_hash(), sim.keys()), (hash, vec![Key(1)]));
+        }
+    }
 }

@@ -1,6 +1,6 @@
 //! Assemble the standalone level tools for the scheduled game.
 use crate::{
-    ecs::{ArchetypeStorage, Component, EntityBuilder, World},
+    ecs::{ArchetypeStorage, Component, EntityBuilder, Revision, World},
     level::{
         geometry::Solid,
         index::Index,
@@ -11,7 +11,6 @@ use crate::{
     Game, Key, Position, Velocity,
 };
 use rayon::prelude::*;
-use std::sync::Arc;
 
 /// Default movement, also available to custom schedules. Include once in
 /// place of free movement. Supply nearby level boxes as copies on a border.
@@ -102,7 +101,7 @@ fn free_motion(s: &mut ArchetypeStorage) -> Result<(), SystemError> {
 
 #[derive(Default)]
 struct CachedIndex {
-    revisions: Vec<(Arc<()>, Arc<()>)>,
+    revisions: Vec<(Revision, Revision)>,
     index: Index,
 }
 impl CachedIndex {
@@ -111,8 +110,8 @@ impl CachedIndex {
         if self.revisions.len() == ids.len()
             && ids.iter().zip(&self.revisions).all(|(&id, old)| {
                 let storage = world.storage(id).unwrap();
-                Arc::ptr_eq(storage.column(LevelBox::id()).unwrap().revision(), &old.0)
-                    && Arc::ptr_eq(storage.column(Key::id()).unwrap().revision(), &old.1)
+                storage.column(LevelBox::id()).unwrap().revision() == old.0
+                    && storage.column(Key::id()).unwrap().revision() == old.1
             })
         {
             return Ok(());
@@ -129,7 +128,7 @@ impl CachedIndex {
                 solids.extend(keys.iter().zip(*boxes).map(|(&k, &b)| Solid::new(k.0, b)));
             }
             next.revisions
-                .push((column.revision().clone(), key_column.revision().clone()));
+                .push((column.revision(), key_column.revision()));
         }
         next.index = Index::new(solids);
         *self = next;

@@ -28,6 +28,8 @@ pub struct PagedPool<T> {
     shift: u32,
     mask: usize,
     pages: Vec<Page<T>>,
+    /// Emptied pages, for the next items: a page is asked for once.
+    spare: Vec<Page<T>>,
 }
 
 impl<T> PagedPool<T> {
@@ -38,15 +40,14 @@ impl<T> PagedPool<T> {
             shift: rows_per_page.trailing_zeros(),
             mask: rows_per_page - 1,
             pages: Vec::new(),
+            spare: Vec::new(),
         }
     }
 
     pub fn clear(&mut self) {
-        for page in &mut self.pages {
+        for mut page in self.pages.drain(..) {
             page.clear();
-        }
-        if self.pages.len() > 1 {
-            self.pages.truncate(1);
+            self.spare.push(page);
         }
     }
 
@@ -128,7 +129,9 @@ impl<T> PagedPool<T> {
             idx
         } else {
             let idx = self.pages.len();
-            self.pages.push(Page::with_capacity(self.rows_per_page));
+            let page = self.spare.pop();
+            self.pages
+                .push(page.unwrap_or_else(|| Page::with_capacity(self.rows_per_page)));
             idx
         }
     }
@@ -245,7 +248,7 @@ impl<T> PagedPool<T> {
             .pop()
             .ok_or(PoolError::PageMissing { page: last_page })?;
         if self.pages[last_page].len() == 0 {
-            self.pages.pop();
+            self.spare.extend(self.pages.pop());
         }
         if gidx != last {
             *self.get_mut(gidx)? = tail;

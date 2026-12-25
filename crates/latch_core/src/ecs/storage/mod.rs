@@ -9,7 +9,7 @@ mod tile_mut;
 
 pub(crate) use archetype_storage::ComponentColumn;
 pub use archetype_storage::{
-    plan_archetype, ArchetypePlan, ArchetypeStorage, ColumnError, PageBudget, PlanError,
+    plan_archetype, ArchetypePlan, ArchetypeStorage, ColumnError, PageBudget, PlanError, Revision,
     StorageError,
 };
 pub use column::Column;
