@@ -4,7 +4,7 @@ Ideas for a faster order-free tick, largest first. None of them changes a result
 
 ## Where the time goes
 
-Order-free solver, 3,000 bodies, ms per tick (middle of eight runs on a 24-thread Windows x86-64 machine that was busy with other work, so only a rough guide):
+Order-free solver, 3,000 bodies, ms per tick (middle of three to eight runs on a 24-thread Windows x86-64 machine that was busy with other work, so only a rough guide):
 
 | Scene | 1 thread | 24 threads |
 |---|---:|---:|
@@ -13,11 +13,11 @@ Order-free solver, 3,000 bodies, ms per tick (middle of eight runs on a 24-threa
 | Rock slide (`slide`) | 30.1 | 8.8 |
 | Rolling logs made of linked spheres (`logs`) | 15.3 | 13.9 |
 | Scattered, all moving, almost no contacts (`sparse`) | 1.6 | 2.0 |
-| Lying about, 1 in 20 moving (`strewn`) | 1.9 | 2.1 |
-| Pile, all asleep (`pile_asleep`) | 0.8 | 1.1 |
+| Lying about, 1 in 20 moving (`strewn`) | 0.4 | 0.9 |
+| Pile, all asleep (`pile_asleep`) | 0.1 | 0.1 |
 
 - **Bodies that touch:** the solver's passes are most of the tick.
-- **Bodies apart or asleep:** the pair search is the largest part, then the set-up of the solve.
+- **Bodies apart:** the pair search is the largest part, then the set-up of the solve.
 - **Rollback:** keeping and going back are cheap. A step that is 16 ticks late costs 17 ticks, so only a cheap tick makes rollback cheap.
 
 ## Ideas
@@ -25,7 +25,7 @@ Order-free solver, 3,000 bodies, ms per tick (middle of eight runs on a 24-threa
 | Idea | Why |
 |---|---|
 | Solve bodies in spatial order | Neighbors in space are far apart in memory. With rows created cell by cell (`--order spatial`), big scenes run clearly faster, with the same results |
-| Sleeping bodies cost nothing | A tick still searches and visits every sleeper. Only awake bodies, and those they can reach within the tick, need it |
+| Sleeping bodies cost less still | They are not searched or solved, but every tick still reads, copies and writes back all of them |
 | Faster pair search | Every body is entered in every grid cell it overlaps and the entries are sorted by comparison. A counting sort needs neither |
 | No fresh memory every tick | A tick allocates its working memory anew and clears it on one thread |
 | Impact estimate on all threads | It runs on one thread. Which strike claims a body must stay in key order; the solves can run side by side |

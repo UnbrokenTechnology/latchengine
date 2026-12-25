@@ -90,7 +90,7 @@ fn can_land(apart: [f32; 3], gravity: [f32; 3], distance: f32) -> bool {
 }
 
 /// How far two bodies overlap at the start of the tick.
-fn overlap(a: &Body, b: &Body) -> f32 {
+pub(super) fn overlap(a: &Body, b: &Body) -> f32 {
     let apart = offset(a.motion.pos, b.motion.pos);
     reach(a, b) - dot(apart, apart).sqrt()
 }

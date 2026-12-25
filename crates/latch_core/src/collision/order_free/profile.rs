@@ -13,12 +13,14 @@
 //! and the last pass, and what the full solve costs beyond that is the
 //! passes between them.
 
+use super::active::{Active, Tuning};
 use super::body::Body;
 use super::gather::{gather_bodies, gather_links};
 use super::light_body::Press;
 use super::link_groups::LinkGroups;
 use super::relations::Relations;
 use super::solver::{solve, PassState, Scene};
+use super::tick::{at_rest, nothing_moves};
 use super::wake::{find_woken, Wake};
 use crate::collision::grain_writeback::write_back;
 use crate::collision::rest_state::is_asleep;
@@ -51,7 +53,8 @@ pub struct TickProfile {
     pub gather_ns: u64,
     /// Copy the links, group them, free motion of the groups.
     pub links_ns: u64,
-    /// The "is anything awake" scan before the pair search.
+    /// The "is anything awake" scan before the pair search, and choosing
+    /// and copying the bodies that are solved (see `active`).
     pub still_scan_ns: u64,
     /// Pair search: path boxes, grid entries, sort, pair tests, lists.
     pub pairs_ns: u64,
@@ -60,6 +63,8 @@ pub struct TickProfile {
     /// Waking of sleepers.
     pub wake_ns: u64,
     /// Final position, velocity and rest counter of every body.
+    /// Times of the pair search and the solve are summed over the rounds
+    /// if a tick is solved again with more bodies; the others are of the last.
     pub finish_ns: u64,
     /// Counting sleepers and woken bodies for `ResolverStats`.
     pub stats_ns: u64,
@@ -124,68 +129,98 @@ pub fn profiled_tick<G: GrainComponents>(
     profile.links_ns = lap(&mut clock);
 
     let margin = params.contact_margin.max(0) as u32;
-    let waking = bodies.iter().any(|b| b.wakes_above);
-    let still = !waking && bodies.iter().all(Body::is_still);
-    profile.still_scan_ns = lap(&mut clock);
-
-    let relations = if still {
-        Relations::none(bodies.len())
-    } else {
-        Relations::find(&bodies, &links, margin)
-    };
-    profile.pairs_ns = lap(&mut clock);
-
-    let scene = Scene {
-        bodies: &bodies,
-        relations: &relations,
-        links: &links,
-        params,
-    };
+    let still = nothing_moves(&bodies);
+    let mut active = if still { None } else { Active::choose(&bodies, params, config, Tuning::default()) };
+    let mut links = links;
+    // The members whose numbers `links` holds now.
+    let mut numbered: Option<Vec<u32>> = None;
     let passes = config.iterations;
-    if split {
-        let timed = |passes: usize, reach: usize| {
-            let start = Instant::now();
-            let state = solve(scene, passes, reach);
-            let spent = start.elapsed().as_nanos() as u64;
+    // As `tick::solve_part`: the active set is solved, and solved again
+    // wider if its check fails; the times of all rounds are added up.
+    let (solved, stats, kept) = loop {
+        if still {
+            let solved: Vec<GrainMotion> = bodies[..owned].iter().map(at_rest).collect();
+            profile.finish_ns = lap(&mut clock);
+            let asleep = solved.iter().filter(|m| is_asleep(m.rest, &params.sleep)).count();
+            let stats = ResolverStats { grains: owned, asleep, ..ResolverStats::default() };
+            profile.stats_ns = lap(&mut clock);
+            break (solved, stats, None);
+        }
+        let members = active.as_ref().map(Active::members);
+        if let (Some(members), false) = (&members, links.is_empty()) {
+            let mut place = vec![u32::MAX; bodies.len()];
+            for (k, &i) in members.iter().enumerate() {
+                place[i as usize] = k as u32;
+            }
+            links.renumber(|i| place[numbered.as_ref().map_or(i, |before| before[i as usize]) as usize]);
+        }
+        let part: Option<Vec<Body>> = members.as_ref().map(|m| m.iter().map(|&i| bodies[i as usize]).collect());
+        let solving: &[Body] = part.as_deref().unwrap_or(&bodies);
+        profile.still_scan_ns += lap(&mut clock);
+
+        let relations = Relations::find(solving, &links, margin);
+        profile.pairs_ns += lap(&mut clock);
+
+        let scene = Scene { bodies: solving, relations: &relations, links: &links, params };
+        if split {
+            let timed = |passes: usize, reach: usize| {
+                let start = Instant::now();
+                let state = solve(scene, passes, reach);
+                let spent = start.elapsed().as_nanos() as u64;
+                drop(state);
+                spent
+            };
+            let setup = timed(0, 0);
+            let estimate = timed(0, config.impact_reach);
+            let two = timed(passes.min(2), config.impact_reach);
+            profile.solve_setup_ns = setup;
+            profile.solve_estimate_ns = estimate.saturating_sub(setup);
+            profile.solve_first_last_ns = two.saturating_sub(estimate);
+            clock = Instant::now();
+            let state = solve(scene, passes, config.impact_reach);
+            let full = lap(&mut clock);
             drop(state);
-            spent
-        };
-        let setup = timed(0, 0);
-        let estimate = timed(0, config.impact_reach);
-        let two = timed(passes.min(2), config.impact_reach);
-        profile.solve_setup_ns = setup;
-        profile.solve_estimate_ns = estimate.saturating_sub(setup);
-        profile.solve_first_last_ns = two.saturating_sub(estimate);
-        clock = Instant::now();
+            profile.solve_middle_ns = full.saturating_sub(two);
+            clock = Instant::now();
+        }
         let state = solve(scene, passes, config.impact_reach);
-        let full = lap(&mut clock);
-        drop(state);
-        profile.solve_middle_ns = full.saturating_sub(two);
-        clock = Instant::now();
-    }
-    let state = solve(scene, passes, config.impact_reach);
-    profile.solve_ns = lap(&mut clock);
+        profile.solve_ns += lap(&mut clock);
 
-    let woken = find_woken(&bodies, &relations, &state, params, passes);
-    profile.wake_ns = lap(&mut clock);
+        if let (Some(active), Some(members)) = (&mut active, &members) {
+            if active.widen(members, |k| state.last[k].struck) {
+                numbered = Some(members.clone());
+                continue;
+            }
+        }
+        let woken = find_woken(solving, &relations, &state, params, passes);
+        profile.wake_ns = lap(&mut clock);
 
-    let solved: Vec<GrainMotion> = (0..owned)
-        .into_par_iter()
-        .map(|i| state.finish(i, scene, woken[i]))
-        .collect();
-    profile.finish_ns = lap(&mut clock);
+        let owned_here = members.as_ref().map_or(owned, |m| m.partition_point(|&i| (i as usize) < owned));
+        let moved: Vec<GrainMotion> = (0..owned_here).into_par_iter().map(|i| state.finish(i, scene, woken[i])).collect();
+        let solved = match &members {
+            None => moved,
+            Some(members) => {
+                let mut solved: Vec<GrainMotion> = bodies[..owned].iter().map(at_rest).collect();
+                for (&i, moved) in members.iter().zip(moved) {
+                    solved[i as usize] = moved;
+                }
+                solved
+            }
+        };
+        profile.finish_ns = lap(&mut clock);
 
-    let stats = ResolverStats {
-        grains: owned,
-        contacts: relations.pair_count(),
-        asleep: solved
-            .iter()
-            .filter(|m| is_asleep(m.rest, &params.sleep))
-            .count(),
-        woken: woken[..owned].iter().filter(|&&w| w != Wake::None).count(),
-        ..ResolverStats::default()
+        let stats = ResolverStats {
+            grains: owned,
+            contacts: relations.pair_count(),
+            asleep: solved.iter().filter(|m| is_asleep(m.rest, &params.sleep)).count(),
+            woken: woken[..owned_here].iter().filter(|&&w| w != Wake::None).count(),
+            ..ResolverStats::default()
+        };
+        profile.stats_ns = lap(&mut clock);
+        profile.pairs = relations.pair_count();
+        drop(scene);
+        break (solved, stats, Some((state, woken, relations, part, members)));
     };
-    profile.stats_ns = lap(&mut clock);
 
     for (archetype, first) in archetypes {
         let Some(storage) = world.storage_mut(archetype) else {
@@ -198,11 +233,11 @@ pub fn profiled_tick<G: GrainComponents>(
     profile.write_back_ns = lap(&mut clock);
 
     profile.bodies = bodies.len();
-    profile.pairs = relations.pair_count();
     profile.moving = bodies.iter().filter(|b| !b.is_still()).count();
     profile.still = still;
     clock = Instant::now();
-    drop((state, woken, solved, relations, links, bodies));
+    drop(active);
+    drop((kept, solved, links, bodies));
     profile.drop_ns = lap(&mut clock);
     Ok((stats, profile))
 }
