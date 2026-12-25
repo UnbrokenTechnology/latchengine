@@ -219,19 +219,14 @@ impl Cues {
     /// The server ran these ticks again after a late input. Call after
     /// `observe` and before `present` of the state they led to, which is
     /// also where their sounds come from.
-    pub(crate) fn corrected(
-        &mut self,
-        state: &Simulation,
-        scene: &mut Scene,
-        ticks: &[TickEvents],
-    ) {
-        let (Some(first), Some(last)) = (ticks.first(), self.shown) else {
+    pub(crate) fn corrected(&mut self, state: &Simulation, scene: &mut Scene, ticks: &TickEvents) {
+        let (Some(first), Some(last)) = (ticks.first_tick(), self.shown) else {
             return;
         };
-        self.again = Some((first.tick, last));
+        self.again = Some((first, last));
         self.confirmed.clear();
-        for tick in ticks {
-            self.hear(state, scene, &tick.events);
+        for (_, events) in ticks.iter() {
+            self.hear(state, scene, events);
         }
     }
 

@@ -36,15 +36,15 @@ impl GrainRows {
                 return Err(ResolverError::TooManyRows { rows });
             }
             layouts.push((id, start..rows));
-            let ids = storage.entity_id_pages()?;
+            let ids = storage.entity_id_pages();
             if let Ok(column) = storage.column(Key::id()) {
                 let keys = column.pages_read_typed::<Key>()?;
-                for (keys, ids) in keys.pages().iter().zip(ids.pages()) {
+                for (keys, ids) in keys.pages().iter().zip(ids) {
                     self.scratch
-                        .extend(keys.iter().zip(*ids).map(|(key, &id)| (key.0, id)));
+                        .extend(keys.iter().zip(ids).map(|(key, &id)| (key.0, id)));
                 }
             } else {
-                for page in ids.pages() {
+                for page in ids {
                     self.scratch
                         .extend(page.iter().map(|&id| (u64::from(id), id)));
                 }

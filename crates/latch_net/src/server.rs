@@ -2,9 +2,10 @@
 
 use latch_core::scheduler::{SimError, ROLLBACK_TICKS};
 use latch_core::time::{tick_at, tick_start_ms};
+use rayon::ThreadPoolBuilder;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
-use std::thread::{Builder, JoinHandle};
+use std::sync::{Arc, OnceLock};
+use std::thread::{Builder, JoinHandle, Thread};
 use std::time::{Duration, Instant};
 
 mod authority;
@@ -33,6 +34,8 @@ pub struct Finished {
 
 struct Shared {
     stop: AtomicBool,
+    /// Where the server sleeps between ticks, to be woken by `end`.
+    sleeper: OnceLock<Thread>,
     next_tick: AtomicU64,
 }
 
@@ -64,12 +67,21 @@ impl Server {
     fn launch(authority: Authority, ticks: Option<u64>) -> Result<Self, ServerError> {
         let shared = Arc::new(Shared {
             stop: AtomicBool::new(false),
+            sleeper: OnceLock::new(),
             next_tick: AtomicU64::new(authority.game.next_tick()),
         });
         let seen = shared.clone();
+        // Its own workers, and it runs on one of them: work handed in from
+        // outside a pool goes through a queue that asks for memory now and
+        // then. And a server that waits for another takes no thread from
+        // the rest of the program.
+        let workers = ThreadPoolBuilder::new()
+            .thread_name(|n| format!("latch-server-{n}"))
+            .build()
+            .map_err(std::io::Error::other)?;
         let thread = Builder::new()
             .name("latch-server".into())
-            .spawn(move || run(authority, &seen, ticks))?;
+            .spawn(move || workers.install(|| run(authority, &seen, ticks)))?;
         Ok(Self {
             shared,
             thread: Some(thread),
@@ -104,7 +116,9 @@ impl Server {
     fn end(&mut self) -> Option<std::thread::Result<Result<Finished, SimError>>> {
         let thread = self.thread.take()?;
         self.shared.stop.store(true, Ordering::Release);
-        thread.thread().unpark();
+        if let Some(sleeper) = self.shared.sleeper.get() {
+            sleeper.unpark();
+        }
         Some(thread.join())
     }
 }
@@ -121,6 +135,7 @@ fn run(
     shared: &Shared,
     ticks: Option<u64>,
 ) -> Result<Finished, SimError> {
+    let _ = shared.sleeper.set(std::thread::current());
     let first = authority.game.next_tick();
     let end = ticks.map_or(u64::MAX, |ticks| first.saturating_add(ticks));
     let start = Instant::now();

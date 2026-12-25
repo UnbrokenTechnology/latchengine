@@ -160,8 +160,8 @@ impl LockedCruise {
             .pages_write_typed::<G::Velocity>()?
             .into_tiles(tile_rows);
         let mut tail = rows;
-        let mut tiles = Vec::with_capacity(pos_tiles.len());
-        for (pos, vel) in pos_tiles.into_iter().zip(vel_tiles) {
+        let mut tiles = Vec::new();
+        for (pos, vel) in pos_tiles.zip(vel_tiles) {
             let (rows, after) = tail.split_at_mut(pos.rows.len());
             tiles.push((rows, pos, vel));
             tail = after;
@@ -249,7 +249,9 @@ impl LockedCruise {
             .par_chunks(storage.rows_per_page())
             .enumerate()
             .all(|(page, rows)| {
-                let state = positions.pages()[page].iter().zip(velocities.pages()[page]);
+                let positions = positions.pages().get(page).expect("as many pages");
+                let velocities = velocities.pages().get(page).expect("as many pages");
+                let state = positions.iter().zip(velocities);
                 rows.iter().zip(state).all(|((pos, group), (p, v))| {
                     let vel = self.groups[*group as usize].velocity;
                     G::load(*p, *v)

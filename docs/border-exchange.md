@@ -63,7 +63,7 @@ A server that ends ends the others: their `step` returns `NeighbourGone`, and `S
 
 About 5 (at 100,000) and 52 (at a million) bodies per tick leave each server. Beyond a fixed part for looking through all bodies, the cost follows the copies, about 0.1 microseconds each at a million bodies. Here two servers on one machine are slower than one, because they share its threads and memory; a second machine was not measured.
 
-**Memory is asked for once.** The copies fill the same world every tick. The memory of a packet that came in carries the next one that goes out, so it goes back and forth between two servers. Once warm, an exchange without inputs asks for none, also when entities change server; `tests/border_allocations.rs` accepts only zero. Compared side by side on a busier machine, this made the exchange about 15% to 40% shorter than building everything anew, which the table above still measured (a million bodies, 20% near the border: 13.7 ms before, 9.6 ms after).
+**Memory is asked for once.** The copies fill the same world every tick. The memory of a packet that came in carries the next one that goes out, so it goes back and forth between two servers. Once warm, a whole tick asks for none, the exchange and its inputs included, also when entities change server or an input comes late; `tests/border_allocations.rs` accepts only zero. Compared side by side on a busier machine, this made the exchange about 15% to 40% shorter than building everything anew, which the table above still measured (a million bodies, 20% near the border: 13.7 ms before, 9.6 ms after).
 
 A known way to make it cheaper, not built: send only the components that systems look up.
 
@@ -87,6 +87,6 @@ The thing that reacts watches the thing that acts. The detonator changes only it
 ## Proof
 
 - `crates/latch_net/tests/border_exchange.rs`: per tick, the servers' hashes add up to one server's and every entity has exactly one owner. A body that crosses at least 11 times; a collision across the border; 900 grains that come to rest on it; a late input that undoes a hand-over or makes one in the past, given to either server; 240 grains shoved about over 5 seeds, 0 to 16 ticks late, at either server; four servers at a corner; three servers with scattered cells narrower than the margin; spawns and despawns every tick. With copies that reach too little the same comparisons fail, as they must.
-- `crates/latch_net/tests/border_allocations.rs`: no allocations in a warm exchange, with hand-overs and a changing number of copies.
+- `crates/latch_net/tests/border_allocations.rs`: no allocations in a warm tick of two servers, with hand-overs, a changing number of copies and late inputs.
 - `crates/latch_net/tests/exchange_refusals.rs`: every refusal above; 16 ticks late counts and 17 does not, on both servers alike.
 - `crates/latch_net/tests/two_servers.rs`: two running `Server`s with a client each, walkers of the default game over a shared floor; a source on one server that an entity on the other reads; stopping either server.

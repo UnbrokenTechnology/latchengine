@@ -36,6 +36,7 @@
 //! every entity its systems look up.
 
 mod access_error;
+mod by_tick;
 mod chunk;
 mod command;
 mod compiled_system;
@@ -80,5 +81,6 @@ pub use snapshot::Snapshot;
 pub use state_frame::StateFrame;
 pub use system::{System, SystemError, WorldOutput};
 pub use tick_info::TickInfo;
+pub use by_tick::{ByTick, InputLog};
 pub use tick_inputs::TickInputs;
 pub use view::View;

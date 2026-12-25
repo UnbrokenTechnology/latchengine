@@ -143,8 +143,8 @@ impl Scene {
             for ((keys, pos), vel) in keys.pages().iter().zip(pos.pages()).zip(vel.pages()) {
                 states.extend(
                     keys.iter()
-                        .zip(*pos)
-                        .zip(*vel)
+                        .zip(pos)
+                        .zip(vel)
                         .map(|((&k, &p), &v)| (k, (p, v))),
                 );
             }

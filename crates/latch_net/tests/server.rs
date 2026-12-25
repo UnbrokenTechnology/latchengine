@@ -2,99 +2,21 @@
 //! the client is shown exactly the server's states, and nothing a client
 //! does or leaves undone reaches the server's clock.
 
-use latch_core::character::{CharacterSettings, Jump, Locomotion};
-use latch_core::feedback::{Pickup, Score};
+use latch_core::character::Locomotion;
 use latch_core::scheduler::{Simulation, StateFrame, View, ROLLBACK_TICKS};
 use latch_core::time::TICK_MS;
-use latch_core::{Game, Key, LevelBox, Position};
+use latch_core::{Key, Position};
 use latch_net::in_process::{self, STATES_WAITING};
-use latch_net::intents::{ai, Sources, WireIntent};
-use latch_net::seat::Seat;
+use latch_net::intents::ai;
 use latch_net::server::{Authority, Server, INPUT_AHEAD_TICKS};
-use latch_net::transport::{
-    ClientEnd, Disconnected, InputPacket, SeatGoal, ServerEnd, StatePacket,
-};
+use latch_net::transport::{ClientEnd, Disconnected, InputPacket, ServerEnd, StatePacket};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const HERO: Key = Key(1);
-const BOT: Key = Key(2);
-const TICKS: u64 = 120;
-
-/// Someone who walks and jumps, a bot that follows, and pickups that are
-/// despawned when reached.
-fn authority(link: impl ServerEnd + 'static) -> Authority {
-    let mut game = Game::new();
-    let floor = LevelBox::metres([0., -0.25, 0.], [40., 0.5, 40.]).unwrap();
-    game.spawn_box(Key(100), floor).unwrap();
-    let settings = CharacterSettings::default();
-    for (key, x) in [(HERO, 0.), (BOT, -3.)] {
-        let centre = Position::metres(x, settings.height / 2., 0.).unwrap();
-        let body = settings.at(centre).unwrap().with(Score::default());
-        game.spawn(key, body).unwrap();
-    }
-    for i in 0..6u32 {
-        let at = Position::metres(1.5 * f64::from(i) - 3., 0.9, 0.8).unwrap();
-        game.spawn(Key(200 + u64::from(i)), Pickup { points: 1 }.at(at))
-            .unwrap();
-    }
-    let seat = Seat::<Locomotion>::default();
-    let mut sources = Sources::default();
-    sources.possess(HERO, seat.clone());
-    sources.possess(
-        BOT,
-        ai(|me, state| {
-            let place = |key| state.get::<Position>(key).unwrap_or_default();
-            let toward = |a: i32, b: i32| (b - a).signum() as i8 * 100;
-            let (mine, theirs) = (place(me), place(HERO));
-            Locomotion::walking(toward(mine.x, theirs.x), toward(mine.z, theirs.z))
-        }),
-    );
-    let inlet = seat.serve(<Locomotion as WireIntent>::decode);
-    Authority::new(game, sources, vec![inlet], link)
-}
-
-fn lcg(seed: u64) -> impl FnMut(u64) -> u64 {
-    let mut state = seed;
-    move |bound| {
-        state = state
-            .wrapping_mul(6_364_136_223_846_793_005)
-            .wrapping_add(1);
-        (state >> 33) % bound
-    }
-}
-
-/// A seeded player: a direction for a while, sometimes a jump.
-fn script(seed: u64) -> Vec<Locomotion> {
-    let mut next = lcg(seed);
-    let mut goal = Locomotion::default();
-    (0..TICKS)
-        .map(|_| {
-            if next(8) == 0 {
-                let axis = |v: u64| (v as i32 * 127 - 127) as i8;
-                goal = Locomotion::walking(axis(next(3)), axis(next(3)));
-            }
-            goal.jump = match next(12) {
-                0 => Jump::TAKE_OFF_AND_SUSTAIN,
-                1..=5 => Jump::SUSTAIN,
-                _ => Jump::NONE,
-            };
-            goal
-        })
-        .collect()
-}
-
-fn packet(tick: u64, goal: Locomotion) -> InputPacket {
-    InputPacket {
-        tick,
-        shown: 0,
-        goals: vec![SeatGoal {
-            seat: 0,
-            goal: goal.encode().to_vec(),
-        }],
-    }
-}
+#[path = "common/server_scene.rs"]
+mod server_scene;
+use server_scene::*;
 
 /// Another transport: it delivers each packet before a chosen tick and
 /// keeps every state. The authority cannot tell the difference.
@@ -331,6 +253,54 @@ fn a_stalled_or_slow_client_does_not_slow_the_server() {
         assert!(ran <= due + 1, "never ahead of its clock: {ran} of {due}");
         assert!(ran * 10 >= due * 9, "{ran} of {due} ticks");
     }
+}
+
+#[test]
+fn a_state_published_again_does_not_repeat_corrected_events() {
+    let (server_end, mut client) = in_process::pair();
+    let mut authority = authority(server_end);
+    for _ in 0..10 {
+        authority.step().unwrap();
+    }
+    let jump = Locomotion {
+        jump: latch_core::character::Jump::TAKE_OFF_AND_SUSTAIN,
+        ..Locomotion::default()
+    };
+    client.send(packet(5, jump)).unwrap();
+    authority.step().unwrap();
+    authority.publish();
+    let mut corrected = Vec::new();
+    while let Ok(Some(state)) = client.receive() {
+        corrected.push(state.corrected.first_tick());
+    }
+    assert_eq!(corrected[corrected.len() - 2..], [Some(5), None]);
+}
+
+/// One actor's source goes and another's comes, so there are as many as
+/// before. Ticks run again from before that get the sources they had.
+#[test]
+fn going_back_past_a_change_of_actors_brings_their_sources_back() {
+    let run = |late: bool| {
+        let mut authority = authority(in_process::pair().0);
+        // Another goal each tick: one that is not asked for is missed.
+        let walk = || ai(|_, state| Locomotion::walking(10 * state.tick_number() as i8, 0));
+        authority.sources.forget(BOT);
+        authority.sources.possess(BOT, walk());
+        for tick in 0..12 {
+            if tick == 6 {
+                authority.sources.forget(BOT);
+                authority.sources.possess(Key(77), walk());
+            }
+            if tick == if late { 9 } else { 3 } {
+                let up = latch_core::Velocity::new(0, 500, 0);
+                authority.game.input_at(3, HERO, up).unwrap();
+            }
+            authority.step().unwrap();
+        }
+        assert_eq!(authority.game.rollbacks().count, u64::from(late));
+        authority.game.simulation().state_hash()
+    };
+    assert_eq!(run(true), run(false));
 }
 
 #[test]

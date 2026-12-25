@@ -143,8 +143,8 @@ fn assert_consistent(world: &World, model: &Model) {
         let rows = storage.entity_count();
         let rpp = storage.rows_per_page();
         rows_total += rows;
-        let id_pages = storage.entity_id_pages().unwrap();
-        assert_eq!(id_pages.len(), rows, "sidecar length");
+        let id_pages = storage.entity_id_pages();
+        assert_eq!(id_pages.flatten().count(), rows, "sidecar length");
         for column in storage.columns() {
             assert_eq!(column.len(), rows, "column and sidecar lengths differ");
             assert_eq!(column.page_count(), rows.div_ceil(rpp), "page count");

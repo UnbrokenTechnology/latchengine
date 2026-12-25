@@ -178,13 +178,13 @@ pub fn state_hash(world: &World) -> u64 {
     };
     for &arch in world.archetypes_with(Pos::id()) {
         let storage = world.storage(arch).unwrap();
-        let ids = storage.entity_id_pages().unwrap();
+        let ids: Vec<_> = storage.entity_id_pages().collect();
         let pos = storage.column(Pos::id()).unwrap().pages_read_typed::<Pos>().unwrap();
         let vel = storage.column(Vel::id()).unwrap().pages_read_typed::<Vel>().unwrap();
         for page in 0..pos.pages().len() {
             for i in 0..pos.pages()[page].len() {
                 let (p, v) = (pos.pages()[page][i], vel.pages()[page][i]);
-                eat(&ids.pages()[page][i].to_le_bytes());
+                eat(&ids[page][i].to_le_bytes());
                 for c in [p.x, p.y, p.z] {
                     eat(&c.to_le_bytes());
                 }
@@ -203,12 +203,12 @@ pub fn states_by_entity(world: &World) -> Vec<(u32, Pos, Vel)> {
     let mut out = Vec::new();
     for &arch in world.archetypes_with(Pos::id()) {
         let storage = world.storage(arch).unwrap();
-        let ids = storage.entity_id_pages().unwrap();
+        let ids: Vec<_> = storage.entity_id_pages().collect();
         let pos = storage.column(Pos::id()).unwrap().pages_read_typed::<Pos>().unwrap();
         let vel = storage.column(Vel::id()).unwrap().pages_read_typed::<Vel>().unwrap();
         for page in 0..pos.pages().len() {
             for i in 0..pos.pages()[page].len() {
-                out.push((ids.pages()[page][i], pos.pages()[page][i], vel.pages()[page][i]));
+                out.push((ids[page][i], pos.pages()[page][i], vel.pages()[page][i]));
             }
         }
     }

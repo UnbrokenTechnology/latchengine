@@ -63,6 +63,8 @@ pub(super) struct Frame {
     pub(super) seed: u64,
     /// In ascending archetype id order, empty archetypes left out.
     pub(super) archetypes: Vec<ArchetypeFrame>,
+    /// Of the tick before, in a published state only.
+    pub(super) events: Vec<crate::events::Occurred>,
 }
 
 pub(super) struct ArchetypeFrame {
@@ -255,22 +257,28 @@ impl History {
         let mut at = 0;
         while at < self.published.len() {
             if let Some(frame) = Arc::get_mut(&mut self.published[at]) {
+                let mut events = std::mem::take(&mut frame.events);
+                events.clear();
                 self.spare.take_back(std::mem::take(frame));
+                frame.events = events;
                 self.spare.frames.push(self.published.swap_remove(at));
             } else {
                 at += 1;
             }
         }
         let base = self.frames.back().filter(|_| self.share);
-        let (state, copied, _) = capture(sim, base, &mut self.spare);
+        let (mut state, copied, _) = capture(sim, base, &mut self.spare);
         let mut frame = self.spare.frames.pop().unwrap_or_default();
-        *Arc::get_mut(&mut frame).expect("held by nobody else") = state;
+        let empty = Arc::get_mut(&mut frame).expect("held by nobody else");
+        state.events = std::mem::take(&mut empty.events);
+        state.events.extend_from_slice(sim.events());
+        *empty = state;
         // Someone who keeps very many of them keeps their memory too.
         if self.published.len() < MOST_PUBLISHED {
             self.published.push(frame.clone());
         }
         self.early = Some((frame.clone(), copied));
-        StateFrame::new(frame, sim.events().to_vec())
+        StateFrame::new(frame)
     }
 
     /// Put `sim` back to the start of `tick` and forget the ticks after it.
@@ -422,6 +430,7 @@ fn capture(sim: &Simulation, base: Option<&Frame>, spare: &mut Spare) -> (Frame,
         tick: sim.tick_number(),
         seed: sim.seed(),
         archetypes,
+        events: Vec::new(),
     };
     (frame, copied, shared)
 }

@@ -134,7 +134,7 @@ pub fn states_by_key(world: &World) -> BTreeMap<Key, State> {
         let pos = storage.column(Pos::id()).unwrap().pages_read_typed::<Pos>().unwrap();
         let vel = storage.column(Vel::id()).unwrap().pages_read_typed::<Vel>().unwrap();
         for ((keys, pos), vel) in keys.pages().iter().zip(pos.pages()).zip(vel.pages()) {
-            out.extend(keys.iter().zip(*pos).zip(*vel).map(|((&k, &p), &v)| (k, (p, v))));
+            out.extend(keys.iter().zip(pos).zip(vel).map(|((&k, &p), &v)| (k, (p, v))));
         }
     }
     out

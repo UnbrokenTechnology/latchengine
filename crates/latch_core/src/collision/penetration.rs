@@ -58,7 +58,7 @@ fn collect_positions<G: GrainComponents>(world: &World) -> Result<Vec<[i32; 3]>,
             .column(<G::Position as Component>::id())?
             .pages_read_typed::<G::Position>()?;
         let vel = vel_col.pages_read_typed::<G::Velocity>()?;
-        for (pos_page, vel_page) in pos.pages().iter().zip(vel.pages()) {
+        for (pos_page, vel_page) in pos.pages().iter().zip(vel.pages().iter()) {
             for (&p, &v) in pos_page.iter().zip(vel_page.iter()) {
                 positions.push(G::load(p, v).pos);
             }

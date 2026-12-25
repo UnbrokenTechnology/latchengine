@@ -46,9 +46,7 @@ impl View {
     /// Show this frame, whichever one was shown before. A frame that does
     /// not fit the registered components is refused and changes nothing.
     pub fn show(&mut self, frame: &StateFrame) -> Result<(), SimError> {
-        let events = frame.events().to_vec();
-        self.state
-            .show(&frame.frame, self.shown.as_deref(), events)?;
+        self.state.show(&frame.frame, self.shown.as_deref())?;
         self.shown = Some(frame.frame.clone());
         Ok(())
     }

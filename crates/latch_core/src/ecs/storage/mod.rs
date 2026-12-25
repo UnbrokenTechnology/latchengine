@@ -13,6 +13,6 @@ pub use archetype_storage::{
     StorageError,
 };
 pub use column::Column;
-pub use paged_slices::PagedSlices;
+pub use paged_slices::{PageIter, PagedSlices, Pages};
 pub use paged_slices_mut::PagedSlicesMut;
 pub use tile_mut::TileMut;
