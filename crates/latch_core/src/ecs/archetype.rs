@@ -20,7 +20,7 @@ impl ArchetypeLayout {
     pub fn new(mut components: Vec<ComponentId>) -> Self {
         components.sort_unstable();
         components.dedup();
-        let id = hash_components(&components);
+        let id = archetype_id(components.iter().copied());
         Self {
             id,
             components: components.into_boxed_slice(),
@@ -47,11 +47,12 @@ impl ArchetypeLayout {
 ///
 /// `std`'s `DefaultHasher` is not promised to stay the same between Rust
 /// releases, so it cannot be used for ids that are saved or sent.
-fn hash_components(components: &[ComponentId]) -> ArchetypeId {
+///
+/// `components` are ascending, each once.
+pub(crate) fn archetype_id(components: impl Iterator<Item = ComponentId>) -> ArchetypeId {
     const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
     const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
     components
-        .iter()
         .flat_map(|c| c.to_le_bytes())
         .fold(FNV_OFFSET_BASIS, |hash, byte| {
             (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME)

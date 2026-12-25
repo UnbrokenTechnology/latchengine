@@ -8,7 +8,7 @@
 //! reader during the stage. The stage ends by swapping exactly those pairs.
 
 use super::chunk::Chunk;
-use super::command::Command;
+use super::command::Commands;
 use super::compiled_system::CompiledSystem;
 use super::key_index::KeyedWorld;
 use super::schedule::Stage;
@@ -37,7 +37,7 @@ pub(crate) struct StageShared<'a> {
     pub owned: KeyedWorld<'a>,
     pub ghosts: KeyedWorld<'a>,
     pub views: &'a crate::ecs::query::QueryViews,
-    pub commands: &'a Mutex<Vec<Command>>,
+    pub commands: &'a Mutex<Commands>,
     pub events: &'a Mutex<Vec<crate::events::Occurred>>,
 }
 

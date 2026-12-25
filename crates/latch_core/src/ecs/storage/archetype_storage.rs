@@ -652,7 +652,11 @@ impl ComponentColumn {
             .unwrap_or(true)
         {
             let new = || BytePage::with_capacity(self.rows_per_page, self.stride, self.align);
-            let [cur, nxt] = self.spare.pop().unwrap_or_else(|| [new(), new()]);
+            let [cur, nxt] = self.spare.pop().unwrap_or_else(|| {
+                // Room for the day every page is empty.
+                self.spare.reserve(self.cur_pages.len() + 1);
+                [new(), new()]
+            });
             self.cur_pages.push(cur);
             self.nxt_pages.push(nxt);
         }
@@ -799,6 +803,8 @@ pub struct ArchetypeStorage {
     columns: Vec<ComponentColumn>,
     index_by_component: HashMap<ComponentId, usize>,
     len: usize,
+    /// The highest `len` so far.
+    most: usize,
 }
 
 impl ArchetypeStorage {
@@ -822,6 +828,7 @@ impl ArchetypeStorage {
             columns,
             index_by_component,
             len: 0,
+            most: 0,
         }
     }
 
@@ -985,6 +992,7 @@ impl ArchetypeStorage {
         }
         self.entity_ids.write_at(gidx, entity_id);
         self.len += 1;
+        self.most = self.most.max(self.len);
         debug_assert_eq!(self.len, self.entity_ids.len_total());
         Ok(gidx)
     }
@@ -1002,6 +1010,12 @@ impl ArchetypeStorage {
             debug_assert_eq!(column.len, self.len + count, "column allocation mismatch");
         }
         self.len += count;
+        self.most = self.most.max(self.len);
+    }
+
+    /// The most entities there were at once.
+    pub(crate) fn most_entities(&self) -> usize {
+        self.most
     }
 
     /// Drop every row and keep the memory.

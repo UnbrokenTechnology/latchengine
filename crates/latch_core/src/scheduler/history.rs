@@ -45,12 +45,54 @@ pub struct History {
 #[derive(Default)]
 struct Spare {
     /// Each held by nobody else.
-    buffers: Vec<Arc<Vec<u8>>>,
+    buffers: Kept<Arc<Vec<u8>>>,
     /// Empty lists.
-    columns: Vec<Vec<ColumnImage>>,
-    archetypes: Vec<Vec<ArchetypeFrame>>,
+    columns: Kept<Vec<ColumnImage>>,
+    /// The most columns of an archetype so far.
+    widest: usize,
+    archetypes: Kept<Vec<ArchetypeFrame>>,
     /// Without archetypes, each held by nobody else.
-    frames: Vec<Arc<Frame>>,
+    frames: Kept<Arc<Frame>>,
+}
+
+/// Things to use again. There is room for all that were made, so that the
+/// day they all come back asks for no memory.
+struct Kept<T> {
+    list: Vec<T>,
+    made: usize,
+}
+
+impl<T> Default for Kept<T> {
+    fn default() -> Self {
+        let (list, made) = (Vec::new(), 0);
+        Self { list, made }
+    }
+}
+
+impl<T> Kept<T> {
+    /// Say that one more is made.
+    fn count(&mut self) {
+        // Who holds on to states takes some away for good.
+        self.made = (self.made + 1).min(MOST_SPARE);
+        let more = self.made.saturating_sub(self.list.len());
+        self.list.reserve(more);
+    }
+
+    fn take(&mut self) -> T
+    where
+        T: Default,
+    {
+        self.list.pop().unwrap_or_else(|| {
+            self.count();
+            T::default()
+        })
+    }
+
+    fn give_back(&mut self, one: T) {
+        if self.list.len() < MOST_SPARE {
+            self.list.push(one);
+        }
+    }
 }
 
 /// Most buffers kept for later, and most published states waited for.
@@ -261,16 +303,17 @@ impl History {
                 events.clear();
                 self.spare.take_back(std::mem::take(frame));
                 frame.events = events;
-                self.spare.frames.push(self.published.swap_remove(at));
+                self.spare.frames.give_back(self.published.swap_remove(at));
             } else {
                 at += 1;
             }
         }
         let base = self.frames.back().filter(|_| self.share);
         let (mut state, copied, _) = capture(sim, base, &mut self.spare);
-        let mut frame = self.spare.frames.pop().unwrap_or_default();
+        let mut frame = self.spare.frames.take();
         let empty = Arc::get_mut(&mut frame).expect("held by nobody else");
         state.events = std::mem::take(&mut empty.events);
+        state.events.reserve(sim.events_room());
         state.events.extend_from_slice(sim.events());
         *empty = state;
         // Someone who keeps very many of them keeps their memory too.
@@ -337,33 +380,37 @@ impl Spare {
     fn take_back(&mut self, mut frame: Frame) {
         for mut archetype in frame.archetypes.drain(..) {
             for mut column in archetype.columns.drain(..) {
-                if Arc::get_mut(&mut column.bytes).is_some() && self.buffers.len() < MOST_SPARE {
-                    self.buffers.push(column.bytes);
+                if Arc::get_mut(&mut column.bytes).is_some() {
+                    self.buffers.give_back(column.bytes);
                 }
             }
-            self.columns.push(archetype.columns);
+            self.columns.give_back(archetype.columns);
         }
         if frame.archetypes.capacity() > 0 {
-            self.archetypes.push(frame.archetypes);
+            self.archetypes.give_back(frame.archetypes);
         }
     }
 
-    /// A buffer of `len` bytes to overwrite: a used one of the nearest size
-    /// when there is one (its old bytes stay, so nothing is cleared twice).
-    /// When all are too small the largest makes way for a bigger one, so a
-    /// growing world does not leave a trail of buffers nobody can use.
-    fn buffer(&mut self, len: usize) -> Arc<Vec<u8>> {
-        let sizes = self.buffers.iter().map(|b| b.capacity()).enumerate();
-        let fits = sizes.clone().filter(|&(_, size)| size >= len);
+    /// A buffer of `len` bytes to overwrite, with room for `most`: a used
+    /// one of the nearest size when there is one (its old bytes stay, so
+    /// nothing is cleared twice). When all are too small the largest makes
+    /// way for a bigger one, so a growing world does not leave a trail of
+    /// buffers nobody can use. `most` is what the column ever held: with
+    /// entities that come and go, any buffer does for any tick.
+    fn buffer(&mut self, len: usize, most: usize) -> Arc<Vec<u8>> {
+        let sizes = self.buffers.list.iter().map(|b| b.capacity()).enumerate();
+        let fits = sizes.clone().filter(|&(_, size)| size >= most);
         let mut buffer = if let Some((i, _)) = fits.min_by_key(|&(_, size)| size) {
-            self.buffers.swap_remove(i)
+            self.buffers.list.swap_remove(i)
         } else {
             if let Some((i, _)) = sizes.max_by_key(|&(_, size)| size) {
-                self.buffers.swap_remove(i);
+                self.buffers.list.swap_remove(i);
+            } else {
+                self.buffers.count();
             }
             // Some room, so that a slowly growing world does not come here
             // every tick.
-            Arc::new(Vec::with_capacity(len + len / 8))
+            Arc::new(Vec::with_capacity(most + most / 8))
         };
         Arc::get_mut(&mut buffer)
             .expect("held by nobody else")
@@ -374,7 +421,9 @@ impl Spare {
 
 fn capture(sim: &Simulation, base: Option<&Frame>, spare: &mut Spare) -> (Frame, usize, usize) {
     let (mut copied, mut shared) = (0, 0);
-    let mut archetypes = spare.archetypes.pop().unwrap_or_default();
+    let mut archetypes = spare.archetypes.take();
+    // Any list does for any use, so each has room for the longest.
+    archetypes.reserve(sim.world().archetypes().count());
     let mut base_archetypes = base.map(|f| f.archetypes.iter().peekable());
     for (id, storage) in sim.world().archetypes() {
         if storage.is_empty() {
@@ -387,7 +436,9 @@ fn capture(sim: &Simulation, base: Option<&Frame>, spare: &mut Spare) -> (Frame,
         });
         let rows = storage.entity_count();
         let old = old.filter(|a| a.rows == rows && a.columns.len() == storage.columns().len());
-        let mut columns = spare.columns.pop().unwrap_or_default();
+        let mut columns = spare.columns.take();
+        spare.widest = spare.widest.max(storage.columns().len());
+        columns.reserve(spare.widest);
         for (index, column) in storage.columns().iter().enumerate() {
             let len = column.len() * column.stride();
             let kept = old
@@ -407,7 +458,7 @@ fn capture(sim: &Simulation, base: Option<&Frame>, spare: &mut Spare) -> (Frame,
                 });
                 continue;
             }
-            let mut bytes = spare.buffer(len);
+            let mut bytes = spare.buffer(len, storage.most_entities() * column.stride());
             let to = Arc::get_mut(&mut bytes).expect("held by nobody else");
             copy_column(column, to, len >= PARALLEL_BYTES);
             copied += len;
@@ -475,10 +526,14 @@ mod tests {
     fn a_growing_world_leaves_no_trail_of_small_buffers() {
         let mut spare = Spare::default();
         for len in (100..10_000).step_by(50) {
-            let two = [spare.buffer(len), spare.buffer(len / 2)];
+            let two = [spare.buffer(len, len), spare.buffer(len / 2, len / 2)];
             assert_eq!((two[0].len(), two[1].len()), (len, len / 2));
-            spare.buffers.extend(two);
-            assert!(spare.buffers.len() <= 3, "{} buffers", spare.buffers.len());
+            two.into_iter().for_each(|b| spare.buffers.give_back(b));
+            assert!(
+                spare.buffers.list.len() <= 3,
+                "{} buffers",
+                spare.buffers.list.len()
+            );
         }
     }
 }

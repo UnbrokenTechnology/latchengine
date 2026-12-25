@@ -64,6 +64,7 @@ mod view;
 
 pub use access_error::AccessError;
 pub use chunk::Chunk;
+pub(crate) use command::SpawnLog;
 pub use entity_batch::EntityBatch;
 pub use entity_record::EntityRecord;
 pub use history::{History, ROLLBACK_TICKS};

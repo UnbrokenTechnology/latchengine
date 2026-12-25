@@ -536,10 +536,8 @@ fn an_old_save_is_carried_over_when_a_component_gains_a_field() {
         });
         let mut record = sim.take(key).unwrap();
         record.components.retain(|(id, _)| *id != MoverV1::id());
-        for new in new.build().unwrap().components() {
-            record
-                .components
-                .push((new.component_id(), new.bytes().to_vec()));
+        for (id, bytes) in new.components() {
+            record.components.push((id, bytes.to_vec()));
         }
         sim.insert(&record).unwrap();
     }

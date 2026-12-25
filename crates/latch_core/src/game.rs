@@ -12,11 +12,11 @@
 
 use crate::ecs::{Component, EntityBuilder};
 use crate::scheduler::{
-    EntityRecord, History, InputLog, Key, Neighbours, Proposal, Schedule, SimError, Simulation,
-    Snapshot, StateFrame, System, TickInputs,
+    History, InputLog, Key, Neighbours, Proposal, Schedule, SimError, Simulation, Snapshot,
+    SpawnLog, StateFrame, System, TickInputs,
 };
 use crate::time::FrameClock;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 /// A simulation plane through the origin, named for its normal.
@@ -119,7 +119,7 @@ pub struct Game {
     /// The inputs of the tick that runs, for their memory.
     commands: TickInputs,
     /// Entities added between ticks, by the tick they were added before.
-    spawns: BTreeMap<u64, Vec<EntityRecord>>,
+    spawns: SpawnLog,
     history: History,
     rerun_from: Option<u64>,
     /// As `rerun_from`, asked for after the servers agreed: for the next
@@ -167,7 +167,7 @@ impl Game {
             clock: FrameClock::default(),
             inputs: InputLog::default(),
             commands: TickInputs::new(),
-            spawns: BTreeMap::new(),
+            spawns: SpawnLog::default(),
             history: History::new(),
             rerun_from: None,
             rerun_later: None,
@@ -285,13 +285,9 @@ impl Game {
     /// Add an entity before the next tick. The game remembers it for as
     /// long as that tick can be run again.
     pub fn spawn(&mut self, key: Key, entity: EntityBuilder) -> Result<(), SimError> {
-        self.simulation.spawn(key, entity)?;
-        if let Some(record) = self.simulation.record(key) {
-            self.spawns
-                .entry(self.next_tick())
-                .or_default()
-                .push(record);
-        }
+        let entity = entity.with(key);
+        self.simulation.spawn_parts(key, entity.components())?;
+        self.spawns.push(self.next_tick(), key, entity.components());
         Ok(())
     }
 
@@ -469,8 +465,9 @@ impl Game {
     }
 
     fn spawn_again(&mut self, tick: u64) -> Result<(), SimError> {
-        for record in self.spawns.get(&tick).into_iter().flatten() {
-            self.simulation.insert(record)?;
+        for (key, parts) in self.spawns.at(tick) {
+            crate::ecs::check_values(parts.clone())?;
+            self.simulation.spawn_parts(key, parts)?;
         }
         Ok(())
     }
@@ -513,13 +510,7 @@ impl Game {
         for log in [&mut self.inputs, &mut self.own] {
             log.drop_before(oldest);
         }
-        while self
-            .spawns
-            .first_key_value()
-            .is_some_and(|(&t, _)| t < oldest)
-        {
-            self.spawns.pop_first();
-        }
+        self.spawns.drop_before(oldest);
         self.spent += start.elapsed();
         Ok(())
     }

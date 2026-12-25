@@ -129,9 +129,12 @@ impl<T> PagedPool<T> {
             idx
         } else {
             let idx = self.pages.len();
-            let page = self.spare.pop();
-            self.pages
-                .push(page.unwrap_or_else(|| Page::with_capacity(self.rows_per_page)));
+            let page = self.spare.pop().unwrap_or_else(|| {
+                // Room for the day every page is empty.
+                self.spare.reserve(idx + 1);
+                Page::with_capacity(self.rows_per_page)
+            });
+            self.pages.push(page);
             idx
         }
     }
