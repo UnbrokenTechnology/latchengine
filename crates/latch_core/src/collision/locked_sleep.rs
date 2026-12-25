@@ -5,6 +5,7 @@ use super::floor_contact::stands_on_wall;
 use super::grain_record::{GrainRecord, AIRBORNE, ASLEEP, FALLING, LANDING};
 use super::join_sets::JoinSets;
 use super::locked_cluster::LockedCluster;
+use super::parts::Parts;
 use super::region_partition::RegionPartition;
 use super::touch_links::link_touching;
 use super::SphereParams;
@@ -45,6 +46,8 @@ pub(crate) struct LockedSleep {
     hits: ClusterHits,
     cluster_grains: Vec<AtomicU32>,
     cluster_key: Vec<AtomicU64>,
+    clusters: Vec<(LockedCluster, u32)>,
+    parts: Parts<(LockedCluster, u32)>,
 }
 
 /// Grains of moving clusters after [`LockedSleep::plan`].
@@ -165,14 +168,14 @@ impl LockedSleep {
         });
     }
 
-    /// The clusters that stay locked through this tick, by ascending key,
+    /// Find the clusters that stay locked through this tick, by ascending key,
     /// and the touching group (root) of each. `key_of` names the grain in a
     /// solver row. Call after [`plan`](Self::plan) and after waking grains.
-    pub fn clusters(
+    pub fn find_clusters(
         &mut self,
         partition: &RegionPartition,
         key_of: impl Fn(u32) -> u64 + Sync,
-    ) -> Vec<(LockedCluster, u32)> {
+    ) {
         let sorted = partition.sorted();
         self.cluster_grains
             .resize_with(sorted.len(), AtomicU32::default);
@@ -194,20 +197,25 @@ impl LockedSleep {
                 grains[root].fetch_add(1, Relaxed);
                 keys[root].fetch_min(key_of(r.row), Relaxed);
             });
-        let mut out: Vec<(LockedCluster, u32)> = (0..sorted.len())
-            .into_par_iter()
-            .filter(|&root| grains[root].load(Relaxed) > 0)
-            .map(|root| {
-                let cluster = LockedCluster {
-                    key: keys[root].load(Relaxed),
-                    grains: grains[root].load(Relaxed),
-                    velocity: shared_velocity(&sorted[root]),
-                };
-                (cluster, self.touching.root(root as u32))
-            })
-            .collect();
-        out.par_sort_unstable_by_key(|(c, _)| c.key);
-        out
+        let cluster = |root: usize| {
+            let cluster = LockedCluster {
+                key: keys[root].load(Relaxed),
+                grains: grains[root].load(Relaxed),
+                velocity: shared_velocity(&sorted[root]),
+            };
+            (cluster, self.touching.root(root as u32))
+        };
+        let is_root = |&k: &usize| grains[k].load(Relaxed) > 0;
+        self.clusters.clear();
+        self.parts.gather(sorted.len(), 4_096, true, &mut self.clusters, |range, out| {
+            out.extend(range.filter(is_root).map(cluster));
+        });
+        self.clusters.par_sort_unstable_by_key(|(c, _)| c.key);
+    }
+
+    /// What [`find_clusters`](Self::find_clusters) found.
+    pub fn clusters(&self) -> &[(LockedCluster, u32)] {
+        &self.clusters
     }
 
     /// Root of the touching group of sorted grain `k`.

@@ -3,40 +3,42 @@
 use super::grain_record::{GrainRecord, ASLEEP, WAKE_SEED};
 use super::grain_rows::GrainRows;
 use super::rest_state::{is_asleep, REST_WOKEN};
-use super::{GrainComponents, ResolverError, SphereParams};
+use super::{GrainComponents, GrainMotion, ResolverError, SphereParams};
 use crate::ecs::{Component, World};
 use rayon::prelude::*;
+
+/// Fewest grains worth a task of their own (only scheduling).
+const TASK: usize = 1_024;
 
 /// Fill `out[row]` with each row's position, velocity, predicted
 /// displacement (velocity plus gravity, in the i16 range; none for a
 /// sleeping grain), grid cell and sleep flags,
-/// reading only the current buffer.
+/// reading only the current buffer. `stored` is only memory: the grains as
+/// they are stored, one layout after the other.
 pub(crate) fn snapshot_grains<G: GrainComponents>(
     world: &World,
     rows: &GrainRows,
     params: &SphereParams,
+    stored: &mut Vec<GrainMotion>,
     out: &mut Vec<GrainRecord>,
 ) -> Result<(), ResolverError> {
     let cell_size = params.diameter;
-    let mut columns = Vec::with_capacity(rows.layouts.len());
-    for &(id, _) in &rows.layouts {
-        let storage = world.storage(id).expect("layout gathered this tick");
+    stored.clear();
+    for (id, range) in &rows.layouts {
+        let storage = world.storage(*id).expect("layout gathered this tick");
         let positions = storage
             .column(G::Position::id())?
             .pages_read_typed::<G::Position>()?;
         let velocities = storage
             .column(G::Velocity::id())?
             .pages_read_typed::<G::Velocity>()?;
-        columns.push((positions, velocities));
+        stored.par_extend((0..range.len()).into_par_iter().with_min_len(TASK).map(|row| {
+            G::load(*positions.get(row).unwrap(), *velocities.get(row).unwrap())
+        }));
     }
     out.resize(rows.sources.len(), GrainRecord::default());
     out.par_iter_mut().enumerate().for_each(|(row, record)| {
-        let (layout, local) = rows.sources[row];
-        let (positions, velocities) = &columns[layout as usize];
-        let motion = G::load(
-            *positions.get(local as usize).unwrap(),
-            *velocities.get(local as usize).unwrap(),
-        );
+        let motion = stored[rows.storage_row(row)];
         let asleep = is_asleep(motion.rest, &params.sleep);
         let flags = if asleep {
             ASLEEP

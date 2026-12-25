@@ -8,12 +8,17 @@
 //! Asking the system for this memory every tick costs time on many threads:
 //! the pages are handed out empty one by one, on one thread.
 
+use super::active::ActiveMemory;
 use super::body::Body;
+use super::cell_order::CurveMemory;
 use super::impact::ImpactMemory;
 use super::link_groups::{Link, LinkGroups, LinkWork};
 use super::pair_pass::PassMemory;
-use super::solver::PassState;
+use super::relations::Relations;
+use super::solver::{PassState, Wishes};
+use super::wake::WakeMemory;
 use crate::collision::GrainMotion;
+use crate::collision::parts::PerThread;
 use crate::ecs::ArchetypeId;
 
 /// Grows to what the biggest tick needed and is kept as long as the resolver:
@@ -31,7 +36,8 @@ pub(crate) struct TickMemory {
     pub links: LinkGroups,
 }
 
-/// What putting the solved bodies in cell order works in.
+/// What choosing the bodies to solve, putting them in cell order, finding
+/// those that touch and waking sleepers work in.
 #[derive(Default)]
 pub(crate) struct OrderMemory {
     /// The bodies that are solved, if they are not all.
@@ -42,6 +48,17 @@ pub(crate) struct OrderMemory {
     pub place: Vec<u32>,
     /// Every body's index among those that are solved, for the links.
     pub member: Vec<u32>,
+    pub curve: CurveMemory,
+    pub active: ActiveMemory,
+    /// The bodies that are solved, in rising order and in cell order, and
+    /// those of the solve before this one.
+    pub rising: Vec<u32>,
+    pub members: Vec<u32>,
+    pub numbered: Vec<u32>,
+    /// The new state of those that are solved, if they are not all.
+    pub moved: Vec<GrainMotion>,
+    pub relations: Relations,
+    pub wake: WakeMemory,
 }
 
 /// What `solver::solve` works in.
@@ -52,6 +69,7 @@ pub(crate) struct SolveMemory {
     pub links: LinkWork,
     /// The pairs, and what each pass finds of them.
     pub pass: PassMemory,
+    pub wishes: PerThread<Wishes>,
 }
 
 /// The first `count` entries of `buffer`, grown if it is shorter. They hold
@@ -93,6 +111,19 @@ mod tests {
         }
     }
 
+    impl OrderMemory {
+        fn scribble(&mut self, bodies: &[Body]) {
+            let Self { part, sorted, place, member, curve, active, rising, members, numbered, moved, relations, wake } = self;
+            [part, sorted].into_iter().for_each(|list| *list = bodies.iter().rev().copied().collect());
+            [place, member, rising, members, numbered].into_iter().for_each(|list| *list = vec![3; 7]);
+            *moved = vec![GrainMotion { pos: [9; 3], ..GrainMotion::default() }; 5];
+            curve.scribble();
+            active.scribble();
+            relations.scribble();
+            wake.scribble();
+        }
+    }
+
     /// A falling heap of unequal spheres, some of them asleep on the floor.
     fn heap(count: usize, tick: i32, params: &SphereParams) -> Vec<Body> {
         let mut seed = 11 + tick as u64;
@@ -103,7 +134,8 @@ mod tests {
         (0..count as i32)
             .map(|i| {
                 let pos = [i % 8 * 1_900 + next(300), i / 64 * 1_900 + 1_000 + next(300), i / 8 % 8 * 1_900 + next(300)];
-                let asleep = i < 20;
+                // A few, or enough that only a part is solved.
+                let asleep = i < if tick % 2 == 0 { 20 } else { count as i32 / 4 };
                 let vel = if asleep { [0; 3] } else { [next(1_200) as i16 - 600, -next(1_500) as i16, 0] };
                 let rest = if asleep { params.sleep.ticks } else { 0 };
                 let shape = SphereBody { diameter: 2_000, mass: [1, 1_000, 3, 40, 1][i as usize % 5] };
@@ -133,6 +165,7 @@ mod tests {
                 let (mut solve, mut expected) = (SolveMemory::default(), Vec::new());
                 let fresh = solve_bodies(&mut bodies(), &mut LinkGroups::default(), count, &params, &config, &mut order, &mut solve, &mut expected);
                 kept.solve.scribble();
+                kept_order.scribble(&heap(50, 99, &params));
                 let again = solve_bodies(&mut bodies(), &mut LinkGroups::default(), count, &params, &config, &mut kept_order, &mut kept.solve, &mut kept.solved);
                 assert!(order.place == kept_order.place);
                 kept.order = kept_order;

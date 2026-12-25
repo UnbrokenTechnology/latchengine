@@ -1,5 +1,6 @@
 //! Local indices of a region's grains grouped by window cell.
 
+use super::parts::{match_room, Scratch};
 use std::ops::Range;
 
 /// Window tables up to this many cells (plus 4 per grain) are binned densely.
@@ -18,6 +19,17 @@ pub(crate) struct CellBins {
     item_cells: Vec<u64>,
     cursor: Vec<u32>,
     pairs: Vec<(u64, u32)>,
+}
+
+impl Scratch for CellBins {
+    fn match_room(&mut self, other: &Self) {
+        let Self { dense: _, cell_start, cell_items, item_cells, cursor, pairs } = self;
+        match_room(cell_start, &other.cell_start);
+        match_room(cell_items, &other.cell_items);
+        match_room(item_cells, &other.item_cells);
+        match_room(cursor, &other.cursor);
+        match_room(pairs, &other.pairs);
+    }
 }
 
 impl CellBins {

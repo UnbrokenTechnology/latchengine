@@ -1,6 +1,5 @@
-//! How often a tick asks the system for memory once the world has been
-//! running for a while. The aim is never; until then each scene has a limit
-//! that may only go down.
+//! Once the world has been running for a while, a tick asks the system for
+//! no memory at all. (`collision_allocations.rs` has the busier scenes.)
 
 mod common;
 
@@ -61,7 +60,7 @@ fn rows(rows: usize, length: usize, linked: bool) -> MixedScene {
     scene
 }
 
-/// The most allocations of a tick, after 30 to warm up.
+/// The most allocations of a tick, after 60 to warm up.
 fn most_per_tick(scene: &MixedScene) -> usize {
     let mut world = scene.world(1);
     let mut resolver = RegionResolver::new(params(1_000 * DIAMETER), order_free(10));
@@ -71,7 +70,7 @@ fn most_per_tick(scene: &MixedScene) -> usize {
         world.swap_buffers();
         COUNT.load(Relaxed) - before
     };
-    for _ in 0..30 {
+    for _ in 0..60 {
         tick();
     }
     (0..20).map(|_| tick()).max().unwrap()
@@ -184,7 +183,7 @@ fn publishing() -> usize {
 
 // One test: another one running beside it would be counted too.
 #[test]
-fn a_warm_tick_stays_below_its_limit_and_going_back_asks_for_nothing() {
+fn a_warm_tick_and_going_back_ask_for_no_memory() {
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(1)
         .build()
@@ -193,13 +192,10 @@ fn a_warm_tick_stays_below_its_limit_and_going_back_asks_for_nothing() {
         let loose = most_per_tick(&rows(100, 10, false));
         let linked = most_per_tick(&rows(100, 10, true));
         println!("1,000 spheres: {loose} allocations per tick, linked in chains of 10: {linked}");
-        assert!(
-            loose <= 200,
-            "{loose} allocations per tick with loose spheres"
-        );
-        assert!(
-            linked <= 60,
-            "{linked} allocations per tick with linked spheres"
+        assert_eq!(
+            (loose, linked),
+            (0, 0),
+            "allocations per tick of loose and of linked spheres"
         );
         assert_eq!(
             rollback(),

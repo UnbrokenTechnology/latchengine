@@ -1,8 +1,21 @@
 //! Wake every sleeping grain resting on a woken one, in the same tick.
 
 use super::grain_record::{GrainRecord, ASLEEP, FALLING, WAKE_SEED};
+use super::parts::Parts;
 use super::region_partition::RegionPartition;
 use rayon::prelude::*;
+
+/// What waking works in, kept from tick to tick.
+#[derive(Default)]
+pub(crate) struct WakeSpread {
+    front: Vec<u32>,
+    next: Vec<u32>,
+    parts: Parts<u32>,
+}
+
+/// Grains per task when looking for seeds, and when looking around them.
+const SEEDS: usize = 4_096;
+const AROUND: usize = 64;
 
 /// Starting from the seeds (woken grains), walk to every grain whose centre
 /// is within `contact` of a reached grain and above it (against `gravity`),
@@ -12,27 +25,25 @@ use rayon::prelude::*;
 /// `WAKE_SEED` (visited). Woken grains get `gravity` as this
 /// tick's displacement. Rounds run in parallel; each round's result is a
 /// set, so it does not depend on the thread count. Returns the number woken.
-pub(crate) fn propagate_wake(partition: &mut RegionPartition, contact: i64, gravity: [i16; 3], cell_size: i32) -> usize {
+pub(crate) fn propagate_wake(partition: &mut RegionPartition, contact: i64, gravity: [i16; 3], cell_size: i32, memory: &mut WakeSpread) -> usize {
     if gravity == [0; 3] {
         return 0; // nothing rests on anything
     }
-    let mut frontier: Vec<u32> = partition
-        .sorted()
-        .par_iter()
-        .enumerate()
-        .filter(|(_, r)| r.flags & WAKE_SEED != 0)
-        .map(|(k, _)| k as u32)
-        .collect();
+    let WakeSpread { front, next, parts } = memory;
+    front.clear();
+    let sorted = partition.sorted();
+    let is_seed = |&k: &u32| sorted[k as usize].flags & WAKE_SEED != 0;
+    parts.gather(sorted.len(), SEEDS, true, front, |range, seeds| seeds.extend((range.start as u32..range.end as u32).filter(is_seed)));
     let mut woken = 0;
-    while !frontier.is_empty() {
-        let mut next: Vec<u32> = frontier
-            .par_iter()
-            .flat_map_iter(|&k| resting_on(partition, k as usize, contact, gravity, cell_size))
-            .collect();
+    while !front.is_empty() {
+        next.clear();
+        parts.gather(front.len(), AROUND, true, next, |range, found| {
+            front[range].iter().for_each(|&k| resting_on(partition, k as usize, contact, gravity, cell_size, found));
+        });
         next.par_sort_unstable();
         next.dedup();
         let sorted = partition.sorted_mut();
-        for &k in &next {
+        for &k in &*next {
             let record = &mut sorted[k as usize];
             if record.flags & ASLEEP != 0 {
                 wake(record, gravity);
@@ -41,7 +52,7 @@ pub(crate) fn propagate_wake(partition: &mut RegionPartition, contact: i64, grav
             record.flags |= WAKE_SEED;
             record.motion.rest = 0; // its support moved: count rest afresh
         }
-        frontier = next;
+        std::mem::swap(front, next);
     }
     woken
 }
@@ -53,14 +64,13 @@ fn wake(record: &mut GrainRecord, gravity: [i16; 3]) {
     record.speed = record.disp.iter().map(|d| d.unsigned_abs()).max().unwrap_or(0);
 }
 
-/// Sorted positions of grains not reached yet within `contact` of grain `k`
-/// and above it, from the 27 cells around its cell.
-fn resting_on(partition: &RegionPartition, k: usize, contact: i64, gravity: [i16; 3], cell_size: i32) -> Vec<u32> {
+/// Add to `out` the sorted positions of grains not reached yet within
+/// `contact` of grain `k` and above it, from the 27 cells around its cell.
+fn resting_on(partition: &RegionPartition, k: usize, contact: i64, gravity: [i16; 3], cell_size: i32, out: &mut Vec<u32>) {
     let sorted = partition.sorted();
     let grid = partition.grid();
     let me = &sorted[k];
     let up = gravity.map(|g| -i64::from(g));
-    let mut out = Vec::new();
     let reach = contact.div_euclid(i64::from(cell_size)) + 1;
     let base = grid.relative(me.cell);
     for dy in -reach..=reach {
@@ -83,5 +93,4 @@ fn resting_on(partition: &RegionPartition, k: usize, contact: i64, gravity: [i16
             }
         }
     }
-    out
 }

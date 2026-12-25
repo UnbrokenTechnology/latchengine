@@ -17,6 +17,7 @@ use super::body::Body;
 use super::fixed::{add, sub, to_f32, to_fixed, Fixed3};
 use super::pair_push::PairState;
 use super::solver::PassState;
+use crate::collision::parts::{match_room, Scratch};
 use crate::collision::sphere_kernel::ContactModel;
 use crate::collision::sweep_toi::first_touch;
 use crate::collision::vec3::{dot, scale};
@@ -63,11 +64,11 @@ impl Press {
 }
 
 /// A heavier neighbour as the previous pass left it.
-pub(crate) struct Heavier<'a> {
+pub(crate) struct Heavier {
     /// Where the light body's list has this relation.
     pub entry: usize,
-    pub body: &'a Body,
-    pub state: &'a PassState,
+    /// Its momentum, as a displacement.
+    pub off: Fixed3,
     pub pair: PairState,
 }
 
@@ -82,7 +83,7 @@ pub(crate) struct Light<'a> {
     pub pressed: &'a [Press],
 }
 
-/// Temporary storage reused across bodies in one parallel task.
+/// Temporary storage of one thread.
 #[derive(Default)]
 pub(super) struct Contacts {
     planes: Vec<Plane>,
@@ -103,13 +104,28 @@ pub(crate) struct Search {
     toward: Vec<f64>,
 }
 
+impl Scratch for Contacts {
+    fn match_room(&mut self, other: &Self) {
+        let Self { planes, walls, pushing, search: Search { missing, missing_ahead, toward } } = self;
+        match_room(planes, &other.planes);
+        match_room(walls, &other.walls);
+        match_room(pushing, &other.pushing);
+        // The first two change places.
+        for list in [missing, missing_ahead] {
+            match_room(list, &other.search.missing);
+            match_room(list, &other.search.missing_ahead);
+        }
+        match_room(toward, &other.search.toward);
+    }
+}
+
 impl Light<'_> {
     /// Solve the contacts with all `heavier` neighbours. Returns what their
     /// pushes add to the light body's momentum, and leaves them theirs in
     /// `press` (by entry).
     pub(super) fn press(&self, heavier: &mut [Heavier], press: &mut [Press], model: &ContactModel, contacts: &mut Contacts) -> Fixed3 {
         // Sums of floats depend on their order.
-        heavier.sort_unstable_by_key(|h| h.body.key);
+        heavier.sort_unstable_by_key(|h| h.pair.other.key);
         let free = units(self.free);
         let mut x = units(self.state.off);
         let Contacts { planes, walls, pushing, search } = contacts;
@@ -152,7 +168,7 @@ impl Light<'_> {
     fn add_contact(&self, h: &Heavier, x: [f64; 3], model: &ContactModel, planes: &mut Vec<Plane>) -> Option<usize> {
         let (pair, old) = (&h.pair, &self.pressed[h.entry]);
         // The heavier one has not taken the last change yet, but will.
-        let its_off = add(h.state.off, old.change);
+        let its_off = add(h.off, old.change);
         let theirs = units(its_off);
         let motion = [0, 1, 2].map(|k| (x[k] - theirs[k]) as f32);
         let normal = match first_touch(pair.start, motion, pair.reach) {

@@ -1,6 +1,7 @@
 //! Which sleeping bodies wake next tick.
 
 use super::body::Body;
+use super::memory::filled;
 use super::relations::{reach, Relations};
 use super::solver::{most_at_rest, Solved};
 use crate::collision::sweep_toi::first_touch;
@@ -25,6 +26,26 @@ impl Wake {
     }
 }
 
+/// What `find_woken` works in, kept from tick to tick.
+#[derive(Default)]
+pub(crate) struct WakeMemory {
+    woken: Vec<Wake>,
+    reached: Vec<bool>,
+    /// The bodies a support wave has come to, and those it comes to next.
+    front: Vec<u32>,
+    next: Vec<u32>,
+}
+
+#[cfg(test)]
+impl WakeMemory {
+    pub fn scribble(&mut self) {
+        let Self { woken, reached, front, next } = self;
+        *woken = vec![Wake::Support; 9];
+        *reached = vec![true; 9];
+        [front, next].into_iter().for_each(|list| *list = vec![2; 9]);
+    }
+}
+
 /// Wake when remaining fixed would ignore a strike, keep a contact
 /// compressed beyond its rest allowance or leave a body unsupported.
 /// Strikes act during the passes. A local contact wakes only its neighbour.
@@ -32,17 +53,19 @@ impl Wake {
 /// A floor change or an explicit wake also starts a support wave. Cross
 /// still-awake intermediates too. Limit each wave to the ordinary pass
 /// count so it cannot read beyond the border copies.
-pub(crate) fn find_woken(bodies: &[Body], relations: &Relations, solved: &Solved, params: &SphereParams, hops: usize) -> Vec<Wake> {
-    let mut woken = vec![Wake::None; bodies.len()];
+pub(crate) fn find_woken<'m>(bodies: &[Body], relations: &Relations, solved: &Solved, params: &SphereParams, hops: usize, memory: &'m mut WakeMemory) -> &'m [Wake] {
+    let WakeMemory { woken, reached, front, next } = memory;
+    let woken = filled(woken, bodies.len(), Wake::None);
     if params.sleep.ticks == 0 || !bodies.iter().any(|b| b.asleep) {
         return woken;
     }
     let gravity = params.gravity.map(f32::from);
-    let mut frontier: Vec<u32> = (0..bodies.len() as u32).filter(|&i| bodies[i as usize].wakes_above).collect();
-    let mut reached = vec![false; bodies.len()];
+    front.clear();
+    front.extend((0..bodies.len() as u32).filter(|&i| bodies[i as usize].wakes_above));
+    let reached = filled(reached, bodies.len(), false);
     for _ in 0..hops {
-        let mut next = Vec::new();
-        for &i in &frontier {
+        next.clear();
+        for &i in &*front {
             for &j in relations.of(i as usize) {
                 let (below, above) = (&bodies[i as usize], &bodies[j as usize]);
                 if supports(below, above, gravity) && !std::mem::replace(&mut reached[j as usize], true) {
@@ -53,7 +76,7 @@ pub(crate) fn find_woken(bodies: &[Body], relations: &Relations, solved: &Solved
                 }
             }
         }
-        frontier = next;
+        std::mem::swap(front, next);
     }
     for (i, body) in bodies.iter().enumerate() {
         let step = solved.step_before_last(i);

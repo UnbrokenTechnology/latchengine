@@ -25,6 +25,7 @@ use super::pair_push::{capped, first_pushes, height, Wish, END_STEP};
 use super::relations::reach;
 use super::solver::{start_offset, PassState, Scene};
 use crate::collision::fallback_normal::fallback_normal;
+use crate::collision::parts::Parts;
 use crate::collision::sphere_kernel::ContactModel;
 use crate::collision::sweep_toi::first_touch;
 use crate::collision::vec3::{self, dot, scale};
@@ -157,6 +158,7 @@ impl PassMemory {
                 among_sleepers: vec![true; pairs],
                 asleep: vec![true; pairs],
                 with_sleepers: true,
+                parts: Parts::default(),
             },
             found: Found { flags: vec![u16::MAX; pairs], outs: vec![out; pairs], rubs: vec![[[1 << 40; 3]; 2]; pairs] },
             presses: [vec![Press::GARBAGE; entries], vec![Press::GARBAGE; entries]],
@@ -298,6 +300,7 @@ pub(crate) struct PairTable {
     /// The pairs of two sleepers are in the table. While no body is
     /// struck they do nothing and are left out.
     with_sleepers: bool,
+    parts: Parts<u32>,
 }
 
 impl PairTable {
@@ -307,7 +310,7 @@ impl PairTable {
     pub fn build(&mut self, scene: Scene, with_sleepers: bool) {
         let Scene { bodies, relations, .. } = scene;
         let entries = relations.first(bodies.len());
-        let Self { owners, heads, shapes, refs, among_sleepers, asleep, with_sleepers: has_sleepers } = self;
+        let Self { owners, heads, shapes, refs, among_sleepers, asleep, with_sleepers: has_sleepers, parts } = self;
         *has_sleepers = with_sleepers;
         // Little to do stays on this thread: waking the others costs about
         // as much as a few thousand pairs.
@@ -329,11 +332,10 @@ impl PairTable {
         if few {
             among_sleepers.clear();
             among_sleepers.extend((0..bodies.len()).map(sleeps));
-            owners.extend((0..entries as u32).filter(owns));
         } else {
             (0..bodies.len()).into_par_iter().with_min_len(TASK).map(sleeps).collect_into_vec(among_sleepers);
-            owners.par_extend((0..entries as u32).into_par_iter().with_min_len(TASK).filter(owns));
         }
+        parts.gather(entries, 4 * TASK, !few, owners, |range, owners| owners.extend((range.start as u32..range.end as u32).filter(owns)));
         let head = |&e: &u32| Head::new(ends(e), bodies);
         let shape = |head: &Head| if head.flags & BOTH_ASLEEP == BOTH_ASLEEP { Shape::default() } else { Shape::new(head.bodies, bodies) };
         // The entries of pairs left out keep what they held: `left_out`

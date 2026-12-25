@@ -2,7 +2,8 @@
 
 use super::body::Body;
 use super::link_groups::LinkGroups;
-use super::pair_grid::{overlapping_pairs, CoarseBox};
+use super::memory::filled;
+use super::pair_grid::{overlapping_pairs, CoarseBox, PairMemory};
 use crate::collision::capsule_distance::segment_distance_sq;
 use crate::collision::vec3::offset;
 use rayon::prelude::*;
@@ -11,31 +12,40 @@ use rayon::prelude::*;
 /// path comes within the contact distance of its own path. Whether a pair is
 /// in it depends on the two bodies' state at the start of the tick and
 /// nothing else, so every server that holds both bodies agrees on it.
+///
+/// Kept from tick to tick for its memory: `find` replaces all of it.
+#[derive(Default)]
 pub(crate) struct Relations {
     starts: Vec<u32>,
     others: Vec<u32>,
     /// Where the other body of each entry lists this one.
     mirror: Vec<u32>,
+    boxes: Vec<CoarseBox>,
+    pairs: Vec<(u32, u32)>,
+    next: Vec<u32>,
+    search: PairMemory,
 }
 
 impl Relations {
     /// Find all pairs whose surfaces come within `margin`, except linked
     /// ones. Two sleeping bodies are a pair too: one may be struck and hit
     /// the other within the tick.
-    pub fn find(bodies: &[Body], links: &LinkGroups, margin: u32) -> Self {
-        let pairs = close_pairs(bodies, links, margin);
-        let mut starts = vec![0u32; bodies.len() + 1];
-        for &(a, b) in &pairs {
+    pub fn find(&mut self, bodies: &[Body], links: &LinkGroups, margin: u32) {
+        let Self { starts, others, mirror, boxes, pairs, next, search } = self;
+        close_pairs(bodies, links, margin, boxes, search, pairs);
+        filled(starts, bodies.len() + 1, 0);
+        for &(a, b) in &*pairs {
             starts[a as usize + 1] += 1;
             starts[b as usize + 1] += 1;
         }
         for i in 0..bodies.len() {
             starts[i + 1] += starts[i];
         }
-        let mut next = starts.clone();
-        let mut others = vec![0u32; 2 * pairs.len()];
-        let mut mirror = others.clone();
-        for (a, b) in pairs {
+        next.clone_from(starts);
+        // Every entry is written below.
+        others.resize(2 * pairs.len(), 0);
+        mirror.resize(2 * pairs.len(), 0);
+        for &(a, b) in &*pairs {
             let slots = [next[a as usize], next[b as usize]];
             for (me, (slot, (other, theirs))) in [(a, (slots[0], (b, slots[1]))), (b, (slots[1], (a, slots[0])))] {
                 others[slot as usize] = other;
@@ -43,7 +53,13 @@ impl Relations {
                 next[me as usize] += 1;
             }
         }
-        Self { starts, others, mirror }
+    }
+
+    #[cfg(test)]
+    pub fn of_bodies(bodies: &[Body], links: &LinkGroups, margin: u32) -> Self {
+        let mut relations = Self::default();
+        relations.find(bodies, links, margin);
+        relations
     }
 
     /// Bodies related to body `i`, in no meaningful order.
@@ -72,6 +88,15 @@ impl Relations {
 
     pub fn pair_count(&self) -> u64 {
         self.others.len() as u64 / 2
+    }
+
+    #[cfg(test)]
+    pub fn scribble(&mut self) {
+        let Self { starts, others, mirror, boxes, pairs, next, search } = self;
+        [starts, others, mirror, next].into_iter().for_each(|list| *list = vec![4; 9]);
+        *boxes = vec![CoarseBox::default(); 5];
+        *pairs = vec![(1, 0); 5];
+        search.scribble();
     }
 
     /// Reorder every body's list with `next(bound)` in `0..bound`.
@@ -130,19 +155,20 @@ impl PathBox {
 /// The grid only proposes pairs; which of them are related is decided here,
 /// from the two bodies alone. The exact boxes are part of that: rounding in
 /// `paths_come_close` could let in a pair whose boxes just miss each other.
-fn close_pairs(bodies: &[Body], links: &LinkGroups, margin: u32) -> Vec<(u32, u32)> {
+fn close_pairs(bodies: &[Body], links: &LinkGroups, margin: u32, boxes: &mut Vec<CoarseBox>, search: &mut PairMemory, pairs: &mut Vec<(u32, u32)>) {
     let coarse = |b: &Body| {
         let PathBox { lo, hi } = PathBox::new(b, margin);
         CoarseBox::around(lo, hi)
     };
-    let boxes: Vec<CoarseBox> = bodies.par_iter().with_min_len(1_024).map(coarse).collect();
-    overlapping_pairs(&boxes, |i, j| {
+    bodies.par_iter().with_min_len(1_024).map(coarse).collect_into_vec(boxes);
+    let related = |i: u32, j: u32| {
         let (a, b) = (&bodies[i as usize], &bodies[j as usize]);
         !(a.immovable && b.immovable)
             && PathBox::new(a, margin).overlaps(&PathBox::new(b, margin))
             && paths_come_close(a, b, contact(a, b, margin))
             && !links.joins(i, j)
-    })
+    };
+    overlapping_pairs(boxes, related, search, pairs);
 }
 
 /// The two paths come within `contact` of each other. Always computed from
@@ -189,7 +215,7 @@ mod tests {
                     Body::new(i as u64, GrainMotion { pos, vel, ..GrainMotion::default() }, SphereBody { diameter, mass }, false, &params)
                 })
                 .collect();
-            let relations = Relations::find(&bodies, &links, MARGIN);
+            let relations = Relations::of_bodies(&bodies, &links, MARGIN);
             for (i, a) in bodies.iter().enumerate() {
                 let mut found = relations.of(i).to_vec();
                 found.sort_unstable();

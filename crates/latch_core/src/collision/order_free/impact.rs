@@ -8,10 +8,10 @@ use super::light_body::is_light_for;
 use super::memory::filled;
 use super::relations::reach;
 use super::solver::{PassState, Scene};
+use crate::collision::parts::Parts;
 use crate::collision::sweep_toi::first_touch;
 use crate::collision::vec3::{dot, offset};
 use glam::DVec3;
-use rayon::prelude::*;
 
 // One hop to identify strikes. A front travels R hops. Each member
 // needs the partition out to R from its root and is itself at most R
@@ -31,7 +31,15 @@ fn hit(a: &Body, b: &Body) -> Option<(f32, [f32; 3])> {
     first_touch(offset(a.motion.pos, b.motion.pos), relative, reach(a, b))
 }
 
-fn strikes(scene: Scene) -> Vec<(usize, f32)> {
+/// The bodies that strike others, with the time of the first hit, by key.
+fn strikes(scene: Scene, parts: &mut Parts<(usize, f32)>, roots: &mut Vec<(usize, f32)>) {
+    let bodies = scene.bodies;
+    roots.clear();
+    parts.gather(bodies.len(), 256, true, roots, |range, roots| roots.extend(range.filter_map(|i| strike(scene, i))));
+    roots.sort_unstable_by_key(|&(i, _)| bodies[i].key);
+}
+
+fn strike(scene: Scene, i: usize) -> Option<(usize, f32)> {
     let Scene {
         bodies,
         relations,
@@ -39,63 +47,55 @@ fn strikes(scene: Scene) -> Vec<(usize, f32)> {
         ..
     } = scene;
     let threshold = params.sleep.wake_speed as f32;
-    let mut roots: Vec<_> = bodies
-        .par_iter()
-        .with_min_len(256)
-        .enumerate()
-        .filter_map(|(i, a)| {
-            if a.immovable || a.disp == [0; 3] {
-                return None;
-            }
-            let moving = a.disp.map(|v| v as f32);
-            if dot(moving, moving) <= threshold * threshold {
-                return None;
-            }
-            let mut time = f32::INFINITY;
-            let mut pushed = false;
-            for &j in relations.of(i) {
-                let b = &bodies[j as usize];
-                if b.immovable {
-                    continue;
-                }
-                let relative = offset(a.disp, b.disp);
-                if relative == [0.; 3] {
-                    continue;
-                }
-                if let Some((t, n)) = hit(a, b) {
-                    let closing = -dot(n, relative);
-                    let normal_length = dot(n, n).sqrt();
-                    let approach = dot(n, moving);
-                    // A compressing load can move together much faster than
-                    // adjacent bodies close on each other. Once both move above
-                    // wake speed along the normal, allow smaller differences.
-                    // Ignore drift below one percent to avoid splitting a
-                    // single moving load into many competing strikes.
-                    let moving_together = t == 0.
-                        && approach.abs().min(dot(n, b.disp.map(|v| v as f32)).abs()) > threshold * normal_length;
-                    let minimum = if moving_together {
-                        threshold.min(dot(moving, moving).sqrt() * 0.01)
-                    } else {
-                        threshold
-                    };
-                    if closing > minimum * normal_length {
-                        if approach < 0. {
-                            if b.mass <= a.mass {
-                                time = time.min(t);
-                            }
-                        } else if t == 0. {
-                            pushed = true;
-                        }
+    let a = &bodies[i];
+    if a.immovable || a.disp == [0; 3] {
+        return None;
+    }
+    let moving = a.disp.map(|v| v as f32);
+    if dot(moving, moving) <= threshold * threshold {
+        return None;
+    }
+    let mut time = f32::INFINITY;
+    let mut pushed = false;
+    for &j in relations.of(i) {
+        let b = &bodies[j as usize];
+        if b.immovable {
+            continue;
+        }
+        let relative = offset(a.disp, b.disp);
+        if relative == [0.; 3] {
+            continue;
+        }
+        if let Some((t, n)) = hit(a, b) {
+            let closing = -dot(n, relative);
+            let normal_length = dot(n, n).sqrt();
+            let approach = dot(n, moving);
+            // A compressing load can move together much faster than
+            // adjacent bodies close on each other. Once both move above
+            // wake speed along the normal, allow smaller differences.
+            // Ignore drift below one percent to avoid splitting a
+            // single moving load into many competing strikes.
+            let moving_together = t == 0.
+                && approach.abs().min(dot(n, b.disp.map(|v| v as f32)).abs()) > threshold * normal_length;
+            let minimum = if moving_together {
+                threshold.min(dot(moving, moving).sqrt() * 0.01)
+            } else {
+                threshold
+            };
+            if closing > minimum * normal_length {
+                if approach < 0. {
+                    if b.mass <= a.mass {
+                        time = time.min(t);
                     }
+                } else if t == 0. {
+                    pushed = true;
                 }
             }
-            // A wave of closing contacts starts at its rear. Making every
-            // pushed body another source would split the wave into pairs.
-            (time.is_finite() && !pushed).then_some((i, time))
-        })
-        .collect();
-    roots.sort_unstable_by_key(|&(i, _)| bodies[i].key);
-    roots
+        }
+    }
+    // A wave of closing contacts starts at its rear. Making every
+    // pushed body another source would split the wave into pairs.
+    (time.is_finite() && !pushed).then_some((i, time))
 }
 
 /// Return the arrival time, remaining speed and whether the next
@@ -165,25 +165,37 @@ pub(crate) struct ImpactMemory {
     load: Vec<f32>,
     arrival: Vec<f32>,
     across_gap: Vec<Option<usize>>,
-    /// The first one per root is in use.
-    groups: Vec<Vec<usize>>,
+    /// The bodies a strike reaches, roots included, and then by root: those
+    /// of root `k` are `members[starts[k]..starts[k + 1]]`.
+    reached: Vec<usize>,
+    members: Vec<usize>,
+    starts: Vec<usize>,
     front: Vec<usize>,
     next: Vec<usize>,
+    roots: Vec<(usize, f32)>,
+    parts: Parts<(usize, f32)>,
+    work: GroupWork,
 }
 
 #[cfg(test)]
 impl ImpactMemory {
     pub fn scribble(&mut self) {
-        let Self { owner, layer, local, load, arrival, across_gap, groups, front, next } = self;
-        [owner, layer, local, front, next].into_iter().for_each(|v| v.fill(1));
+        let Self { owner, layer, local, load, arrival, across_gap, reached, members, starts, front, next, roots, parts: _, work } = self;
+        [owner, layer, local, front, next, reached, members, starts].into_iter().for_each(|v| v.fill(1));
         [load, arrival].into_iter().for_each(|v| v.fill(777.0));
         across_gap.fill(Some(1));
-        groups.iter_mut().for_each(|g| *g = vec![2, 1, 0]);
+        *roots = vec![(1, 5.0); 3];
+        let GroupWork { contacts, inverse_mass, velocity, solved, kept, delta, impulse, direction, residual } = work;
+        *contacts = vec![Contact { a: 1, b: 0, normal: DVec3::ONE }; 3];
+        [velocity, solved, kept, delta].into_iter().for_each(|v| *v = vec![DVec3::splat(777.0); 5]);
+        [inverse_mass, impulse, direction, residual].into_iter().for_each(|v| *v = vec![777.0; 5]);
     }
 }
 
 pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize, memory: &mut ImpactMemory) {
-    let roots = strikes(scene);
+    let roots = &mut memory.roots;
+    strikes(scene, &mut memory.parts, roots);
+    let roots = &**roots;
     if roots.is_empty() {
         return;
     }
@@ -196,11 +208,8 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize, 
     let load = filled(&mut memory.load, count, 0.);
     let arrival = filled(&mut memory.arrival, count, 0.);
     let across_gap = filled(&mut memory.across_gap, count, None);
-    if memory.groups.len() < roots.len() {
-        memory.groups.resize_with(roots.len(), Vec::new);
-    }
-    let groups = &mut memory.groups[..roots.len()];
-    groups.iter_mut().for_each(Vec::clear);
+    let reached = &mut memory.reached;
+    reached.clear();
     let (front, next) = (&mut memory.front, &mut memory.next);
     front.clear();
     for (k, &(i, _)) in roots.iter().enumerate() {
@@ -210,6 +219,7 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize, 
         let v = bodies[i].disp.map(|x| x as f32);
         load[i] = dot(v, v).sqrt();
     }
+    reached.extend_from_slice(front);
     for depth in 0..impact_reach {
         if front.is_empty() {
             break;
@@ -252,18 +262,28 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize, 
                 }
                 layer[j] = depth + 1;
                 owner[j] = k;
-                if groups[k].is_empty() {
-                    groups[k].push(root);
-                }
-                groups[k].push(j);
                 next.push(j);
             }
         }
+        reached.extend_from_slice(next);
         std::mem::swap(front, next);
     }
+    // While they are filled in, `starts[k + 1]` is where the next one of
+    // root `k` goes.
+    let starts = filled(&mut memory.starts, roots.len() + 2, 0);
+    reached.iter().for_each(|&i| starts[owner[i] + 2] += 1);
+    for k in 2..starts.len() {
+        starts[k] += starts[k - 1];
+    }
+    let members = filled(&mut memory.members, reached.len(), 0);
+    for &i in &*reached {
+        let at = &mut starts[owner[i] + 1];
+        members[*at] = i;
+        *at += 1;
+    }
     let local = filled(&mut memory.local, count, usize::MAX);
-    for (k, group) in groups.iter_mut().enumerate() {
-        let (root, time) = roots[k];
+    for (k, &(root, time)) in roots.iter().enumerate() {
+        let group = &mut members[starts[k]..starts[k + 1]];
         // One awake light body already solves both neighbours in light_body.
         // A sleeping one cannot do so until it knows it has been struck.
         // Require a local heavy neighbour too. The global allocation
@@ -290,11 +310,27 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize, 
         for (l, &i) in group.iter().enumerate() {
             local[i] = l;
         }
-        solve_group(scene, states, group, local, across_gap, (root, time));
+        solve_group(scene, states, group, local, across_gap, (root, time), &mut memory.work);
         for &mut i in group {
             local[i] = usize::MAX;
         }
     }
+}
+
+/// What the solve of one group works in.
+#[derive(Default)]
+struct GroupWork {
+    contacts: Vec<Contact>,
+    /// Per member, and one more for the walls.
+    inverse_mass: Vec<f64>,
+    velocity: Vec<DVec3>,
+    solved: Vec<DVec3>,
+    kept: Vec<DVec3>,
+    delta: Vec<DVec3>,
+    /// Per contact.
+    impulse: Vec<f64>,
+    direction: Vec<f64>,
+    residual: Vec<f64>,
 }
 
 fn solve_group(
@@ -304,6 +340,7 @@ fn solve_group(
     local: &[usize],
     across_gap: &[Option<usize>],
     (root, time): (usize, f32),
+    work: &mut GroupWork,
 ) {
     let Scene {
         bodies,
@@ -311,14 +348,16 @@ fn solve_group(
         params,
         ..
     } = scene;
-    let mut contacts = Vec::new();
-    let mut inverse_mass = Vec::new();
-    let mut velocity = Vec::new();
+    work.contacts.clear();
+    work.inverse_mass.clear();
+    work.velocity.clear();
+    let GroupWork { contacts, inverse_mass, velocity, .. } = &mut *work;
     let wall = group.len();
     for (a, &i) in group.iter().enumerate() {
         let body = &bodies[i];
         inverse_mass.push(1. / f64::from(body.mass));
         velocity.push(DVec3::from_array(to_f32(body.off).map(f64::from)));
+        let first = contacts.len();
         for &j in relations.of(i) {
             let j = j as usize;
             let b = local[j];
@@ -341,6 +380,9 @@ fn solve_group(
                 }
             }
         }
+        // Bodies have key order. Give their contacts the same order
+        // before doing any floating point reductions.
+        contacts[first..].sort_unstable_by_key(|c| c.b);
         for axis in 0..3 {
             let pos = body.motion.pos[axis];
             let normal = [DVec3::X, DVec3::Y, DVec3::Z][axis];
@@ -358,10 +400,8 @@ fn solve_group(
     }
     inverse_mass.push(0.);
     velocity.push(DVec3::ZERO);
-    // Bodies have key order. Give their contacts the same order
-    // before doing any floating point reductions.
-    contacts.sort_by_key(|c| (c.a, c.b));
-    let mut solved = project(&contacts, &inverse_mass, &velocity);
+    project(work);
+    let GroupWork { velocity, solved, kept, .. } = work;
     // A heavy body picking up one neighbour per tick can keep rounding
     // back to its original speed. If storing the estimate would create
     // energy, round the changed velocities towards zero instead.
@@ -376,9 +416,9 @@ fn solve_group(
     // What that takes out is not dropped: `finish` adds it to the stored
     // velocity and its remainder (`PassState::kept`), so the passes of this
     // tick work with the slower whole speeds and nothing is lost over ticks.
-    let mut kept = vec![DVec3::ZERO; group.len()];
+    let kept = filled(kept, group.len(), DVec3::ZERO);
     if gain > 0. {
-        for (v, k) in solved.iter_mut().zip(&mut kept) {
+        for (v, k) in solved.iter_mut().zip(&mut *kept) {
             *k = *v - v.trunc();
             *v = v.trunc();
         }
@@ -403,6 +443,7 @@ fn solve_group(
 }
 
 /// The wall is an extra body with zero inverse mass.
+#[derive(Clone, Copy)]
 struct Contact {
     a: usize,
     b: usize,
@@ -417,18 +458,20 @@ impl Contact {
 // Minimize kinetic energy over nonnegative normal impulses. The gradient
 // is relative normal speed. Conjugate directions propagate a load through
 // resting contacts without waiting for the light bodies to carry it.
-// Restart at the boundary of the nonnegative orthant.
-fn project(contacts: &[Contact], inverse: &[f64], initial: &[DVec3]) -> Vec<DVec3> {
-    let mut v = initial.to_vec();
-    let mut delta = vec![DVec3::ZERO; v.len()];
-    let mut impulse = vec![0.; contacts.len()];
-    let mut direction = impulse.clone();
-    let mut residual = impulse.clone();
+// Restart at the boundary of the nonnegative orthant. Leaves the new
+// velocities in `solved`.
+fn project(work: &mut GroupWork) {
+    let GroupWork { contacts, inverse_mass: inverse, velocity, solved: v, delta, impulse, direction, residual, .. } = work;
+    v.clone_from(velocity);
+    let delta = filled(delta, v.len(), DVec3::ZERO);
+    let impulse = filled(impulse, contacts.len(), 0.);
+    let direction = filled(direction, contacts.len(), 0.);
+    let residual = filled(residual, contacts.len(), 0.);
     let mut previous_norm = 0.;
     for _ in 0..(contacts.len() * 3 + 4).min(128) {
         let mut norm = 0.;
-        for ((c, r), &p) in contacts.iter().zip(&mut residual).zip(&impulse) {
-            *r = -c.speed(&v);
+        for ((c, r), &p) in contacts.iter().zip(&mut *residual).zip(&*impulse) {
+            *r = -c.speed(v);
             if p == 0. && *r < 0. {
                 *r = 0.;
             }
@@ -441,29 +484,28 @@ fn project(contacts: &[Contact], inverse: &[f64], initial: &[DVec3]) -> Vec<DVec
         let mut limit = f64::INFINITY;
         let mut slope = 0.;
         delta.fill(DVec3::ZERO);
-        for (((c, d), &r), &p) in contacts.iter().zip(&mut direction).zip(&residual).zip(&impulse) {
+        for (((c, d), &r), &p) in contacts.iter().zip(&mut *direction).zip(&*residual).zip(&*impulse) {
             *d = r + beta * *d;
             if *d < 0. {
                 limit = limit.min(-p / *d);
             }
-            slope -= c.speed(&v) * *d;
+            slope -= c.speed(v) * *d;
             let push = c.normal * *d;
             delta[c.a] += push * inverse[c.a];
             delta[c.b] -= push * inverse[c.b];
         }
-        let curvature: f64 = contacts.iter().zip(&direction).map(|(c, d)| c.speed(&delta) * d).sum();
+        let curvature: f64 = contacts.iter().zip(&*direction).map(|(c, d)| c.speed(delta) * d).sum();
         if curvature <= 0. || slope <= 0. {
             previous_norm = 0.;
             continue;
         }
         let step = (slope / curvature).min(limit);
         previous_norm = if step == limit { 0. } else { norm };
-        for (p, d) in impulse.iter_mut().zip(&direction) {
+        for (p, d) in impulse.iter_mut().zip(&*direction) {
             *p = (*p + step * d).max(0.);
         }
-        for (value, change) in v.iter_mut().zip(&delta) {
+        for (value, change) in v.iter_mut().zip(&*delta) {
             *value += step * *change;
         }
     }
-    v
 }

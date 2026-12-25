@@ -182,6 +182,36 @@ fn the_grains_alone_hold_the_state() {
     assert_eq!(hashes(4, false), hashes(4, true));
 }
 
+/// A stack on the floor and one in the air, created in either order: what
+/// the resolver kept of the first world changes nothing in the second.
+#[test]
+fn a_used_resolver_gives_what_a_new_one_gives() {
+    let params = params_for(DIAMETER, 20 * DIAMETER);
+    let asleep = Vel {
+        rest: params.sleep.ticks,
+        ..Vel::ZERO
+    };
+    let mut used = RegionResolver::new(params, locked_config());
+    for heights in [[0, 30], [30, 0]] {
+        let (mut world, mut again) = (World::new(), World::new());
+        for n in 0..36 {
+            let (stack, layer) = (n / 18, n % 18 / 9);
+            let pos = Pos {
+                x: n % 3 * DIAMETER,
+                y: DIAMETER / 2 + (heights[stack as usize] + layer) * DIAMETER,
+                z: n % 9 / 3 * DIAMETER,
+            };
+            latch_core::spawn!(world, pos, asleep);
+            latch_core::spawn!(again, pos, asleep);
+        }
+        let mut new = RegionResolver::new(params, locked_config());
+        for _ in 0..30 {
+            assert_eq!(run_tick(&mut world, &mut used), run_tick(&mut again, &mut new));
+            assert_eq!(state_hash(&world), state_hash(&again));
+        }
+    }
+}
+
 #[test]
 fn a_grain_hitting_a_falling_block_frees_only_the_grains_around_it() {
     let (mut world, mut resolver) = sleeping_pile(COLS, LAYERS, locked_config(), LIMIT);

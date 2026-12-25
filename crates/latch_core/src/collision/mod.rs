@@ -38,6 +38,7 @@ mod locked_cruise;
 mod locked_sleep;
 mod motion_bounds;
 mod order_free;
+mod parts;
 mod penetration;
 mod penetration_report;
 mod region;

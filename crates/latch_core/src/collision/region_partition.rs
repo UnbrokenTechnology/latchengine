@@ -1,8 +1,9 @@
 //! Sort grains into blocks and group blocks into regions, deterministically.
 
 use super::block_grid::BlockGrid;
-use super::counting_sort::counting_sort;
+use super::counting_sort::{counting_sort, CountingMemory};
 use super::grain_record::GrainRecord;
+use super::parts::each_run;
 use super::region::Region;
 use super::ResolverConfig;
 use rayon::prelude::*;
@@ -24,6 +25,7 @@ pub(crate) struct RegionPartition {
     ranks: Vec<u64>,
     block_start: Vec<usize>,
     regions: Vec<Region>,
+    counting: CountingMemory,
 }
 
 impl RegionPartition {
@@ -129,24 +131,19 @@ impl RegionPartition {
         let cells = grid.side().pow(3);
         if cells <= MAX_RANK_BUCKETS {
             // Two stable passes (least significant key first): cell rank, then block.
-            counting_sort(records, &mut self.scratch, cells, |r| grid.rank_of(r.cell));
-            self.block_start =
-                counting_sort(&self.scratch, &mut self.sorted, grid.block_count(), |r| {
-                    grid.block_of(r.cell)
-                });
+            counting_sort(records, &mut self.scratch, cells, |r| grid.rank_of(r.cell), &mut self.counting);
+            let block_of = |r: &GrainRecord| grid.block_of(r.cell);
+            let starts = counting_sort(&self.scratch, &mut self.sorted, grid.block_count(), block_of, &mut self.counting);
+            self.block_start.clear();
+            self.block_start.extend_from_slice(starts);
         } else {
-            self.block_start =
-                counting_sort(records, &mut self.sorted, grid.block_count(), |r| grid.block_of(r.cell));
-            let mut rest = self.sorted.as_mut_slice();
-            let mut blocks = Vec::with_capacity(grid.block_count());
-            for w in self.block_start.windows(2) {
-                let (block, tail) = rest.split_at_mut(w[1] - w[0]);
-                blocks.push(block);
-                rest = tail;
-            }
-            blocks
-                .into_par_iter()
-                .for_each(|block| block.sort_unstable_by_key(|r| (grid.rank_of(r.cell), r.row)));
+            let block_of = |r: &GrainRecord| grid.block_of(r.cell);
+            let starts = counting_sort(records, &mut self.sorted, grid.block_count(), block_of, &mut self.counting);
+            self.block_start.clear();
+            self.block_start.extend_from_slice(starts);
+            let by_rank = |_, block: &mut [GrainRecord]| block.sort_unstable_by_key(|r| (grid.rank_of(r.cell), r.row));
+            let start = |block: usize| self.block_start[block];
+            each_run(0..grid.block_count(), &mut self.sorted, 256, &start, &by_rank, &|(), ()| ());
         }
         self.ranks.resize(self.sorted.len(), 0);
         self.ranks

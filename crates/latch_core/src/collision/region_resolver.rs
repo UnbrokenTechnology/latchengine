@@ -6,13 +6,14 @@ use super::grain_snapshot::snapshot_grains;
 use super::grain_writeback::write_back;
 use super::motion_bounds::MotionBounds;
 use super::order_free::{OrderFreeTick, TickMemory};
+use super::parts::{each_run, PerThread};
 use super::region_buffer::RegionBuffer;
 use super::region_partition::RegionPartition;
 use super::region_solve::RESTING_GRAVITY_STEPS;
 use super::rest_state::{is_asleep, REST_WOKEN};
-use super::wake_boxes::{changed_wall_boxes, wake_in_boxes};
+use super::wake_boxes::{add_changed_walls, wake_in_boxes};
 use super::wake_marks::WakeMarks;
-use super::wake_propagation::propagate_wake;
+use super::wake_propagation::{propagate_wake, WakeSpread};
 use super::grain_record::ASLEEP;
 use super::grain_record::LANDING;
 use super::locked_cruise::LockedCruise;
@@ -20,7 +21,6 @@ use super::locked_sleep::{locked_motion, LockedMotion, LockedSleep};
 use super::{BoxWalls, DistanceLink, GrainComponents, GrainMotion, LockedCluster, ResolverConfig, ResolverError, ResolverStats, SphereBody, SphereParams};
 use crate::ecs::{Component, World};
 use rayon::prelude::*;
-use std::sync::Mutex;
 
 /// Moves every grain holding `G`'s components through one tick with swept
 /// sphere contacts: velocity plus gravity, then contacts found along each
@@ -39,8 +39,9 @@ pub struct RegionResolver {
     partition: RegionPartition,
     bounds: MotionBounds,
     solved: Vec<GrainMotion>,
-    /// One scratch buffer per rayon worker, kept across ticks.
-    buffers: Vec<Mutex<RegionBuffer>>,
+    buffers: PerThread<RegionBuffer>,
+    stored: Vec<GrainMotion>,
+    spread: WakeSpread,
     /// Sleeping grains disturbed this tick, by solver row.
     marks: WakeMarks,
     /// Boxes in which sleeping grains wake next tick.
@@ -63,7 +64,9 @@ impl RegionResolver {
             partition: RegionPartition::default(),
             bounds: MotionBounds::default(),
             solved: Vec::new(),
-            buffers: Vec::new(),
+            buffers: PerThread::default(),
+            stored: Vec::new(),
+            spread: WakeSpread::default(),
             marks: WakeMarks::default(),
             wake_boxes: Vec::new(),
             locked: LockedSleep::default(),
@@ -78,7 +81,7 @@ impl RegionResolver {
     /// and so do the grains resting on them.
     pub fn set_params(&mut self, params: SphereParams) {
         let reach = self.params.diameter.saturating_add(self.params.contact_margin.max(0));
-        self.wake_boxes.extend(changed_wall_boxes(&self.params.walls, &params.walls, reach));
+        add_changed_walls(&mut self.wake_boxes, &self.params.walls, &params.walls, reach);
         if params != self.params {
             self.cruise.forget();
         }
@@ -210,7 +213,7 @@ impl RegionResolver {
             }
         }
         self.cruise.forget();
-        snapshot_grains::<G>(world, &self.rows, &self.params, &mut self.records)?;
+        snapshot_grains::<G>(world, &self.rows, &self.params, &mut self.stored, &mut self.records)?;
         let (motion, boxed) = if lock {
             self.partition.rebuild(&self.records, &self.config);
             let motion = self.locked.plan(&mut self.partition, &self.params);
@@ -223,7 +226,7 @@ impl RegionResolver {
             (LockedMotion::default(), boxed)
         };
         let contact = i64::from(self.contact());
-        let spread = propagate_wake(&mut self.partition, contact, self.params.gravity, self.params.diameter);
+        let spread = propagate_wake(&mut self.partition, contact, self.params.gravity, self.params.diameter, &mut self.spread);
         self.bounds.rebuild(&self.partition, self.fast_speed());
         self.marks.reset(rows);
         let mut stats = self.solve_regions(lock);
@@ -234,11 +237,12 @@ impl RegionResolver {
             (stats.falling, stats.unlocked) = (motion.falling, motion.unlocked);
             self.clusters.clear();
             if self.partition.sorted().par_iter().any(|r| r.flags & ASLEEP != 0) {
-                let found = self.locked.clusters(&self.partition, |row| self.rows.key(row));
+                self.locked.find_clusters(&self.partition, |row| self.rows.key(row));
+                let found = self.locked.clusters();
                 self.clusters.extend(found.iter().map(|(c, _)| *c));
                 stats.clusters = found.len();
                 if stats.asleep == rows && stats.woken == 0 && stats.grain_solves == 0 {
-                    self.cruise.learn(&self.partition, &self.rows.slots, &self.locked, &found, &self.params);
+                    self.cruise.learn(&self.partition, &self.rows.slots, &self.locked, &self.params);
                 }
             }
         }
@@ -274,41 +278,29 @@ impl RegionResolver {
     /// disjoint, consecutive runs of the sorted grains). With `skip_asleep`, a
     /// region whose grains all sleep is written without being loaded.
     fn solve_regions(&mut self, skip_asleep: bool) -> ResolverStats {
-        let workers = rayon::current_num_threads();
-        self.buffers.resize_with(workers.max(self.buffers.len()), Default::default);
         let (contact, fast_speed, resting_speed) = (self.contact(), self.fast_speed(), self.resting_speed());
-        let buffers = &self.buffers;
+        let buffers = self.buffers.ready();
         let (partition, bounds, marks) = (&self.partition, &self.bounds, &self.marks);
         let (params, iterations) = (&self.params, self.config.iterations);
         // Every slot is overwritten by its region; only a length change needs filling.
         self.solved.resize(partition.sorted().len(), GrainMotion::default());
 
-        let mut rest = self.solved.as_mut_slice();
-        let mut jobs = Vec::with_capacity(partition.regions().len());
-        for region in partition.regions() {
-            let (out, tail) = rest.split_at_mut(region.len());
-            jobs.push((region, out));
-            rest = tail;
-        }
-        debug_assert!(rest.is_empty(), "regions must cover every grain");
-
-        let mut stats = jobs
-            .into_par_iter()
-            .map(|(region, out)| {
-                let records = &partition.sorted()[region.start..region.end];
-                if skip_asleep && records.iter().all(|r| r.flags & ASLEEP != 0) {
-                    let mut asleep = 0;
-                    for (slot, record) in out.iter_mut().zip(records) {
-                        *slot = locked_motion(record, &params.walls);
-                        asleep += usize::from(record.flags & LANDING == 0);
-                    }
-                    let largest_region = region.len();
-                    return ResolverStats { grains: region.len(), regions: 1, largest_region, asleep, ..ResolverStats::default() };
+        let regions = partition.regions();
+        let solve = |region: usize, out: &mut [GrainMotion]| {
+            let region = &regions[region];
+            let records = &partition.sorted()[region.start..region.end];
+            if skip_asleep && records.iter().all(|r| r.flags & ASLEEP != 0) {
+                let mut asleep = 0;
+                for (slot, record) in out.iter_mut().zip(records) {
+                    *slot = locked_motion(record, &params.walls);
+                    asleep += usize::from(record.flags & LANDING == 0);
                 }
-                // Scratch only (cleared per region), so which worker's buffer
-                // is used cannot change the result.
-                let worker = rayon::current_thread_index().unwrap_or(0) % buffers.len();
-                let mut buffer = buffers[worker].lock().unwrap_or_else(|e| e.into_inner());
+                let largest_region = region.len();
+                return ResolverStats { grains: region.len(), regions: 1, largest_region, asleep, ..ResolverStats::default() };
+            }
+            // Scratch only (cleared per region), so which thread's buffer is used
+            // cannot change the result.
+            buffers.with(|buffer| {
                 let halo = buffer.load(partition, bounds, region, contact, params.diameter, resting_speed);
                 let contacts = buffer.build_contacts(contact, params.diameter, fast_speed);
                 buffer.solve(params, iterations);
@@ -325,10 +317,13 @@ impl RegionResolver {
                     ..ResolverStats::default()
                 }
             })
-            .reduce(ResolverStats::default, |mut a, b| {
-                a += b;
-                a
-            });
+        };
+        let start = |region: usize| regions.get(region).map_or(partition.sorted().len(), |r| r.start);
+        let add = |mut a: ResolverStats, b| {
+            a += b;
+            a
+        };
+        let mut stats = each_run(0..regions.len(), &mut self.solved, 0, &start, &solve, &add);
         stats.grains = partition.sorted().len();
         stats.fast_grains = bounds.fast().len();
         stats

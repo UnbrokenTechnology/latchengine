@@ -6,6 +6,7 @@
 
 use super::body::Body;
 use super::fixed::{to_fixed, Fixed3};
+use super::memory::filled;
 use crate::collision::fallback_normal::fallback_normal;
 use crate::collision::sphere_kernel::ContactModel;
 #[cfg(test)]
@@ -107,18 +108,17 @@ pub(crate) struct MomentumPush {
 /// must not add up (a grain resting on three others would be lifted three
 /// times too far), and those across or against each other have nothing to
 /// share. So each is divided by how many point its way, itself included.
-/// For a grain in the hollow of three others that is exact.
-pub(crate) fn together(wishes: &[Wish]) -> Fixed3 {
+/// For a grain in the hollow of three others that is exact. `many` is only
+/// memory.
+pub(crate) fn together(wishes: &[Wish], many: &mut Vec<i64>) -> Fixed3 {
     // For each wish, how many point its way. Two wishes point each other's
     // way by the same amount, so it is worked out once for both. Added up as
     // integers: the order must not matter.
     let mut few = [0i64; 16];
-    let mut many = Vec::new();
     let same_way: &mut [i64] = if wishes.len() <= few.len() {
         &mut few[..wishes.len()]
     } else {
-        many.resize(wishes.len(), 0);
-        &mut many
+        filled(many, wishes.len(), 0)
     };
     let agree = |a: &Wish, b: &Wish| (dot(a.normal, b.normal).max(0.0) * 65_536.0).round() as i64;
     for (i, wish) in wishes.iter().enumerate() {
@@ -441,20 +441,20 @@ mod tests {
     #[test]
     fn wishes_in_one_direction_do_not_add_up() {
         let one = Wish { normal: [0.0, 1.0, 0.0], far: 100.0 };
-        assert_eq!(together(&[one]), [0, 25_600, 0]);
-        assert_eq!(together(&[one, one, one]).map(|v| (v + 2) / 4 * 4), [0, 25_600, 0]);
+        assert_eq!(together(&[one], &mut vec![5; 3]), [0, 25_600, 0]);
+        assert_eq!(together(&[one, one, one], &mut vec![5; 3]).map(|v| (v + 2) / 4 * 4), [0, 25_600, 0]);
         let across = Wish { normal: [1.0, 0.0, 0.0], far: 10.0 };
         let against = Wish { normal: [0.0, -1.0, 0.0], far: 40.0 };
-        assert_eq!(together(&[one, across, against]), [2_560, 15_360, 0]);
+        assert_eq!(together(&[one, across, against], &mut vec![5; 3]), [2_560, 15_360, 0]);
         // Three contacts of a tetrahedron: normals 0.816 high.
         let (high, wide) = ((2.0f32 / 3.0).sqrt(), (1.0f32 / 3.0).sqrt());
         let hollow = [0.0f64, 2.0, 4.0].map(|turn| {
             let angle = turn * std::f64::consts::PI / 3.0;
             Wish { normal: [wide * angle.cos() as f32, high, wide * angle.sin() as f32], far: 100.0 * high }
         });
-        let lifted = together(&hollow);
+        let lifted = together(&hollow, &mut vec![5; 3]);
         assert!((lifted[1] - 25_600).abs() < 30 && lifted[0].abs() < 30 && lifted[2].abs() < 30, "{lifted:?}");
-        assert_eq!(lifted, together(&[hollow[2], hollow[0], hollow[1]]));
+        assert_eq!(lifted, together(&[hollow[2], hollow[0], hollow[1]], &mut vec![5; 3]));
     }
 
     /// `together` gives the bits of the plain sum: few and many wishes,
@@ -477,7 +477,7 @@ mod tests {
             if case % 4 == 1 && count > 1 {
                 wishes[0] = wishes[count - 1];
             }
-            assert_eq!(together(&wishes), together_plainly(&wishes), "case {case}");
+            assert_eq!(together(&wishes, &mut vec![5; 3]), together_plainly(&wishes), "case {case}");
         }
     }
 }
