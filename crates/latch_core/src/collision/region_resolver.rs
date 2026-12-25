@@ -189,7 +189,6 @@ impl RegionResolver {
     fn run_order_free<G: GrainComponents>(&mut self, world: &mut World, copies: Option<&World>) -> Result<ResolverStats, ResolverError> {
         let tick = OrderFreeTick { params: &self.params, config: &self.config, wake_boxes: &self.wake_boxes };
         let stats = tick.run::<G>(world, copies, &mut self.tick_memory);
-        self.tick_memory.end_tick();
         self.wake_boxes.clear();
         stats
     }

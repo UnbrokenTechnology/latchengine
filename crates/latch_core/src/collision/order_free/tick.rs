@@ -5,7 +5,7 @@ use super::body::Body;
 use super::cell_order::sort_by_cell;
 use super::gather::{gather_bodies, gather_links};
 use super::link_groups::LinkGroups;
-use super::memory::{OrderMemory, SolveMemory, TickMemory};
+use super::memory::{filled, OrderMemory, SolveMemory, TickMemory};
 use super::relations::Relations;
 use super::solver::{solve, Scene, Solved};
 use super::wake::{find_woken, Wake};
@@ -31,7 +31,7 @@ impl OrderFreeTick<'_> {
     /// dropped. `memory` only spares the allocations: whatever it holds,
     /// the results are the same.
     pub fn run<G: GrainComponents>(&self, world: &mut World, copies: Option<&World>, memory: &mut TickMemory) -> Result<ResolverStats, ResolverError> {
-        let TickMemory { bodies, archetypes, solve, solved, order, .. } = memory;
+        let TickMemory { bodies, archetypes, solve, solved, order, gathered_links, links } = memory;
         bodies.clear();
         archetypes.clear();
         gather_bodies::<G>(world, self.params, self.wake_boxes, bodies, archetypes)?;
@@ -39,14 +39,14 @@ impl OrderFreeTick<'_> {
         if let Some(copies) = copies {
             gather_bodies::<G>(copies, self.params, self.wake_boxes, bodies, archetypes)?;
         }
-        let mut links = Vec::new();
+        gathered_links.clear();
         for world in std::iter::once(&*world).chain(copies) {
-            gather_links(world, &mut links)?;
+            gather_links(world, gathered_links)?;
         }
         if bodies.len() > u32::MAX as usize {
             return Err(ResolverError::TooManyRows { rows: bodies.len() });
         }
-        let links = LinkGroups::build(links, bodies, self.params)?;
+        links.build(gathered_links, bodies, self.params, &mut solve.links)?;
         let mut stats = solve_bodies(bodies, links, owned, self.params, self.config, order, solve, solved);
         stats.halo_grains = bodies.len() - owned;
         for &(archetype, first) in &archetypes[..own_archetypes] {
@@ -63,7 +63,7 @@ impl OrderFreeTick<'_> {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn solve_bodies(
     bodies: &mut Vec<Body>,
-    links: LinkGroups,
+    links: &mut LinkGroups,
     owned: usize,
     params: &SphereParams,
     config: &ResolverConfig,
@@ -108,7 +108,7 @@ pub(super) fn at_rest(body: &Body) -> GrainMotion {
 #[allow(clippy::too_many_arguments)]
 fn solve_part(
     bodies: &mut Vec<Body>,
-    mut links: LinkGroups,
+    links: &mut LinkGroups,
     owned: usize,
     params: &SphereParams,
     config: &ResolverConfig,
@@ -125,7 +125,7 @@ fn solve_part(
         place.clear();
         place.extend(0..bodies.len() as u32);
     };
-    let OrderMemory { part, sorted, place } = order;
+    let OrderMemory { part, sorted, place, member } = order;
     if nothing_moves(bodies) {
         all_at_rest(bodies, solved, place);
         let stats = ResolverStats { grains: owned, asleep: asleep(solved), ..ResolverStats::default() };
@@ -136,8 +136,8 @@ fn solve_part(
         if !links.is_empty() {
             links.renumber(|i| place[i as usize]);
         }
-        let relations = Relations::find(bodies, &links, margin);
-        let stats = solve_related(Scene { bodies, relations: &relations, links: &links, params }, owned, config, memory, solved);
+        let relations = Relations::find(bodies, links, margin);
+        let stats = solve_related(Scene { bodies, relations: &relations, links, params }, owned, config, memory, solved);
         return (stats, Solving { bodies: bodies.len(), again: 0 });
     };
     // The members whose numbers `links` holds now.
@@ -150,14 +150,14 @@ fn solve_part(
         sort_by_cell(part, owned_members, sorted, place);
         members = in_order(&members, place);
         if !links.is_empty() {
-            let mut member = vec![u32::MAX; bodies.len()];
+            let member = filled(member, bodies.len(), u32::MAX);
             for (k, &i) in members.iter().enumerate() {
                 member[i as usize] = k as u32;
             }
             links.renumber(|i| member[numbered.as_ref().map_or(i, |before| before[i as usize]) as usize]);
         }
-        let relations = Relations::find(part, &links, margin);
-        let scene = Scene { bodies: part, relations: &relations, links: &links, params };
+        let relations = Relations::find(part, links, margin);
+        let scene = Scene { bodies: part, relations: &relations, links, params };
         let state = solve(scene, config.iterations, config.impact_reach, memory);
         if active.widen(&members, |k| state.last[k].struck) {
             numbered = Some(members);
@@ -207,7 +207,7 @@ fn finish(scene: Scene, state: &Solved, owned: usize, config: &ResolverConfig, s
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::collision::order_free::link_groups::Link;
+    use crate::collision::order_free::link_groups::{Link, LinkWork};
     use crate::collision::{DistanceLink, SleepParams, SphereBody};
     use crate::scheduler::Key;
 
@@ -257,7 +257,7 @@ mod tests {
             };
             let mut before = bodies(&plain);
             let count = before.len();
-            solve_bodies(&mut before, LinkGroups::default(), count, &params, &config, order, memory, &mut plain);
+            solve_bodies(&mut before, &mut LinkGroups::default(), count, &params, &config, order, memory, &mut plain);
             plain = order.place.iter().map(|&at| plain[at as usize]).collect();
             let before = bodies(&shuffled);
             let mut relations = Relations::find(&before, &links, 500);
@@ -283,7 +283,8 @@ mod tests {
         /// The tick's bodies, and its links built.
         fn bodies(&self) -> (Vec<Body>, LinkGroups) {
             let mut bodies: Vec<Body> = self.spheres.iter().map(|&(key, shape, motion)| Body::new(key, motion, shape, false, &self.params)).collect();
-            let links = LinkGroups::build(self.links.clone(), &mut bodies, &self.params).unwrap();
+            let mut links = LinkGroups::default();
+            links.build(&mut self.links.clone(), &mut bodies, &self.params, &mut LinkWork::default()).unwrap();
             (bodies, links)
         }
 
@@ -291,9 +292,9 @@ mod tests {
         /// widths: all must give the same bits. `owned`: the first so many
         /// spheres are the server's own, the rest are copies.
         fn tick(&mut self, owned: usize, config: &ResolverConfig, seen: &mut Seen) {
-            let (mut bodies, links) = self.bodies();
+            let (mut bodies, mut links) = self.bodies();
             let (mut full, mut order) = (Vec::new(), OrderMemory::default());
-            let (full_stats, _) = solve_part(&mut bodies, links, owned, &self.params, config, None, &mut order, &mut SolveMemory::default(), &mut full);
+            let (full_stats, _) = solve_part(&mut bodies, &mut links, owned, &self.params, config, None, &mut order, &mut SolveMemory::default(), &mut full);
             let full: Vec<GrainMotion> = order.place[..owned].iter().map(|&at| full[at as usize]).collect();
             // Kept from one width to the next, as from tick to tick.
             let (mut memory, mut part) = (SolveMemory::default(), Vec::new());
@@ -303,8 +304,8 @@ mod tests {
                 Tuning { worth: usize::MAX, awake: 1, rounds: 1 },
             ];
             for (t, tuning) in tunings.into_iter().enumerate() {
-                let (bodies, links) = self.bodies();
-                let (stats, solving) = solve_part(&mut bodies.clone(), links, owned, &self.params, config, Some(tuning), &mut order, &mut memory, &mut part);
+                let (bodies, mut links) = self.bodies();
+                let (stats, solving) = solve_part(&mut bodies.clone(), &mut links, owned, &self.params, config, Some(tuning), &mut order, &mut memory, &mut part);
                 let part: Vec<GrainMotion> = order.place[..owned].iter().map(|&at| part[at as usize]).collect();
                 let differs = (0..owned).find(|&i| part[i] != full[i]);
                 assert!(differs.is_none(), "tuning {t}: sphere {differs:?} of {owned}, {solving:?}");
@@ -526,9 +527,9 @@ mod tests {
             })
             .collect();
         let solve = |lot: &Lot, owned: usize, tuning: Option<Tuning>| {
-            let (mut bodies, links) = lot.bodies();
+            let (mut bodies, mut links) = lot.bodies();
             let (mut order, mut solved) = (OrderMemory::default(), Vec::new());
-            let (_, solving) = solve_part(&mut bodies, links, owned, &params, &config, tuning, &mut order, &mut SolveMemory::default(), &mut solved);
+            let (_, solving) = solve_part(&mut bodies, &mut links, owned, &params, &config, tuning, &mut order, &mut SolveMemory::default(), &mut solved);
             (order.place[..owned].iter().map(|&at| solved[at as usize]).collect::<Vec<_>>(), solving.bodies)
         };
         let alone: Vec<GrainMotion> = chains.iter().flat_map(|lot| solve(lot, 4, None).0).collect();

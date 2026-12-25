@@ -10,15 +10,14 @@
 
 use super::body::Body;
 use super::impact::ImpactMemory;
+use super::link_groups::{Link, LinkGroups, LinkWork};
 use super::pair_pass::PassMemory;
 use super::solver::PassState;
 use crate::collision::GrainMotion;
 use crate::ecs::ArchetypeId;
 
-/// The buffers are given back after this many ticks in a row (about ten
-/// seconds) in which less than a quarter of them was needed.
-const TICKS_TOO_BIG: u32 = 600;
-
+/// Grows to what the biggest tick needed and is kept as long as the resolver:
+/// memory is asked for once, not again after every quiet spell.
 #[derive(Default)]
 pub(crate) struct TickMemory {
     pub bodies: Vec<Body>,
@@ -27,7 +26,9 @@ pub(crate) struct TickMemory {
     pub solve: SolveMemory,
     pub solved: Vec<GrainMotion>,
     pub order: OrderMemory,
-    ticks_too_big: u32,
+    /// The link entities as they were gathered, and as groups of bodies.
+    pub gathered_links: Vec<Link>,
+    pub links: LinkGroups,
 }
 
 /// What putting the solved bodies in cell order works in.
@@ -39,6 +40,8 @@ pub(crate) struct OrderMemory {
     pub sorted: Vec<Body>,
     /// The entry of `solved` of every body, in the order they were gathered.
     pub place: Vec<u32>,
+    /// Every body's index among those that are solved, for the links.
+    pub member: Vec<u32>,
 }
 
 /// What `solver::solve` works in.
@@ -46,20 +49,9 @@ pub(crate) struct OrderMemory {
 pub(crate) struct SolveMemory {
     pub states: [Vec<PassState>; 2],
     pub impact: ImpactMemory,
+    pub links: LinkWork,
     /// The pairs, and what each pass finds of them.
     pub pass: PassMemory,
-}
-
-impl TickMemory {
-    /// Call after a tick: gives the buffers back when the world has been
-    /// much smaller than them for a while.
-    pub fn end_tick(&mut self) {
-        let too_big = self.bodies.len() < self.bodies.capacity() / 4;
-        self.ticks_too_big = if too_big { self.ticks_too_big + 1 } else { 0 };
-        if self.ticks_too_big >= TICKS_TOO_BIG {
-            *self = Self::default();
-        }
-    }
 }
 
 /// The first `count` entries of `buffer`, grown if it is shorter. They hold
@@ -85,7 +77,6 @@ pub(super) fn filled<T: Copy>(buffer: &mut Vec<T>, count: usize, value: T) -> &m
 
 #[cfg(test)]
 mod tests {
-    use super::super::link_groups::LinkGroups;
     use super::super::tick::solve_bodies;
     use super::*;
     use crate::collision::{BoxWalls, ResolverConfig, SleepParams, SphereBody, SphereParams};
@@ -132,7 +123,6 @@ mod tests {
             tangent_friction: crate::Fraction::new(0.2),
             sleep: SleepParams::for_diameter(2_000),
         };
-        let links = LinkGroups::default;
         for iterations in [0, 1, 2, 10] {
             let config = ResolverConfig { iterations, ..ResolverConfig::default() };
             let mut kept = TickMemory::default();
@@ -141,43 +131,14 @@ mod tests {
                 let bodies = || heap(count, tick as i32, &params);
                 let (mut order, mut kept_order) = (OrderMemory::default(), std::mem::take(&mut kept.order));
                 let (mut solve, mut expected) = (SolveMemory::default(), Vec::new());
-                let fresh = solve_bodies(&mut bodies(), links(), count, &params, &config, &mut order, &mut solve, &mut expected);
+                let fresh = solve_bodies(&mut bodies(), &mut LinkGroups::default(), count, &params, &config, &mut order, &mut solve, &mut expected);
                 kept.solve.scribble();
-                let again = solve_bodies(&mut bodies(), links(), count, &params, &config, &mut kept_order, &mut kept.solve, &mut kept.solved);
+                let again = solve_bodies(&mut bodies(), &mut LinkGroups::default(), count, &params, &config, &mut kept_order, &mut kept.solve, &mut kept.solved);
                 assert!(order.place == kept_order.place);
                 kept.order = kept_order;
                 assert!(fresh == again && expected == kept.solved, "{iterations} passes, {count} bodies");
                 assert!(count < 100 || iterations == 0 || !kept.solve.pass.presses[0].is_empty(), "no unequal pair");
             }
         }
-    }
-
-    #[test]
-    fn buffers_far_too_big_for_long_are_given_back() {
-        let body = heap(1, 0, &SphereParams {
-            diameter: 2_000,
-            walls: BoxWalls::OPEN,
-            gravity: [0; 3],
-            contact_margin: 0,
-            linear_damping: crate::Fraction::new(1.0),
-            tangent_friction: crate::Fraction::new(0.0),
-            sleep: SleepParams::OFF,
-        })[0];
-        let mut memory = TickMemory { bodies: vec![body; 1_000], ..TickMemory::default() };
-        unset(&mut memory.solve.states[0], 1_000);
-        let small_ticks = |memory: &mut TickMemory, ticks: u32| {
-            for _ in 0..ticks {
-                memory.bodies.truncate(100);
-                memory.end_tick();
-            }
-        };
-        small_ticks(&mut memory, TICKS_TOO_BIG - 1);
-        // One big tick starts the count again.
-        memory.bodies.resize(1_000, body);
-        memory.end_tick();
-        small_ticks(&mut memory, TICKS_TOO_BIG - 1);
-        assert!(memory.bodies.capacity() >= 1_000 && !memory.solve.states[0].is_empty());
-        small_ticks(&mut memory, 1);
-        assert!(memory.bodies.capacity() == 0 && memory.solve.states[0].capacity() == 0);
     }
 }

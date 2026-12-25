@@ -11,7 +11,7 @@ Order-free solver, 3,000 bodies, ms per tick (middle of three runs on a 24-threa
 | Resting pile, sleeping off (`pile_awake`) | 15.2 | 4.9 |
 | Falling rocks of mixed masses (`mixed`) | 29.2 | 9.7 |
 | Rock slide (`slide`) | 22.1 | 7.7 |
-| Rolling logs made of linked spheres (`logs`) | 10.0 | 12.3 |
+| Rolling logs made of linked spheres (`logs`) | 7.1 | 5.1 |
 | Scattered, all moving, almost no contacts (`sparse`) | 1.0 | 1.2 |
 | Lying about, 1 in 20 moving (`strewn`) | 0.3 | 0.5 |
 | Pile, all asleep (`pile_asleep`) | 0.1 | 0.1 |
@@ -25,9 +25,9 @@ Order-free solver, 3,000 bodies, ms per tick (middle of three runs on a 24-threa
 | Idea | Why |
 |---|---|
 | Sleeping bodies cost less still | They are not searched or solved, but every tick still reads, copies and writes back all of them |
-| Less fresh memory every tick | The solve and the list of bodies keep theirs (`order_free/memory.rs`). The pair search, the active set and the links still allocate anew |
+| Less fresh memory every tick | The solve, the links and the list of bodies keep theirs (`order_free/memory.rs`). The pair search, the active set, the sort by place and the impact estimate still allocate anew. `tests/tick_allocations.rs` counts them: its limits may only go down |
 | Impact estimate on all threads | It runs on one thread. Which strike claims a body must stay in key order; the solves can run side by side |
-| Links | Groups and their matrices are built anew every tick, also when no link changed |
+| Links | Which links hang together is worked out anew every tick, also when no link changed |
 | Fewer tries in the light bodies' search | Where masses differ, `light_body::balance` is a large part of a pass |
 | Several pairs side by side (SIMD) | The contact of a pair reads one compact row (`pair_pass`), which is the layout this needs |
 
