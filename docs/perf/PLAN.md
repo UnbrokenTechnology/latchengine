@@ -4,7 +4,7 @@ Ideas for a faster order-free tick, largest first. None of them changes a result
 
 ## Where the time goes
 
-Order-free solver, 3,000 bodies, ms per tick (middle of eight runs on a 24-thread Windows x86-64 machine that was doing other work):
+Order-free solver, 3,000 bodies, ms per tick (middle of eight runs on a 24-thread Windows x86-64 machine that was busy with other work, so only a rough guide):
 
 | Scene | 1 thread | 24 threads |
 |---|---:|---:|
