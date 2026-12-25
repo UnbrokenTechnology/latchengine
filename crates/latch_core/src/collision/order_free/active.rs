@@ -36,10 +36,11 @@
 
 use super::body::Body;
 use super::light_body::is_light_for;
+use super::memory::filled;
 use super::solver::most_at_rest;
 use super::wake::overlap;
+use crate::collision::parts::Parts;
 use crate::collision::{ResolverConfig, SphereParams};
-use rayon::prelude::*;
 
 /// Steps an awake body passes on: its neighbors are solved against all of
 /// theirs, which are the obstacles of the outermost layer. A sleeper struck
@@ -74,15 +75,36 @@ impl Default for Tuning {
     }
 }
 
-/// The active set of one tick.
-pub(crate) struct Active<'a> {
-    bodies: &'a [Body],
-    margin: i64,
+/// What the active set works in, kept from tick to tick.
+#[derive(Default)]
+pub(crate) struct ActiveMemory {
     grid: Grid,
     /// 0: left out. Otherwise one more than the steps the body passes on.
     steps: Vec<u16>,
     /// Bodies whose `steps` rose to the index and were not passed on yet.
     queue: Vec<Vec<u32>>,
+    found: Vec<u32>,
+    parts: Parts<u32>,
+}
+
+#[cfg(test)]
+impl ActiveMemory {
+    /// Fill it with what no tick would leave.
+    pub fn scribble(&mut self) {
+        let Self { grid, steps, queue, found, parts: _ } = self;
+        *grid = Grid { min: [7; 3], cell: 3, cells: [9; 3], usual: 1 << 40, drift: 1 << 40, starts: vec![5; 9], entries: vec![6; 9], next: vec![8; 9] };
+        steps.fill(9);
+        queue.resize_with(5, Vec::new);
+        queue.iter_mut().for_each(|q| *q = vec![1, 0]);
+        *found = vec![1; 4];
+    }
+}
+
+/// The active set of one tick.
+pub(crate) struct Active<'a> {
+    bodies: &'a [Body],
+    margin: i64,
+    memory: &'a mut ActiveMemory,
     /// Steps a struck body of the outermost layer gets.
     wider: usize,
     tuning: Tuning,
@@ -95,7 +117,7 @@ impl<'a> Active<'a> {
     /// The active set of `bodies` (after their links were built), or `None`
     /// if too few are still for it to pay: solve all of them then. Not to
     /// be called for a world in which nothing moves.
-    pub fn choose(bodies: &'a [Body], params: &SphereParams, config: &ResolverConfig, tuning: Tuning) -> Option<Self> {
+    pub fn choose(bodies: &'a [Body], params: &SphereParams, config: &ResolverConfig, tuning: Tuning, memory: &'a mut ActiveMemory) -> Option<Self> {
         let (passes, reach) = (config.iterations, config.impact_reach);
         let still = bodies.iter().filter(|b| b.is_still()).count();
         if still == 0 || still.saturating_mul(tuning.worth) < bodies.len() || passes.max(reach) > MOST_STEPS {
@@ -122,12 +144,13 @@ impl<'a> Active<'a> {
         if bodies.iter().any(|b| b.wakes_above) {
             base = base.max(passes);
         }
+        memory.grid.fill(bodies, margin);
+        filled(&mut memory.steps, bodies.len(), 0);
+        memory.queue.iter_mut().for_each(Vec::clear);
         let mut active = Self {
             bodies,
             margin,
-            grid: Grid::new(bodies, margin),
-            steps: vec![0; bodies.len()],
-            queue: Vec::new(),
+            memory,
             wider: passes.max(1),
             tuning,
             rounds: 0,
@@ -143,22 +166,21 @@ impl<'a> Active<'a> {
             }
         }
         if params.sleep.ticks > 0 {
-            let pressed = |(i, still): (usize, &Body)| {
-                let mut found = Vec::new();
+            let ActiveMemory { grid, found, parts, .. } = &mut *active.memory;
+            let pressed = |i: usize, found: &mut Vec<u32>| {
+                let still = &bodies[i];
                 if still.immovable && still.is_still() {
-                    active.grid.near(bodies, i as u32, margin, |j| {
+                    grid.near(bodies, i as u32, margin, |j| {
                         let sleeper = &bodies[j as usize];
                         if sleeper.asleep && overlap(still, sleeper) > most_at_rest(still, sleeper, params) {
                             found.push(j);
                         }
                     });
                 }
-                found
             };
-            let pressed: Vec<u32> = bodies.par_iter().with_min_len(PARALLEL_FROM).enumerate().flat_map_iter(pressed).collect();
-            for j in pressed {
-                active.raise(j, 1);
-            }
+            found.clear();
+            parts.gather(bodies.len(), PARALLEL_FROM, true, found, |range, found| range.for_each(|i| pressed(i, found)));
+            active.raise_found(1);
         }
         active.spread();
         Some(active)
@@ -167,23 +189,31 @@ impl<'a> Active<'a> {
     /// Let body `i` pass on at least `steps` steps.
     fn raise(&mut self, i: u32, steps: usize) {
         let level = steps + 1;
-        if usize::from(self.steps[i as usize]) < level {
-            self.steps[i as usize] = level as u16;
-            if self.queue.len() <= level {
-                self.queue.resize_with(level + 1, Vec::new);
+        let ActiveMemory { steps, queue, .. } = &mut *self.memory;
+        if usize::from(steps[i as usize]) < level {
+            steps[i as usize] = level as u16;
+            if queue.len() <= level {
+                queue.resize_with(level + 1, Vec::new);
             }
-            self.queue[level].push(i);
+            queue[level].push(i);
+        }
+    }
+
+    /// [`raise`](Self::raise) every body in `memory.found`.
+    fn raise_found(&mut self, steps: usize) {
+        for k in 0..self.memory.found.len() {
+            self.raise(self.memory.found[k], steps);
         }
     }
 
     /// Walk outward, most steps first, so every body is passed on once with
     /// the most steps it ever gets.
     fn spread(&mut self) {
-        for level in (2..self.queue.len()).rev() {
-            let front = std::mem::take(&mut self.queue[level]);
-            let (bodies, grid, steps, margin) = (self.bodies, &self.grid, &self.steps, self.margin);
-            let around = |&i: &u32| {
-                let mut found = Vec::new();
+        let (bodies, margin) = (self.bodies, self.margin);
+        for level in (2..self.memory.queue.len()).rev() {
+            let ActiveMemory { grid, steps, queue, found, parts } = &mut *self.memory;
+            let front = &mut queue[level];
+            let around = |&i: &u32, found: &mut Vec<u32>| {
                 if usize::from(steps[i as usize]) == level {
                     grid.near(bodies, i, margin, |j| {
                         if usize::from(steps[j as usize]) < level - 1 {
@@ -191,23 +221,20 @@ impl<'a> Active<'a> {
                         }
                     });
                 }
-                found
             };
-            let found: Vec<u32> = if front.len() < PARALLEL_FROM {
-                front.iter().flat_map(around).collect()
-            } else {
-                front.par_iter().with_min_len(PARALLEL_FROM / 4).flat_map_iter(around).collect()
-            };
-            for j in found {
-                self.raise(j, level - 2);
-            }
+            found.clear();
+            let threads = front.len() >= PARALLEL_FROM;
+            parts.gather(front.len(), PARALLEL_FROM / 4, threads, found, |range, found| front[range].iter().for_each(|i| around(i, found)));
+            front.clear();
+            self.raise_found(level - 2);
         }
     }
 
-    /// The bodies of the set, in rising order.
-    pub fn members(&self) -> Vec<u32> {
+    /// Leave the bodies of the set in `members`, in rising order.
+    pub fn members(&self, members: &mut Vec<u32>) {
         let all = self.all;
-        self.steps.iter().enumerate().filter(|&(_, &s)| all || s > 0).map(|(i, _)| i as u32).collect()
+        members.clear();
+        members.extend(self.memory.steps.iter().enumerate().filter(|&(_, &s)| all || s > 0).map(|(i, _)| i as u32));
     }
 
     /// The check after a solve of `members`: `struck(k)` says whether member
@@ -217,9 +244,10 @@ impl<'a> Active<'a> {
         if self.all {
             return false;
         }
-        let failed: Vec<u32> =
-            members.iter().enumerate().filter(|&(k, &i)| self.steps[i as usize] == 1 && struck(k)).map(|(_, &i)| i).collect();
-        if failed.is_empty() {
+        let ActiveMemory { steps, found, .. } = &mut *self.memory;
+        found.clear();
+        found.extend(members.iter().enumerate().filter(|&(k, &i)| steps[i as usize] == 1 && struck(k)).map(|(_, &i)| i));
+        if found.is_empty() {
             return false;
         }
         self.rounds += 1;
@@ -227,9 +255,7 @@ impl<'a> Active<'a> {
             self.all = true;
             return true;
         }
-        for i in failed {
-            self.raise(i, self.wider);
-        }
+        self.raise_found(self.wider);
         self.spread();
         true
     }
@@ -279,6 +305,7 @@ fn half(diameter: i64) -> i64 {
 
 /// The still bodies by cell. A body up to the usual size is entered in the
 /// cell of its center, a bigger one in every cell it may be found from.
+#[derive(Default)]
 struct Grid {
     min: [i64; 3],
     cell: i64,
@@ -289,10 +316,13 @@ struct Grid {
     drift: i64,
     starts: Vec<u32>,
     entries: Vec<u32>,
+    /// Where the next entry of each cell goes, while they are filled in.
+    next: Vec<u32>,
 }
 
 impl Grid {
-    fn new(bodies: &[Body], margin: i64) -> Self {
+    /// Become the grid of the still ones of `bodies`.
+    fn fill(&mut self, bodies: &[Body], margin: i64) {
         let still = || bodies.iter().enumerate().filter(|(_, b)| b.is_still());
         let (mut count, mut total) = (0i64, 0i64);
         let (mut min, mut max) = ([i64::MAX; 3], [i64::MIN; 3]);
@@ -305,7 +335,10 @@ impl Grid {
             }
         }
         if count == 0 {
-            return Self { min: [0; 3], cell: 1, cells: [1; 3], usual: 0, drift: 0, starts: vec![0, 0], entries: Vec::new() };
+            (self.min, self.cell, self.cells, self.usual, self.drift) = ([0; 3], 1, [1; 3], 0, 0);
+            filled(&mut self.starts, 2, 0);
+            self.entries.clear();
+            return;
         }
         let usual = (total + count - 1) / count;
         let mut cell = usual + margin + usual / 1_024 + 8;
@@ -314,30 +347,30 @@ impl Grid {
         while cells_at(cell).iter().map(|&c| c as i128).product::<i128>() > most {
             cell *= 2;
         }
-        let mut grid = Self { min, cell, cells: cells_at(cell), usual: 0, drift: 0, starts: Vec::new(), entries: Vec::new() };
-        let total_cells = grid.cells.iter().product::<i64>() as usize;
-        let mut starts = vec![0u32; total_cells + 1];
+        (self.min, self.cell, self.cells, self.usual, self.drift) = (min, cell, cells_at(cell), 0, 0);
+        let total_cells = self.cells.iter().product::<i64>() as usize;
+        // Taken out while `cells_of` reads the rest.
+        let (mut starts, mut entries, mut next) = (std::mem::take(&mut self.starts), std::mem::take(&mut self.entries), std::mem::take(&mut self.next));
+        filled(&mut starts, total_cells + 1, 0);
         for (_, body) in still() {
-            grid.cells_of(body, usual, |c| starts[c + 1] += 1);
+            self.cells_of(body, usual, |c| starts[c + 1] += 1);
             if i64::from(body.diameter) <= usual {
-                grid.usual = grid.usual.max(i64::from(body.diameter));
+                self.usual = self.usual.max(i64::from(body.diameter));
             }
-            grid.drift = grid.drift.max(drift(body));
+            self.drift = self.drift.max(drift(body));
         }
         for c in 0..total_cells {
             starts[c + 1] += starts[c];
         }
-        let mut next = starts.clone();
-        let mut entries = vec![0u32; starts[total_cells] as usize];
+        next.clone_from(&starts);
+        filled(&mut entries, starts[total_cells] as usize, 0);
         for (i, body) in still() {
-            grid.cells_of(body, usual, |c| {
+            self.cells_of(body, usual, |c| {
                 entries[next[c] as usize] = i as u32;
                 next[c] += 1;
             });
         }
-        grid.starts = starts;
-        grid.entries = entries;
-        grid
+        (self.starts, self.entries, self.next) = (starts, entries, next);
     }
 
     /// Cell index along axis `a` of coordinate `at`; outside, the nearest.
@@ -409,7 +442,7 @@ mod tests {
             sleep: SleepParams::for_diameter(2_000),
         };
         let mut seed = 11;
-        let mut pairs = 0;
+        let (mut pairs, mut grid) = (0, Grid::default());
         for round in 0..20 {
             let spread = [20_000, 60_000, 400_000][round % 3];
             let bodies: Vec<Body> = (0..600u64)
@@ -423,8 +456,8 @@ mod tests {
                     Body::new(key, GrainMotion { pos, vel, rest, ..GrainMotion::default() }, SphereBody { diameter, mass }, false, &params)
                 })
                 .collect();
-            let relations = Relations::find(&bodies, &LinkGroups::default(), 500);
-            let grid = Grid::new(&bodies, 500);
+            let relations = Relations::of_bodies(&bodies, &LinkGroups::default(), 500);
+            grid.fill(&bodies, 500);
             for i in 0..bodies.len() {
                 let mut found = Vec::new();
                 grid.near(&bodies, i as u32, 500, |j| found.push(j));

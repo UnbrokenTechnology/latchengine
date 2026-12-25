@@ -19,7 +19,6 @@ use super::cell_order::sort_by_cell;
 use super::gather::{gather_bodies, gather_links};
 use super::light_body::Press;
 use super::memory::{filled, OrderMemory, TickMemory};
-use super::relations::Relations;
 use super::solver::{solve, PassState, Scene};
 use super::tick::{at_rest, in_order, nothing_moves};
 use super::wake::{find_woken, Wake};
@@ -73,8 +72,6 @@ pub struct TickProfile {
     pub stats_ns: u64,
     /// Copy the results into the world's next buffer.
     pub write_back_ns: u64,
-    /// Free what is not kept: pairs, waking, the list of the part.
-    pub drop_ns: u64,
     /// Parts of the solve (zero unless `split`): see the module text.
     pub solve_setup_ns: u64,
     pub solve_estimate_ns: u64,
@@ -95,7 +92,6 @@ impl TickProfile {
             + self.finish_ns
             + self.stats_ns
             + self.write_back_ns
-            + self.drop_ns
     }
 }
 
@@ -126,7 +122,7 @@ pub fn profiled_tick<G: GrainComponents>(
     let mut clock = Instant::now();
 
     let TickMemory { bodies, archetypes, solve: buffers, solved, order, gathered_links, links } = &mut memory.0;
-    let OrderMemory { part, sorted, place, member } = order;
+    let OrderMemory { part, sorted, place, member, curve, active: active_memory, rising, members, numbered, moved, relations, wake } = order;
     bodies.clear();
     archetypes.clear();
     gather_bodies::<G>(world, params, &[], bodies, archetypes)?;
@@ -143,24 +139,24 @@ pub fn profiled_tick<G: GrainComponents>(
 
     let margin = params.contact_margin.max(0) as u32;
     let still = nothing_moves(bodies);
-    let mut active = if still { None } else { Active::choose(bodies, params, config, Tuning::default()) };
+    let mut active = if still { None } else { Active::choose(bodies, params, config, Tuning::default(), active_memory) };
     if active.is_none() && !still {
         // All bodies are solved: all are put in order.
         drop(active);
         profile.still_scan_ns += lap(&mut clock);
-        sort_by_cell(bodies, owned, sorted, place);
+        sort_by_cell(bodies, owned, sorted, place, curve);
         if !links.is_empty() {
             links.renumber(|i| place[i as usize]);
         }
         profile.order_ns += lap(&mut clock);
         active = None;
     }
-    // The members whose numbers `links` holds now.
-    let mut numbered: Option<Vec<u32>> = None;
+    // Whether `links` holds the numbers of the members in `numbered`.
+    let mut again = false;
     let passes = config.iterations;
     // As `tick::solve_part`: the active set is solved, and solved again
     // wider if its check fails; the times of all rounds are added up.
-    let (stats, kept) = loop {
+    let stats = loop {
         if still {
             solved.clear();
             solved.extend(bodies[..owned].iter().map(at_rest));
@@ -170,32 +166,33 @@ pub fn profiled_tick<G: GrainComponents>(
             let asleep = solved.iter().filter(|m| is_asleep(m.rest, &params.sleep)).count();
             let stats = ResolverStats { grains: owned, asleep, ..ResolverStats::default() };
             profile.stats_ns = lap(&mut clock);
-            break (stats, None);
+            break stats;
         }
-        let mut members = active.as_ref().map(Active::members);
-        let owned_here = members.as_ref().map_or(owned, |m| m.partition_point(|&i| (i as usize) < owned));
-        if let Some(members) = &mut members {
+        let mut owned_here = owned;
+        if let Some(active) = &active {
+            active.members(rising);
+            owned_here = rising.partition_point(|&i| (i as usize) < owned);
             part.clear();
-            part.extend(members.iter().map(|&i| bodies[i as usize]));
+            part.extend(rising.iter().map(|&i| bodies[i as usize]));
             profile.still_scan_ns += lap(&mut clock);
-            sort_by_cell(part, owned_here, sorted, place);
-            *members = in_order(members, place);
+            sort_by_cell(part, owned_here, sorted, place, curve);
+            in_order(rising, place, members);
             profile.order_ns += lap(&mut clock);
             if !links.is_empty() {
                 let member = filled(member, bodies.len(), u32::MAX);
                 for (k, &i) in members.iter().enumerate() {
                     member[i as usize] = k as u32;
                 }
-                links.renumber(|i| member[numbered.as_ref().map_or(i, |before| before[i as usize]) as usize]);
+                links.renumber(|i| member[if again { numbered[i as usize] } else { i } as usize]);
             }
         }
-        let solving: &[Body] = if members.is_some() { part } else { bodies };
+        let solving: &[Body] = if active.is_some() { part } else { bodies };
         profile.still_scan_ns += lap(&mut clock);
 
-        let relations = Relations::find(solving, links, margin);
+        relations.find(solving, links, margin);
         profile.pairs_ns += lap(&mut clock);
 
-        let scene = Scene { bodies: solving, relations: &relations, links, params };
+        let scene = Scene { bodies: solving, relations, links, params };
         if split {
             let mut timed = |passes: usize, reach: usize| {
                 let start = Instant::now();
@@ -218,25 +215,26 @@ pub fn profiled_tick<G: GrainComponents>(
         let state = solve(scene, passes, config.impact_reach, buffers);
         profile.solve_ns += lap(&mut clock);
 
-        if let (Some(active), Some(members)) = (&mut active, &members) {
+        if let Some(active) = &mut active {
             if active.widen(members, |k| state.last[k].struck) {
-                numbered = Some(members.clone());
+                std::mem::swap(numbered, members);
+                again = true;
                 continue;
             }
         }
-        let woken = find_woken(solving, &relations, &state, params, passes);
+        let woken = find_woken(solving, relations, &state, params, passes, wake);
         profile.wake_ns = lap(&mut clock);
 
         let finished = (0..owned_here).into_par_iter().map(|i| state.finish(i, scene, woken[i]));
-        match &members {
+        match &active {
             None => finished.collect_into_vec(solved),
-            Some(members) => {
-                let moved: Vec<GrainMotion> = finished.collect();
+            Some(_) => {
+                finished.collect_into_vec(moved);
                 solved.clear();
                 solved.extend(bodies[..owned].iter().map(at_rest));
                 place.clear();
                 place.extend(0..bodies.len() as u32);
-                for (&i, moved) in members.iter().zip(moved) {
+                for (&i, &moved) in members.iter().zip(&*moved) {
                     solved[i as usize] = moved;
                 }
             }
@@ -252,7 +250,7 @@ pub fn profiled_tick<G: GrainComponents>(
         };
         profile.stats_ns = lap(&mut clock);
         profile.pairs = relations.pair_count();
-        break (stats, Some((woken, relations, members)));
+        break stats;
     };
 
     for &(archetype, first) in archetypes.iter() {
@@ -267,9 +265,5 @@ pub fn profiled_tick<G: GrainComponents>(
     profile.bodies = bodies.len();
     profile.moving = bodies.iter().filter(|b| !b.is_still()).count();
     profile.still = still;
-    clock = Instant::now();
-    drop(active);
-    drop(kept);
-    profile.drop_ns = lap(&mut clock);
     Ok((stats, profile))
 }

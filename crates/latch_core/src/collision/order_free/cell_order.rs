@@ -9,7 +9,7 @@
 //! The solver gives the same bits in any order; the world's rows stay.
 
 use super::body::Body;
-use crate::collision::counting_sort::counting_sort;
+use crate::collision::counting_sort::{counting_sort, CountingMemory};
 use rayon::prelude::*;
 
 /// Fewer bodies than this fit in the fast caches in any order, and waking
@@ -26,28 +26,50 @@ const MANY: usize = 2_048;
 const AXIS_BITS: u32 = 21;
 
 /// Put `bodies[..owned]` and `bodies[owned..]` each in cell order. Leaves
-/// the new index of every body in `place`. `sorted` is only memory.
-pub(crate) fn sort_by_cell(bodies: &mut Vec<Body>, owned: usize, sorted: &mut Vec<Body>, place: &mut Vec<u32>) {
+/// the new index of every body in `place`. `sorted` and `curve` are only
+/// memory.
+pub(crate) fn sort_by_cell(bodies: &mut Vec<Body>, owned: usize, sorted: &mut Vec<Body>, place: &mut Vec<u32>, curve: &mut CurveMemory) {
     place.clear();
     if bodies.len() < WORTH_IT {
         place.extend(0..bodies.len() as u32);
         return;
     }
-    let mut order = curve_order(&bodies[..owned], 0);
-    order.extend(curve_order(&bodies[owned..], owned as u32));
-    order.par_iter().map(|&(_, i)| bodies[i as usize]).collect_into_vec(sorted);
+    place.resize(bodies.len(), 0);
+    sorted.clear();
+    sorted.reserve(bodies.len());
+    for (side, first) in [(0..owned, 0), (owned..bodies.len(), owned as u32)] {
+        let order = curve_order(&bodies[side], first, curve);
+        sorted.par_extend(order.par_iter().map(|&(_, i)| bodies[i as usize]));
+        for (new, &(_, old)) in (first..).zip(order) {
+            place[old as usize] = new;
+        }
+    }
     std::mem::swap(bodies, sorted);
-    place.resize(order.len(), 0);
-    for (new, &(_, old)) in order.iter().enumerate() {
-        place[old as usize] = new as u32;
+}
+
+/// What the bodies' places on the curve are sorted in.
+#[derive(Default)]
+pub(crate) struct CurveMemory {
+    order: Vec<(u64, u32)>,
+    sorted: Vec<(u64, u32)>,
+    counting: CountingMemory,
+}
+
+#[cfg(test)]
+impl CurveMemory {
+    pub fn scribble(&mut self) {
+        let Self { order, sorted, counting } = self;
+        [order, sorted].into_iter().for_each(|list| *list = vec![(5, 2); 9]);
+        counting.scribble();
     }
 }
 
 /// The bodies' places on the curve and their indices (counted from `first`),
 /// sorted. Bodies in one cell stay in the order they came in.
-fn curve_order(bodies: &[Body], first: u32) -> Vec<(u64, u32)> {
+fn curve_order<'m>(bodies: &[Body], first: u32, memory: &'m mut CurveMemory) -> &'m [(u64, u32)] {
+    let CurveMemory { order, sorted, counting } = memory;
     if bodies.is_empty() {
-        return Vec::new();
+        return &[];
     }
     let place = |b: &Body| b.motion.pos.map(i64::from);
     // The corners of the box around them, and the sum of their diameters.
@@ -57,7 +79,7 @@ fn curve_order(bodies: &[Body], first: u32) -> Vec<(u64, u32)> {
     );
     let extent = (0..3).map(|a| hi[a] - lo[a]).max().unwrap_or(0) as u64;
     let cell = (total / bodies.len() as u64).max((extent >> AXIS_BITS) + 1);
-    let mut order: Vec<(u64, u32)> = bodies
+    bodies
         .par_iter()
         .with_min_len(1_024)
         .enumerate()
@@ -66,16 +88,15 @@ fn curve_order(bodies: &[Body], first: u32) -> Vec<(u64, u32)> {
             let [x, y, z] = [0, 1, 2].map(|a| spread((p[a] - lo[a]) as u64 / cell));
             (x | y << 1 | z << 2, first + i as u32)
         })
-        .collect();
+        .collect_into_vec(order);
     if bodies.len() < MANY {
         order.sort_unstable();
         return order;
     }
     let bits = 3 * (64 - (extent / cell).leading_zeros());
-    let mut sorted = Vec::new();
     for shift in (0..bits).step_by(DIGIT as usize) {
-        counting_sort(&order, &mut sorted, 1 << DIGIT, |&(at, _)| (at >> shift) as usize & ((1 << DIGIT) - 1));
-        std::mem::swap(&mut order, &mut sorted);
+        counting_sort(order, sorted, 1 << DIGIT, |&(at, _)| (at >> shift) as usize & ((1 << DIGIT) - 1), counting);
+        std::mem::swap(order, sorted);
     }
     order
 }
@@ -134,7 +155,8 @@ mod tests {
                 .collect();
             let mut after = before.clone();
             let mut place = Vec::new();
-            sort_by_cell(&mut after, owned, &mut Vec::new(), &mut place);
+            let mut curve = CurveMemory::default();
+            sort_by_cell(&mut after, owned, &mut Vec::new(), &mut place, &mut curve);
             assert_eq!((after.len(), place.len()), (count, count));
             for (old, &new) in place.iter().enumerate() {
                 assert_eq!(after[new as usize].key, before[old].key);
@@ -142,7 +164,7 @@ mod tests {
             }
             for side in [&after[..owned], &after[owned..]] {
                 if count >= WORTH_IT {
-                    assert!(curve_order(side, 0).iter().map(|&(_, i)| i).eq(0..side.len() as u32), "{count} bodies");
+                    assert!(curve_order(side, 0, &mut curve).iter().map(|&(_, i)| i).eq(0..side.len() as u32), "{count} bodies");
                 }
             }
         }

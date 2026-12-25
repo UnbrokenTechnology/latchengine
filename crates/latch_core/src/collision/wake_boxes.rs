@@ -24,9 +24,9 @@ pub(crate) fn wake_in_boxes(records: &mut [GrainRecord], boxes: &[BoxWalls], gra
 }
 
 /// Slabs `reach` deep on both sides of every wall face that differs between
-/// `old` and `new`: grains there may have rested on the old face.
-pub(crate) fn changed_wall_boxes(old: &BoxWalls, new: &BoxWalls, reach: i32) -> Vec<BoxWalls> {
-    let mut boxes = Vec::new();
+/// `old` and `new`, added to `boxes`: grains there may have rested on the
+/// old face.
+pub(crate) fn add_changed_walls(boxes: &mut Vec<BoxWalls>, old: &BoxWalls, new: &BoxWalls, reach: i32) {
     for a in 0..3 {
         for (face, now) in [(old.min[a], new.min[a]), (old.max[a], new.max[a])] {
             if face != now {
@@ -37,5 +37,4 @@ pub(crate) fn changed_wall_boxes(old: &BoxWalls, new: &BoxWalls, reach: i32) -> 
             }
         }
     }
-    boxes
 }

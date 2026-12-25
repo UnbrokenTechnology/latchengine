@@ -6,12 +6,14 @@
 //! boxes of a grid that overlap a box no bigger than their cells have their
 //! centers in the few cells around it, whatever the mix of sizes, and a big
 //! or fast body costs the others one more look into a nearly empty grid.
-//! Grids that would hold no box are not made.
+//! Grids that would hold no box are left out.
 //!
 //! The boxes are rounded outward: what is found is a little more than what
 //! overlaps, never less. The caller tests the pairs.
 
-use crate::collision::counting_sort::counting_sort;
+use super::memory::filled;
+use crate::collision::counting_sort::{counting_sort, CountingMemory};
+use crate::collision::parts::Parts;
 use rayon::prelude::*;
 
 /// Boxes are kept in steps of 8 units (`1 << STEP`), so that any box around
@@ -66,8 +68,10 @@ struct Item {
     index: u32,
 }
 
+#[derive(Default)]
 struct Grid {
-    /// The indices of its boxes, ascending.
+    /// The indices of its boxes, ascending. Without any, the rest is of an
+    /// earlier tick.
     members: Vec<u32>,
     /// No box in the grid has a longer side.
     cell_size: i64,
@@ -84,27 +88,31 @@ struct Grid {
 }
 
 impl Grid {
-    /// The grid of the boxes with these indices.
-    fn new(boxes: &[CoarseBox], members: Vec<u32>, cell_size: i64) -> Self {
-        let centers = members.iter().map(|&i| boxes[i as usize].center());
+    /// Become the grid of the boxes `members`.
+    fn fill(&mut self, boxes: &[CoarseBox], cell_size: i64, work: &mut Filling) {
+        let centers = self.members.iter().map(|&i| boxes[i as usize].center());
         let (lo, hi) = centers.fold(([i64::MAX; 3], [i64::MIN; 3]), |(lo, hi), c| {
             ([0, 1, 2].map(|a| lo[a].min(c[a])), [0, 1, 2].map(|a| hi[a].max(c[a])))
         });
         let cells = [0, 1, 2].map(|a| (hi[a] - lo[a]) / cell_size + 1);
-        let table = (2 * members.len()).next_power_of_two().max(64);
+        let table = (2 * self.members.len()).next_power_of_two().max(64);
         let all = cells.iter().fold(1i64, |n, &c| n.saturating_mul(c));
         let (row, mask, slots) = if all <= 2 * table as i64 {
             ([cells[0] as u64, (cells[0] * cells[1]) as u64], u64::MAX, all as usize)
         } else {
             (SPREAD, table as u64 - 1, table)
         };
-        let mut grid = Self { members, cell_size, origin: lo, cells, row, mask, starts: Vec::new(), items: Vec::new() };
+        (self.cell_size, self.origin, self.cells, self.row, self.mask) = (cell_size, lo, cells, row, mask);
+        let grid = &*self;
         let cell = |index: u32| grid.cell_of(boxes[index as usize].center()).map(|c| c as u32);
-        let entries: Vec<(u32, u32)> = grid.members.par_iter().with_min_len(2_048).map(|&i| (grid.slot(cell(i)) as u32, i)).collect();
-        let (starts, entries) = sort_by_slot(entries, slots);
-        let items = entries.par_iter().with_min_len(2_048).map(|&(_, i)| Item { bounds: boxes[i as usize], cell: cell(i), index: i }).collect();
-        (grid.starts, grid.items) = (starts, items);
-        grid
+        grid.members.par_iter().with_min_len(2_048).map(|&i| (grid.slot(cell(i)) as u32, i)).collect_into_vec(&mut work.entries);
+        let (mut starts, mut items) = (std::mem::take(&mut self.starts), std::mem::take(&mut self.items));
+        work.sort_by_slot(&mut starts, slots);
+        let grid = &*self;
+        let cell = |index: u32| grid.cell_of(boxes[index as usize].center()).map(|c| c as u32);
+        let item = |&(_, i): &(u32, u32)| Item { bounds: boxes[i as usize], cell: cell(i), index: i };
+        work.sorted.par_iter().with_min_len(2_048).map(item).collect_into_vec(&mut items);
+        (self.starts, self.items) = (starts, items);
     }
 
     fn cell_of(&self, point: [i64; 3]) -> [i64; 3] {
@@ -149,38 +157,67 @@ impl Grid {
     }
 }
 
-/// Sort (slot, box) entries by slot, equal ones in the order they came.
-/// Returns where each slot starts, and the number of entries at the end.
-///
-/// Many entries are first split into ranges of slots, which are then counted
-/// and filled on all threads.
-fn sort_by_slot(entries: Vec<(u32, u32)>, slots: usize) -> (Vec<u32>, Vec<(u32, u32)>) {
-    let ranges = if entries.len() < MANY { 1 } else { RANGES };
-    let width = slots.div_ceil(ranges);
-    let (mut split, mut bounds) = (Vec::new(), vec![0, entries.len()]);
-    if ranges > 1 {
-        bounds = counting_sort(&entries, &mut split, ranges, |&(slot, _)| slot as usize / width);
-    } else {
-        split = entries;
+/// What a grid is filled in: (slot, box) entries.
+#[derive(Default)]
+struct Filling {
+    entries: Vec<(u32, u32)>,
+    split: Vec<(u32, u32)>,
+    sorted: Vec<(u32, u32)>,
+    counting: CountingMemory,
+}
+
+impl Filling {
+    /// Sort `entries` by slot into `sorted`, equal ones in the order they
+    /// came. Leaves in `starts` where each slot starts, and the number of
+    /// entries at the end.
+    ///
+    /// Many entries are first split into ranges of slots, which are then
+    /// counted and filled on all threads.
+    fn sort_by_slot(&mut self, starts: &mut Vec<u32>, slots: usize) {
+        let Self { entries, split, sorted, counting } = self;
+        let ranges = if entries.len() < MANY { 1 } else { RANGES };
+        let width = slots.div_ceil(ranges);
+        let all = [0, entries.len()];
+        let (from, bounds) = if ranges > 1 {
+            let bounds = counting_sort(entries, split, ranges, |&(slot, _)| slot as usize / width, counting);
+            (&split[..], bounds)
+        } else {
+            (&entries[..], &all[..])
+        };
+        let starts = filled(starts, slots + 1, 0);
+        starts[slots] = from.len() as u32;
+        // Every entry is written below.
+        sorted.resize(from.len(), (0, 0));
+        Ranges { from, bounds, width }.fill(0, &mut starts[..slots], sorted);
     }
-    let mut starts = vec![0u32; slots + 1];
-    starts[slots] = split.len() as u32;
-    let mut sorted = vec![(0, 0); split.len()];
-    let mut rest = sorted.as_mut_slice();
-    let tasks: Vec<_> = starts[..slots]
-        .chunks_mut(width)
-        .enumerate()
-        .map(|(range, starts)| {
-            let (out, tail) = std::mem::take(&mut rest).split_at_mut(bounds[range + 1] - bounds[range]);
-            rest = tail;
-            (range, starts, out)
-        })
-        .collect();
-    tasks.into_par_iter().for_each(|(range, starts, out)| {
-        let (base, first) = (bounds[range], range * width);
-        let own = &split[base..bounds[range + 1]];
+}
+
+/// Entries that are split into ranges of `width` slots: those of range `r`
+/// are `from[bounds[r]..bounds[r + 1]]`.
+#[derive(Clone, Copy)]
+struct Ranges<'a> {
+    from: &'a [(u32, u32)],
+    bounds: &'a [usize],
+    width: usize,
+}
+
+impl Ranges<'_> {
+    /// Sort the ranges from `first` on that `starts`, all zero, has slots
+    /// for: half of them on another thread, if there is one free.
+    fn fill(self, first: usize, starts: &mut [u32], out: &mut [(u32, u32)]) {
+        let Self { from, bounds, width } = self;
+        let ranges = starts.len().div_ceil(width);
+        if ranges > 1 {
+            let middle = first + ranges / 2;
+            let (starts, later_starts) = starts.split_at_mut(ranges / 2 * width);
+            let (out, later_out) = out.split_at_mut(bounds[middle] - bounds[first]);
+            rayon::join(|| self.fill(first, starts, out), || self.fill(middle, later_starts, later_out));
+            return;
+        }
+        let (base, first_slot) = (bounds[first], first * width);
+        let own = &from[base..bounds[first + 1]];
         for &(slot, _) in own {
-            starts[slot as usize - first] += 1;
+            starts[slot as usize - first_slot] += 1;
         }
         let mut end = 0;
         for count in starts.iter_mut() {
@@ -189,68 +226,80 @@ fn sort_by_slot(entries: Vec<(u32, u32)>, slots: usize) -> (Vec<u32>, Vec<(u32, 
         }
         // From the back, so that each slot's end walks down to its start.
         for &entry in own.iter().rev() {
-            let next = &mut starts[entry.0 as usize - first];
+            let next = &mut starts[entry.0 as usize - first_slot];
             *next -= 1;
             out[*next as usize] = entry;
         }
         starts.iter_mut().for_each(|start| *start += base as u32);
-    });
-    (starts, sorted)
+    }
 }
 
-/// Every pair of overlapping boxes for which `wanted` holds, each once, in
-/// an order that depends on the boxes only.
-pub(crate) fn overlapping_pairs(boxes: &[CoarseBox], wanted: impl Fn(u32, u32) -> bool + Sync) -> Vec<(u32, u32)> {
+/// What the search works in, kept from tick to tick.
+#[derive(Default)]
+pub(crate) struct PairMemory {
+    /// By size. Those without members are not used.
+    grids: Vec<Grid>,
+    filling: Filling,
+    parts: Parts<(u32, u32)>,
+}
+
+#[cfg(test)]
+impl PairMemory {
+    pub fn scribble(&mut self) {
+        let Self { grids, filling: Filling { entries, split, sorted, counting }, parts: _ } = self;
+        grids.resize_with(4, Grid::default);
+        for grid in grids {
+            let (members, starts, items) = (vec![1; 9], vec![7; 9], vec![Item::default(); 9]);
+            *grid = Grid { members, starts, items, cell_size: 3, origin: [5; 3], cells: [9; 3], row: [1; 2], mask: 1 };
+        }
+        [entries, split, sorted].into_iter().for_each(|list| *list = vec![(3, 3); 9]);
+        counting.scribble();
+    }
+}
+
+/// Leave in `pairs` every pair of overlapping boxes for which `wanted`
+/// holds, each once, in an order that depends on the boxes only.
+pub(crate) fn overlapping_pairs(boxes: &[CoarseBox], wanted: impl Fn(u32, u32) -> bool + Sync, memory: &mut PairMemory, pairs: &mut Vec<(u32, u32)>) {
+    let PairMemory { grids, filling, parts } = memory;
+    pairs.clear();
     let sides: i64 = boxes.iter().map(CoarseBox::longest_side).sum();
     // An eighth more than the average, or half the boxes of a pile of equal
     // bodies would be in the second grid. Cells of half the size cost more
     // looks than they spare tests.
     let usual = (sides / boxes.len().max(1) as i64 * 9 / 8).max(1);
-    let mut members: Vec<Vec<u32>> = Vec::new();
+    grids.iter_mut().for_each(|grid| grid.members.clear());
     for (i, b) in boxes.iter().enumerate() {
         let side = b.longest_side();
         let level = (0..).find(|&l| usual << l >= side).unwrap_or(0) as usize;
-        if members.len() <= level {
-            members.resize_with(level + 1, Vec::new);
+        if grids.len() <= level {
+            grids.resize_with(level + 1, Grid::default);
         }
-        members[level].push(i as u32);
+        grids[level].members.push(i as u32);
     }
-    let grids: Vec<Grid> = members
-        .into_iter()
-        .enumerate()
-        .filter(|(_, members)| !members.is_empty())
-        .map(|(level, members)| Grid::new(boxes, members, usual << level))
-        .collect();
-    let mut pairs = Vec::new();
+    for (level, grid) in grids.iter_mut().enumerate().filter(|(_, grid)| !grid.members.is_empty()) {
+        grid.fill(boxes, usual << level, filling);
+    }
     for (g, grid) in grids.iter().enumerate() {
-        let found: Vec<Vec<(u32, u32)>> = grid
-            .members
-            .par_chunks(TASK)
-            .map(|members| {
-                let mut pairs = Vec::with_capacity(8 * members.len());
-                for &i in members {
-                    let bounds = &boxes[i as usize];
-                    let cell = grid.cell_of(bounds.center()).map(|c| c as u32);
-                    grid.overlapping(bounds, Some(cell), |other| {
-                        if (other.cell != cell || other.index > i) && wanted(i, other.index) {
+        parts.gather(grid.members.len(), TASK, true, pairs, |range, pairs| {
+            pairs.reserve(8 * range.len());
+            for &i in &grid.members[range] {
+                let bounds = &boxes[i as usize];
+                let cell = grid.cell_of(bounds.center()).map(|c| c as u32);
+                grid.overlapping(bounds, Some(cell), |other| {
+                    if (other.cell != cell || other.index > i) && wanted(i, other.index) {
+                        pairs.push((i, other.index));
+                    }
+                });
+                for bigger in grids[g + 1..].iter().filter(|grid| !grid.members.is_empty()) {
+                    bigger.overlapping(bounds, None, |other| {
+                        if wanted(i, other.index) {
                             pairs.push((i, other.index));
                         }
                     });
-                    for bigger in &grids[g + 1..] {
-                        bigger.overlapping(bounds, None, |other| {
-                            if wanted(i, other.index) {
-                                pairs.push((i, other.index));
-                            }
-                        });
-                    }
                 }
-                pairs
-            })
-            .collect();
-        pairs.reserve(found.iter().map(Vec::len).sum());
-        found.iter().for_each(|p| pairs.extend_from_slice(p));
+            }
+        });
     }
-    pairs
 }
 
 #[cfg(test)]
@@ -282,8 +331,14 @@ mod tests {
             .collect()
     }
 
+    /// With new memory, and with that of the check before.
     fn check(boxes: &[CoarseBox], what: &str) -> usize {
-        let mut found: Vec<_> = overlapping_pairs(boxes, |_, _| true).into_iter().map(|(a, b)| (a.min(b), a.max(b))).collect();
+        thread_local!(static KEPT: std::cell::RefCell<PairMemory> = std::cell::RefCell::default());
+        let (mut fresh, mut kept) = (Vec::new(), vec![(9, 9)]);
+        overlapping_pairs(boxes, |_, _| true, &mut PairMemory::default(), &mut fresh);
+        KEPT.with_borrow_mut(|memory| overlapping_pairs(boxes, |_, _| true, memory, &mut kept));
+        assert!(fresh == kept, "{what}: what was in the memory made a difference");
+        let mut found: Vec<_> = fresh.into_iter().map(|(a, b)| (a.min(b), a.max(b))).collect();
         found.sort_unstable();
         let mut expected = Vec::new();
         for (i, a) in boxes.iter().enumerate() {

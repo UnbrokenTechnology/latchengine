@@ -6,9 +6,8 @@ use super::cell_order::sort_by_cell;
 use super::gather::{gather_bodies, gather_links};
 use super::link_groups::LinkGroups;
 use super::memory::{filled, OrderMemory, SolveMemory, TickMemory};
-use super::relations::Relations;
 use super::solver::{solve, Scene, Solved};
-use super::wake::{find_woken, Wake};
+use super::wake::{find_woken, Wake, WakeMemory};
 use crate::collision::grain_writeback::write_back;
 use crate::collision::rest_state::is_asleep;
 use crate::collision::{BoxWalls, GrainComponents, GrainMotion, ResolverConfig, ResolverError, ResolverStats, SphereParams};
@@ -125,48 +124,48 @@ fn solve_part(
         place.clear();
         place.extend(0..bodies.len() as u32);
     };
-    let OrderMemory { part, sorted, place, member } = order;
+    let OrderMemory { part, sorted, place, member, curve, active, rising, members, numbered, moved, relations, wake } = order;
     if nothing_moves(bodies) {
         all_at_rest(bodies, solved, place);
         let stats = ResolverStats { grains: owned, asleep: asleep(solved), ..ResolverStats::default() };
         return (stats, Solving::default());
     }
-    let Some(mut active) = tuning.and_then(|tuning| Active::choose(bodies, params, config, tuning)) else {
-        sort_by_cell(bodies, owned, sorted, place);
+    let Some(mut active) = tuning.and_then(|tuning| Active::choose(bodies, params, config, tuning, active)) else {
+        sort_by_cell(bodies, owned, sorted, place, curve);
         if !links.is_empty() {
             links.renumber(|i| place[i as usize]);
         }
-        let relations = Relations::find(bodies, links, margin);
-        let stats = solve_related(Scene { bodies, relations: &relations, links, params }, owned, config, memory, solved);
+        relations.find(bodies, links, margin);
+        let stats = solve_related(Scene { bodies, relations, links, params }, owned, config, memory, wake, solved);
         return (stats, Solving { bodies: bodies.len(), again: 0 });
     };
-    // The members whose numbers `links` holds now.
-    let mut numbered: Option<Vec<u32>> = None;
+    // Whether `links` holds the numbers of the members in `numbered`.
+    let mut again = false;
     loop {
-        let mut members = active.members();
-        let owned_members = members.partition_point(|&i| (i as usize) < owned);
+        active.members(rising);
+        let owned_members = rising.partition_point(|&i| (i as usize) < owned);
         part.clear();
-        part.extend(members.iter().map(|&i| bodies[i as usize]));
-        sort_by_cell(part, owned_members, sorted, place);
-        members = in_order(&members, place);
+        part.extend(rising.iter().map(|&i| bodies[i as usize]));
+        sort_by_cell(part, owned_members, sorted, place, curve);
+        in_order(rising, place, members);
         if !links.is_empty() {
             let member = filled(member, bodies.len(), u32::MAX);
             for (k, &i) in members.iter().enumerate() {
                 member[i as usize] = k as u32;
             }
-            links.renumber(|i| member[numbered.as_ref().map_or(i, |before| before[i as usize]) as usize]);
+            links.renumber(|i| member[if again { numbered[i as usize] } else { i } as usize]);
         }
-        let relations = Relations::find(part, links, margin);
-        let scene = Scene { bodies: part, relations: &relations, links, params };
+        relations.find(part, links, margin);
+        let scene = Scene { bodies: part, relations, links, params };
         let state = solve(scene, config.iterations, config.impact_reach, memory);
-        if active.widen(&members, |k| state.last[k].struck) {
-            numbered = Some(members);
+        if active.widen(members, |k| state.last[k].struck) {
+            std::mem::swap(numbered, members);
+            again = true;
             continue;
         }
-        let mut moved = Vec::new();
-        let mut stats = finish(scene, &state, owned_members, config, &mut moved);
+        let mut stats = finish(scene, &state, owned_members, config, wake, moved);
         all_at_rest(bodies, solved, place);
-        for (&i, moved) in members.iter().zip(moved) {
+        for (&i, &moved) in members.iter().zip(&*moved) {
             solved[i as usize] = moved;
         }
         stats.grains = owned;
@@ -175,25 +174,24 @@ fn solve_part(
     }
 }
 
-/// `members`, each moved to its new `place`.
-pub(super) fn in_order(members: &[u32], place: &[u32]) -> Vec<u32> {
-    let mut moved = vec![0; members.len()];
+/// Leaves `members` in `moved`, each at its new `place`.
+pub(super) fn in_order(members: &[u32], place: &[u32], moved: &mut Vec<u32>) {
+    let moved = filled(moved, members.len(), 0);
     for (&i, &new) in members.iter().zip(place) {
         moved[new as usize] = i;
     }
-    moved
 }
 
-fn solve_related(scene: Scene, owned: usize, config: &ResolverConfig, memory: &mut SolveMemory, solved: &mut Vec<GrainMotion>) -> ResolverStats {
+fn solve_related(scene: Scene, owned: usize, config: &ResolverConfig, memory: &mut SolveMemory, wake: &mut WakeMemory, solved: &mut Vec<GrainMotion>) -> ResolverStats {
     let state = solve(scene, config.iterations, config.impact_reach, memory);
-    finish(scene, &state, owned, config, solved)
+    finish(scene, &state, owned, config, wake, solved)
 }
 
 /// Wake-ups; leaves the new state of the scene's first `owned` bodies in
 /// `solved`.
-fn finish(scene: Scene, state: &Solved, owned: usize, config: &ResolverConfig, solved: &mut Vec<GrainMotion>) -> ResolverStats {
+fn finish(scene: Scene, state: &Solved, owned: usize, config: &ResolverConfig, wake: &mut WakeMemory, solved: &mut Vec<GrainMotion>) -> ResolverStats {
     let Scene { bodies, relations, params, .. } = scene;
-    let woken = find_woken(bodies, relations, state, params, config.iterations);
+    let woken = find_woken(bodies, relations, state, params, config.iterations, wake);
     (0..owned).into_par_iter().map(|i| state.finish(i, scene, woken[i])).collect_into_vec(solved);
     ResolverStats {
         grains: owned,
@@ -208,6 +206,7 @@ fn finish(scene: Scene, state: &Solved, owned: usize, config: &ResolverConfig, s
 mod tests {
     use super::*;
     use crate::collision::order_free::link_groups::{Link, LinkWork};
+    use crate::collision::order_free::relations::Relations;
     use crate::collision::{DistanceLink, SleepParams, SphereBody};
     use crate::scheduler::Key;
 
@@ -260,12 +259,12 @@ mod tests {
             solve_bodies(&mut before, &mut LinkGroups::default(), count, &params, &config, order, memory, &mut plain);
             plain = order.place.iter().map(|&at| plain[at as usize]).collect();
             let before = bodies(&shuffled);
-            let mut relations = Relations::find(&before, &links, 500);
+            let mut relations = Relations::of_bodies(&before, &links, 500);
             let natural: Vec<Vec<u32>> = (0..before.len()).map(|i| relations.of(i).to_vec()).collect();
             relations.shuffle(|bound| next(&mut seed, bound));
             reordered |= (0..before.len()).any(|i| relations.of(i) != natural[i]);
             let scene = Scene { bodies: &before, relations: &relations, links: &links, params: &params };
-            solve_related(scene, before.len(), &config, memory, &mut shuffled);
+            solve_related(scene, before.len(), &config, memory, &mut WakeMemory::default(), &mut shuffled);
             assert!(plain == shuffled, "tick {tick}");
         }
         assert!(reordered, "the shuffle changed no order");
@@ -563,8 +562,15 @@ mod tests {
             let striker = GrainMotion { pos: [-3_500 - row * 7_000, 1_000, z], vel: [1_400, 0, 0], ..GrainMotion::default() };
             spheres.push(((row * 100 + 99) as u64, SphereBody { diameter: 2_000, mass: 300 }, striker));
         }
+        // Two linked ones far away. When the set widens, their numbers among
+        // the bodies that are solved change.
+        for k in 0..2 {
+            let motion = GrainMotion { pos: [k * 2_000, 1_000, 90_000], vel: [0, 300, 700 * k as i16], ..GrainMotion::default() };
+            spheres.push((1_000 + k as u64, usual, motion));
+        }
+        let link = DistanceLink { a: Key(1_000), b: Key(1_001), length: 2_000, reserved: 0 };
         let owned = spheres.len();
-        let mut lot = Lot { params, spheres, links: Vec::new() };
+        let mut lot = Lot { params, spheres, links: vec![Link { key: 2_000, link }] };
         let mut seen = Seen::default();
         for _ in 0..30 {
             lot.tick(owned, &ResolverConfig { impact_reach: 0, ..ResolverConfig::default() }, &mut seen);

@@ -2,7 +2,7 @@
 
 use super::body::Body;
 use super::fixed::{add, from_units, remainder, round_to_units, split, sub, to_f32, to_fixed, Fixed3};
-use super::light_body::{is_light_for, Heavier, Light, Press};
+use super::light_body::{is_light_for, Contacts, Heavier, Light, Press};
 use super::link_groups::LinkGroups;
 use super::memory::{unset, SolveMemory};
 use super::pair_pass::{empty_presses, Found, PairTable, PassContext, PassMemory};
@@ -10,6 +10,7 @@ use super::pair_push::{first_pushes, together, PairState, Side, Wish};
 use super::relations::{reach, Relations};
 use super::wake::Wake;
 use crate::collision::grain_envelope::keep_in_envelope;
+use crate::collision::parts::{match_room, Scratch};
 use crate::collision::region_solve::contact_model;
 use crate::collision::rest_state::next_rest;
 use crate::collision::sphere_kernel::ContactModel;
@@ -112,7 +113,8 @@ enum Visits {
 fn solve_by<'m>(scene: Scene, passes: usize, impact_reach: usize, visits: Visits, memory: &'m mut SolveMemory) -> Solved<'m> {
     let Scene { bodies, links, params, .. } = scene;
     let model = contact_model(params);
-    let SolveMemory { states: [before, after], impact, links: link_work, pass: PassMemory { pairs, found, presses } } = memory;
+    let SolveMemory { states: [before, after], impact, links: link_work, pass: PassMemory { pairs, found, presses }, wishes } = memory;
+    let wishes = wishes.ready();
     // `after` is not set: every pass writes all of it before it is read.
     let (mut before, mut after) = (unset(before, bodies.len()), unset(after, bodies.len()));
     let start = |b: &Body| PassState { end: from_units(b.disp), off: b.off, ..PassState::default() };
@@ -158,32 +160,25 @@ fn solve_by<'m>(scene: Scene, passes: usize, impact_reach: usize, visits: Visits
         let struck_now = AtomicBool::new(false);
         pairs.visit_all(before, &cx, found);
         let read = Before { states: before, presses: &presses_before[..], pairs, found: &*found, any_struck: cx.any_struck };
-        let relax_all = |(task, (states, presses)): (usize, (&mut [PassState], &mut [Press]))| {
-            let first = task * TASK;
-            let mut rest = presses;
-            let mut wishes = Wishes::default();
-            for (i, state) in (first..).zip(states) {
-                let count = if entries > 0 { scene.relations.of(i).len() } else { 0 };
-                let (own, tail) = std::mem::take(&mut rest).split_at_mut(count);
-                rest = tail;
-                *state = match visits {
-                    Visits::Once => relax(i, scene, read, &model, which, own, &mut wishes),
-                    #[cfg(test)]
-                    Visits::FromEachSide => relax_from_one_side(i, scene, read, &model, which, own, &mut wishes),
-                };
-                if state.struck {
-                    struck_now.store(true, Ordering::Relaxed);
+        let relax_all = |first: usize, states: &mut [PassState], presses: &mut [Press]| {
+            wishes.with(|wishes| {
+                let mut rest = presses;
+                for (i, state) in (first..).zip(states) {
+                    let count = if entries > 0 { scene.relations.of(i).len() } else { 0 };
+                    let (own, tail) = std::mem::take(&mut rest).split_at_mut(count);
+                    rest = tail;
+                    *state = match visits {
+                        Visits::Once => relax(i, scene, read, &model, which, own, wishes),
+                        #[cfg(test)]
+                        Visits::FromEachSide => relax_from_one_side(i, scene, read, &model, which, own, wishes),
+                    };
+                    if state.struck {
+                        struck_now.store(true, Ordering::Relaxed);
+                    }
                 }
-            }
+            });
         };
-        let tasks = tasks(after, &mut presses[..], scene.relations);
-        // A world of one task stays on this thread: waking others costs
-        // more than its pass.
-        if tasks.len() <= 1 {
-            tasks.into_iter().enumerate().for_each(relax_all);
-        } else {
-            tasks.into_par_iter().enumerate().for_each(relax_all);
-        }
+        each_task(0, after, &mut presses[..], scene.relations, &relax_all);
         std::mem::swap(&mut presses_before, &mut presses);
         any_struck = struck_now.into_inner();
         // Links come last, so contacts never leave a chain stretched. A
@@ -205,30 +200,46 @@ fn solve_by<'m>(scene: Scene, passes: usize, impact_reach: usize, visits: Visits
     Solved { last: before, before_last: after }
 }
 
-/// The bodies in groups of `TASK`, each with the entries of its relations
-/// (none if there are none at all).
-fn tasks<'a>(states: &'a mut [PassState], presses: &'a mut [Press], relations: &Relations) -> Vec<(&'a mut [PassState], &'a mut [Press])> {
-    let (mut rest, mut first) = (presses, 0);
-    states
-        .chunks_mut(TASK)
-        .map(|states| {
-            let end = first + states.len();
-            let count = if rest.is_empty() { 0 } else { relations.first(end) - relations.first(first) };
-            let (own, tail) = std::mem::take(&mut rest).split_at_mut(count);
-            (rest, first) = (tail, end);
-            (states, own)
-        })
-        .collect()
+/// Call `task` for every `TASK` bodies, with the first one's index, their
+/// states and the entries of their relations (none if there are none at
+/// all). `first` is the index of the first of `states`. One task stays on
+/// this thread: waking others costs more than its pass.
+fn each_task(first: usize, states: &mut [PassState], presses: &mut [Press], relations: &Relations, task: &(impl Fn(usize, &mut [PassState], &mut [Press]) + Sync)) {
+    let tasks = states.len().div_ceil(TASK);
+    if tasks <= 1 {
+        task(first, states, presses);
+        return;
+    }
+    let middle = tasks / 2 * TASK;
+    let entries = if presses.is_empty() { 0 } else { relations.first(first + middle) - relations.first(first) };
+    let (states, later_states) = states.split_at_mut(middle);
+    let (presses, later_presses) = presses.split_at_mut(entries);
+    rayon::join(
+        || each_task(first, states, presses, relations, task),
+        || each_task(first + middle, later_states, later_presses, relations, task),
+    );
 }
 
 /// Where a body's relations want its start and its end; kept only to spare
 /// the allocations.
 #[derive(Default)]
-struct Wishes<'a> {
-    heavier: Vec<Heavier<'a>>,
-    contacts: super::light_body::Contacts,
+pub(crate) struct Wishes {
+    heavier: Vec<Heavier>,
+    contacts: Contacts,
     starts: Vec<Wish>,
     ends: Vec<Wish>,
+    /// For `together`.
+    same_way: Vec<i64>,
+}
+
+impl Scratch for Wishes {
+    fn match_room(&mut self, other: &Self) {
+        match_room(&mut self.heavier, &other.heavier);
+        self.contacts.match_room(&other.contacts);
+        match_room(&mut self.starts, &other.starts);
+        match_room(&mut self.ends, &other.ends);
+        match_room(&mut self.same_way, &other.same_way);
+    }
 }
 
 /// What the previous pass left behind.
@@ -252,7 +263,7 @@ struct Pass {
 /// Body `i` after this pass: every push on it, as the visits to its pairs
 /// left them, summed as integers, then kept near its path and in the walls.
 /// `press`: what it leaves for its heavier neighbours.
-fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactModel, pass: Pass, press: &mut [Press], wishes: &mut Wishes<'a>) -> PassState {
+fn relax(i: usize, scene: Scene, before: Before, model: &ContactModel, pass: Pass, press: &mut [Press], wishes: &mut Wishes) -> PassState {
     let Scene { bodies, relations, .. } = scene;
     let (body, me) = (&bodies[i], before.states[i]);
     let related = relations.of(i);
@@ -299,7 +310,7 @@ fn relax<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactMode
             // pass later. (One that sleeps works out nothing.)
             if share.works_out() {
                 let (other, it) = (&bodies[j as usize], &before.states[j as usize]);
-                heavier.push(Heavier { entry: k, body: other, state: it, pair: pair_state(body, &me, other, it, share.fixed(), pass) });
+                heavier.push(Heavier { entry: k, off: it.off, pair: pair_state(body, &me, other, it, share.fixed(), pass) });
             } else {
                 let theirs = before.presses[relations.mirror(entry + k)];
                 pressed = add(pressed, theirs.push);
@@ -334,10 +345,10 @@ struct Sums {
 
 /// The pass's state of a body from the sums over its relations.
 #[allow(clippy::too_many_arguments)]
-fn finish_pass<'a>(body: &Body, me: PassState, sums: Sums, before: Before<'a>, entry: usize, scene: Scene<'a>, model: &ContactModel, pass: Pass, press: &mut [Press], wishes: &mut Wishes<'a>) -> PassState {
+fn finish_pass(body: &Body, me: PassState, sums: Sums, before: Before, entry: usize, scene: Scene, model: &ContactModel, pass: Pass, press: &mut [Press], wishes: &mut Wishes) -> PassState {
     let Sums { mut end, off, mut pressed, end_pushes, mut off_pushes, touched, struck, until } = sums;
     let mut by_heavier = Fixed3::default();
-    let Wishes { starts, ends, heavier, contacts } = wishes;
+    let Wishes { starts, ends, heavier, contacts, same_way } = wishes;
     if !heavier.is_empty() {
         let pressed_before = &before.presses[entry..entry + press.len()];
         if pass.last {
@@ -356,10 +367,10 @@ fn finish_pass<'a>(body: &Body, me: PassState, sums: Sums, before: Before<'a>, e
         end = add(me.shift, to_fixed(vec3::scale(to_f32(sub(me.end, me.shift)), until)));
         ends.clear();
     }
-    let by = together(starts);
+    let by = together(starts, same_way);
     let moved = PassState {
         shift: add(me.shift, by),
-        end: add(end, add(by, together(ends))),
+        end: add(end, add(by, together(ends, same_way))),
         off: add(off, pressed),
         pressed,
         by_heavier,
@@ -377,7 +388,7 @@ fn finish_pass<'a>(body: &Body, me: PassState, sums: Sums, before: Before<'a>, e
 /// every one of its relations from its own side. Kept to prove that one visit
 /// per pair gives the same bits.
 #[cfg(test)]
-fn relax_from_one_side<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model: &ContactModel, pass: Pass, press: &mut [Press], wishes: &mut Wishes<'a>) -> PassState {
+fn relax_from_one_side(i: usize, scene: Scene, before: Before, model: &ContactModel, pass: Pass, press: &mut [Press], wishes: &mut Wishes) -> PassState {
     let Scene { bodies, relations, params, .. } = scene;
     let (body, me) = (&bodies[i], before.states[i]);
     let related = relations.of(i);
@@ -447,7 +458,7 @@ fn relax_from_one_side<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model
             // The lighter one works out the push, the heavier one takes it a
             // pass later. (One that sleeps works out nothing.)
             if light {
-                heavier.push(Heavier { entry: k, body: other, state: it, pair });
+                heavier.push(Heavier { entry: k, off: it.off, pair });
             } else {
                 let theirs = before.presses[relations.mirror(entry + k)];
                 pressed = add(pressed, theirs.push);
@@ -681,7 +692,7 @@ mod tests {
         };
         let bodies = [body(1, 0), body(2, 1_903)];
         let links = LinkGroups::default();
-        let relations = Relations::find(&bodies, &links, 500);
+        let relations = Relations::of_bodies(&bodies, &links, 500);
         let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params: &params };
         let mut last = [PassState::default(); 2];
         // Three units to spare. Both see a stationary neighbour in the
@@ -749,7 +760,7 @@ mod tests {
                     .enumerate()
                     .map(|(i, &m)| Body::new(i as u64 * 7 + 1, m, SphereBody { diameter: diameters[i % 4], mass: masses[i % 4] }, false, &params))
                     .collect();
-                let relations = Relations::find(&bodies, &links, 500);
+                let relations = Relations::of_bodies(&bodies, &links, 500);
                 let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params: &params };
                 let passes = [10, 10, 1, 2, 3][tick % 5];
                 let reach = [16, 0][tick % 2];
@@ -810,7 +821,7 @@ mod tests {
                 .enumerate()
                 .map(|(i, &m)| Body::new(i as u64 + 1, m, SphereBody { diameter: diameters[i % 4], mass: masses[i % 4] }, false, &params))
                 .collect();
-            let relations = Relations::find(&bodies, &links, 500);
+            let relations = Relations::of_bodies(&bodies, &links, 500);
             let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params: &params };
             let (passes, reach) = ([10, 1, 2][tick % 3], [16, 0][tick % 2]);
             let mut fresh_memory = SolveMemory::default();
@@ -831,7 +842,7 @@ mod tests {
     fn alone(motion: GrainMotion, params: &SphereParams, off: [f32; 3], kept: [f32; 3]) -> GrainMotion {
         let bodies = [Body::new(1, motion, SphereBody { diameter: 2_000, mass: 1 }, false, params)];
         let links = LinkGroups::default();
-        let relations = Relations::find(&bodies, &links, 500);
+        let relations = Relations::of_bodies(&bodies, &links, 500);
         let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params };
         let last = PassState { end: to_fixed(off), off: to_fixed(off), kept: to_fixed(kept), touched: true, ..PassState::default() };
         Solved { last: &[last], before_last: &[PassState::default()] }.finish(0, scene, Wake::None)

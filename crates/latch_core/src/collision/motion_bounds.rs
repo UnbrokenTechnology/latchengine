@@ -1,6 +1,7 @@
 //! How far grains can move this tick: per-block speed bounds and the list
 //! of fast grains.
 
+use super::parts::Parts;
 use super::region_partition::RegionPartition;
 use rayon::prelude::*;
 
@@ -14,6 +15,7 @@ pub(crate) struct MotionBounds {
     fast_speed: u32,
     block_speed: Vec<[u32; 3]>,
     fast: Vec<u32>,
+    parts: Parts<u32>,
 }
 
 impl MotionBounds {
@@ -32,9 +34,10 @@ impl MotionBounds {
             bound
         }));
         self.fast.clear();
-        self.fast.par_extend(
-            sorted.par_iter().enumerate().filter(|(_, r)| r.speed > fast_speed).map(|(k, _)| k as u32),
-        );
+        let is_fast = |&k: &u32| sorted[k as usize].speed > fast_speed;
+        self.parts.gather(sorted.len(), 4_096, true, &mut self.fast, |range, fast| {
+            fast.extend((range.start as u32..range.end as u32).filter(is_fast));
+        });
     }
 
     #[inline]

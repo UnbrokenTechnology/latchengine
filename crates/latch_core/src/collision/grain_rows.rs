@@ -10,6 +10,8 @@ use std::ops::Range;
 #[derive(Default)]
 pub(crate) struct GrainRows {
     pub layouts: Vec<(ArchetypeId, Range<usize>)>,
+    /// The other buffer while they are looked up again.
+    new_layouts: Vec<(ArchetypeId, Range<usize>)>,
     identities: Vec<(u64, EntityId)>,
     scratch: Vec<(u64, EntityId)>,
     /// (layout index, local row) for each solver row.
@@ -21,7 +23,7 @@ impl GrainRows {
     /// Return whether a cached tick indexed by storage row still names
     /// the same grains. Check the identities even when no counts changed.
     pub fn refresh<G: GrainComponents>(&mut self, world: &World) -> Result<bool, ResolverError> {
-        let mut layouts = Vec::new();
+        self.new_layouts.clear();
         self.scratch.clear();
         for &id in world.archetypes_with(G::Position::id()) {
             let Some(storage) = world.storage(id) else {
@@ -35,7 +37,7 @@ impl GrainRows {
             if rows > u32::MAX as usize {
                 return Err(ResolverError::TooManyRows { rows });
             }
-            layouts.push((id, start..rows));
+            self.new_layouts.push((id, start..rows));
             let ids = storage.entity_id_pages();
             if let Ok(column) = storage.column(Key::id()) {
                 let keys = column.pages_read_typed::<Key>()?;
@@ -50,10 +52,10 @@ impl GrainRows {
                 }
             }
         }
-        if layouts == self.layouts && self.identities == self.scratch {
+        if self.new_layouts == self.layouts && self.identities == self.scratch {
             return Ok(true);
         }
-        self.layouts = layouts;
+        std::mem::swap(&mut self.layouts, &mut self.new_layouts);
         std::mem::swap(&mut self.scratch, &mut self.identities);
         self.sources.clear();
         for (layout, (_, range)) in self.layouts.iter().enumerate() {
@@ -70,7 +72,8 @@ impl GrainRows {
         Ok(false)
     }
 
-    fn storage_row(&self, row: usize) -> usize {
+    /// Solver row `row`'s place among the rows of all layouts.
+    pub fn storage_row(&self, row: usize) -> usize {
         let (layout, local) = self.sources[row];
         self.layouts[layout as usize].1.start + local as usize
     }

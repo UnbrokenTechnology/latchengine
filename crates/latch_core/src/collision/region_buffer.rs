@@ -6,6 +6,7 @@ use super::grain_record::{GrainRecord, AIRBORNE, ASLEEP, FALLING, LANDING};
 use super::locked_sleep::locked_motion;
 use super::rest_state::next_rest;
 use super::motion_bounds::MotionBounds;
+use super::parts::{match_room, Scratch};
 use super::region::Region;
 use super::region_partition::RegionPartition;
 use super::region_reach::{region_reach, RegionReach};
@@ -62,6 +63,33 @@ pub(crate) struct RegionBuffer {
     pub(super) fast_items: Vec<u32>,
     pub(super) nbr_start: Vec<u32>,
     pub(super) nbrs: Vec<u32>,
+}
+
+impl Scratch for RegionBuffer {
+    fn match_room(&mut self, other: &Self) {
+        // Every list is named, so that a new one is not forgotten.
+        let Self { own: _, binned: _, grid: _, reach: _, grain_solves: _, window: _, bins, start, disp, speed, shift, off, vel, held_back, stored_vel, rows, asleep, falling, airborne, rest, still, touched, window_cell, fast_items, nbr_start, nbrs } = self;
+        bins.match_room(&other.bins);
+        match_room(start, &other.start);
+        match_room(disp, &other.disp);
+        match_room(speed, &other.speed);
+        match_room(shift, &other.shift);
+        match_room(off, &other.off);
+        match_room(vel, &other.vel);
+        match_room(held_back, &other.held_back);
+        match_room(stored_vel, &other.stored_vel);
+        match_room(rows, &other.rows);
+        match_room(asleep, &other.asleep);
+        match_room(falling, &other.falling);
+        match_room(airborne, &other.airborne);
+        match_room(rest, &other.rest);
+        match_room(still, &other.still);
+        match_room(touched, &other.touched);
+        match_room(window_cell, &other.window_cell);
+        match_room(fast_items, &other.fast_items);
+        match_room(nbr_start, &other.nbr_start);
+        match_room(nbrs, &other.nbrs);
+    }
 }
 
 impl RegionBuffer {

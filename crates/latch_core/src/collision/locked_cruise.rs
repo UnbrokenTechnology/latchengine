@@ -8,7 +8,6 @@ use super::{GrainComponents, GrainMotion, ResolverError, SphereParams};
 use crate::ecs::{ArchetypeId, ArchetypeStorage, Component, World};
 use std::ops::Range;
 use rayon::prelude::*;
-use std::collections::HashMap;
 
 /// More groups than this are not worth comparing pair by pair.
 const MAX_GROUPS: usize = 64;
@@ -34,7 +33,11 @@ pub(crate) struct LockedCruise {
     rows: Vec<([i32; 3], u32)>,
     /// Group of each cluster in the resolver's list.
     cluster_group: Vec<u32>,
+    /// Group of each root of touching grains, or `NONE`.
+    group_of_root: Vec<u32>,
 }
+
+const NONE: u32 = u32::MAX;
 
 impl LockedCruise {
     pub fn forget(&mut self) {
@@ -47,20 +50,23 @@ impl LockedCruise {
         partition: &RegionPartition,
         slots: &[u32],
         locked: &LockedSleep,
-        clusters: &[(LockedCluster, u32)],
         params: &SphereParams,
     ) {
         self.valid = false;
         self.groups.clear();
         self.cluster_group.clear();
-        let mut group_of_root = HashMap::new();
-        for (cluster, root) in clusters {
+        let sorted = partition.sorted();
+        self.group_of_root.clear();
+        self.group_of_root.resize(sorted.len(), NONE);
+        for (cluster, root) in locked.clusters() {
             let next = self.groups.len() as u32;
-            let group = *group_of_root.entry(*root).or_insert(next);
+            let known = &mut self.group_of_root[*root as usize];
+            let group = if *known == NONE { next } else { *known };
             if group == next {
                 if self.groups.len() == MAX_GROUPS {
                     return;
                 }
+                *known = next;
                 self.groups.push(Group {
                     lo: [i32::MAX; 3],
                     hi: [i32::MIN; 3],
@@ -71,19 +77,19 @@ impl LockedCruise {
             }
             self.cluster_group.push(group);
         }
-        let sorted = partition.sorted();
         if sorted.iter().any(|r| r.motion.rest != params.sleep.ticks) {
             return;
         }
         self.rows.resize(sorted.len(), ([0; 3], 0));
+        let group_of_root = &self.group_of_root;
         self.rows
             .par_iter_mut()
             .zip(slots)
             .for_each(|(row, &slot)| {
                 let pos = locked_motion(&sorted[slot as usize], &params.walls).pos;
-                *row = (pos, group_of_root[&locked.group_of(slot as usize)]);
+                *row = (pos, group_of_root[locked.group_of(slot as usize) as usize]);
             });
-        let empty = || vec![([i32::MAX; 3], [i32::MIN; 3]); self.groups.len()];
+        let empty = || [([i32::MAX; 3], [i32::MIN; 3]); MAX_GROUPS];
         let boxes = self
             .rows
             .par_chunks(16_384)
@@ -94,8 +100,9 @@ impl LockedCruise {
                 }
                 boxes
             })
-            .reduce(empty, |a, b| {
-                a.into_iter().zip(b).map(|(a, b)| grow(a, b)).collect()
+            .reduce(empty, |mut a, b| {
+                a.iter_mut().zip(b).for_each(|(a, b)| *a = grow(*a, b));
+                a
             });
         for (group, (lo, hi)) in self.groups.iter_mut().zip(boxes) {
             (group.lo, group.hi) = (lo, hi);
@@ -149,31 +156,27 @@ impl LockedCruise {
         rest: u16,
         tile_rows: usize,
     ) -> Result<usize, ResolverError> {
+        let rows_per_page = storage.rows_per_page();
         let (pos_col, vel_col) = storage.columns_mut_pair(
             <G::Position as Component>::id(),
             <G::Velocity as Component>::id(),
         )?;
-        let pos_tiles = pos_col
-            .pages_write_typed::<G::Position>()?
-            .into_tiles(tile_rows);
-        let vel_tiles = vel_col
-            .pages_write_typed::<G::Velocity>()?
-            .into_tiles(tile_rows);
-        let mut tail = rows;
-        let mut tiles = Vec::new();
-        for (pos, vel) in pos_tiles.zip(vel_tiles) {
-            let (rows, after) = tail.split_at_mut(pos.rows.len());
-            tiles.push((rows, pos, vel));
-            tail = after;
-        }
-        let falling = tiles
-            .into_par_iter()
-            .map(|(rows, pos_tile, vel_tile)| {
+        let pos_pages = pos_col.pages_write_typed::<G::Position>()?.into_par_pages();
+        let vel_pages = vel_col.pages_write_typed::<G::Velocity>()?.into_par_pages();
+        let falling = pos_pages
+            .zip(vel_pages)
+            .zip(rows.par_chunks_mut(rows_per_page))
+            .flat_map(|((pos, vel), rows)| {
+                let pos = pos.rows.par_chunks_mut(tile_rows);
+                let vel = vel.rows.par_chunks_mut(tile_rows);
+                rows.par_chunks_mut(tile_rows).zip(pos).zip(vel)
+            })
+            .map(|((rows, pos_tile), vel_tile)| {
                 let mut falling = 0;
                 for (((at, group), pos), vel) in rows
                     .iter_mut()
-                    .zip(pos_tile.rows.iter_mut())
-                    .zip(vel_tile.rows.iter_mut())
+                    .zip(pos_tile.iter_mut())
+                    .zip(vel_tile.iter_mut())
                 {
                     let step = steps[*group as usize];
                     *at = [0, 1, 2].map(|a| at[a] + i32::from(step[a]));
@@ -193,16 +196,15 @@ impl LockedCruise {
 
     /// Each group's step this tick, or `None` if one of them may hit
     /// something: a wall, or another group's box.
-    fn steps(&self, params: &SphereParams) -> Option<Vec<[i16; 3]>> {
+    fn steps(&self, params: &SphereParams) -> Option<Steps> {
         let slack = params.sleep.rest_overlap.max(0);
-        let mut steps = Vec::with_capacity(self.groups.len());
-        for g in &self.groups {
+        let mut steps = [[0; 3]; MAX_GROUPS];
+        for (g, step) in self.groups.iter().zip(&mut steps) {
             let held = g.velocity == [0; 3] && stands_on_wall(g.lo, g.hi, params, slack);
             if held || params.gravity == [0; 3] {
-                steps.push([0; 3]);
                 continue;
             }
-            let step = fall_step(g.velocity, params.gravity);
+            *step = fall_step(g.velocity, params.gravity);
             let clear = (0..3).all(|a| {
                 let d = i64::from(step[a]);
                 d == 0
@@ -212,7 +214,6 @@ impl LockedCruise {
             if !clear {
                 return None;
             }
-            steps.push(step);
         }
         let reach = i64::from(LockedSleep::touch(params));
         for (i, a) in self.groups.iter().enumerate() {
@@ -265,6 +266,9 @@ impl LockedCruise {
             }))
     }
 }
+
+/// By group.
+type Steps = [[i16; 3]; MAX_GROUPS];
 
 type Corners = ([i32; 3], [i32; 3]);
 
