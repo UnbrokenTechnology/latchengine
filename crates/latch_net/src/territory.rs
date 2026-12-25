@@ -30,23 +30,29 @@ struct Reader {
     get: fn(&Simulation, Key) -> Option<Place>,
     sort: SortTable,
 }
-type SortTable = fn(&Sorter, &ArchetypeStorage) -> Result<TableRows, SimError>;
+type SortTable = fn(&Sorter, &ArchetypeStorage, &mut Vec<TileRows>) -> Result<usize, SimError>;
 
-/// Rows of one table by the server (its place in the node list) they go to.
+/// Rows of one tile by the server (its place in the node list) they go to.
 #[derive(Default)]
-struct TableRows {
+struct TileRows {
     handed: Vec<(usize, usize)>,
     copied: Vec<(usize, usize)>,
+    /// Servers near the row looked at.
+    near: Vec<usize>,
 }
 
-/// Rows to send, per server in the order of the node list.
+/// Rows to send, per server in the order of the node list. Kept from tick to
+/// tick for its memory: a table without rows to send stays with an empty list.
+#[derive(Default)]
 pub(crate) struct Sorted {
     /// Entities that server owns from now on.
     pub handed: Vec<Rows>,
     /// Entities that server needs a copy of. This server's own entry holds
     /// what it hands over and still needs to see.
     pub copied: Vec<Rows>,
+    tiles: Vec<TileRows>,
 }
+/// By ascending archetype.
 pub(crate) type Rows = Vec<(ArchetypeId, Vec<usize>)>;
 
 impl Territory {
@@ -135,22 +141,24 @@ impl Territory {
         }
     }
 
-    /// Sort everything `world` holds. `nodes[me]` is this server.
+    /// Sort everything `world` holds into `sorted`, which held something
+    /// else before. `nodes[me]` is this server.
     pub(crate) fn sort(
         &self,
         world: &World,
         nodes: &[NodeId],
         me: usize,
-    ) -> Result<Sorted, SimError> {
+        sorted: &mut Sorted,
+    ) -> Result<(), SimError> {
         let sorter = Sorter {
             territory: self,
             nodes,
             me,
         };
-        let mut sorted = Sorted {
-            handed: vec![Vec::new(); nodes.len()],
-            copied: vec![Vec::new(); nodes.len()],
-        };
+        for to in [&mut sorted.handed, &mut sorted.copied] {
+            to.resize_with(nodes.len(), Vec::new);
+            to.iter_mut().flatten().for_each(|(_, rows)| rows.clear());
+        }
         for (id, storage) in world.archetypes() {
             if storage.is_empty() {
                 continue;
@@ -162,24 +170,32 @@ impl Territory {
                 let key = keys.slice_read_typed::<Key>(0..1)?[0];
                 return Err(ExchangeError::NoPlace { key }.into());
             };
-            let rows = (reader.sort)(&sorter, storage)?;
-            for (from, to) in [
-                (rows.handed, &mut sorted.handed),
-                (rows.copied, &mut sorted.copied),
-            ] {
-                let mut by_node = vec![Vec::new(); nodes.len()];
-                for (node, row) in from {
-                    by_node[node].push(row);
+            let used = (reader.sort)(&sorter, storage, &mut sorted.tiles)?;
+            // In the order of the rows, whichever worker was done first.
+            for tile in &sorted.tiles[..used] {
+                for run in tile.handed.chunk_by(|a, b| a.0 == b.0) {
+                    let to = rows_of(&mut sorted.handed[run[0].0], id);
+                    to.extend(run.iter().map(|&(_, row)| row));
                 }
-                for (rows, to) in by_node.into_iter().zip(to) {
-                    if !rows.is_empty() {
-                        to.push((id, rows));
-                    }
+                for run in tile.copied.chunk_by(|a, b| a.0 == b.0) {
+                    let to = rows_of(&mut sorted.copied[run[0].0], id);
+                    to.extend(run.iter().map(|&(_, row)| row));
                 }
             }
         }
-        Ok(sorted)
+        Ok(())
     }
+}
+
+fn rows_of(rows: &mut Rows, archetype: ArchetypeId) -> &mut Vec<usize> {
+    let at = match rows.binary_search_by_key(&archetype, |(id, _)| *id) {
+        Ok(at) => at,
+        Err(at) => {
+            rows.insert(at, (archetype, Vec::new()));
+            at
+        }
+    };
+    &mut rows[at].1
 }
 
 /// Rows looked at by one worker at a time.
@@ -191,38 +207,50 @@ struct Sorter<'a> {
     me: usize,
 }
 
+/// Sort the rows of one table into the first of `tiles`. Returns how many.
 fn sort_table<P: Placed>(
     sorter: &Sorter,
     storage: &ArchetypeStorage,
-) -> Result<TableRows, SimError> {
-    let places = storage.column(P::id())?.pages_read_typed::<P>()?;
-    let mut tiles = Vec::new();
-    let mut start = 0;
-    for page in places.pages() {
-        for tile in page.chunks(TILE) {
-            tiles.push((start, tile));
-            start += tile.len();
+    tiles: &mut Vec<TileRows>,
+) -> Result<usize, SimError> {
+    let places = storage.column(P::id())?;
+    let per_page = places.rows_per_page().div_ceil(TILE);
+    let used = places.page_count() * per_page;
+    if tiles.len() < used {
+        tiles.resize_with(used, TileRows::default);
+    }
+    let sort = |(index, tile): (usize, &mut TileRows)| {
+        tile.handed.clear();
+        tile.copied.clear();
+        let page = places.page_range(index / per_page);
+        let start = page.start + index % per_page * TILE;
+        let end = (start + TILE).min(page.end);
+        if start >= end {
+            return Ok(());
         }
-    }
-    let sort = |&(start, tile): &(usize, &[P])| sorter.sort_tile(start, tile);
-    // In the order of the rows, whichever worker is done first.
-    let parts: Vec<_> = if tiles.len() > 1 {
-        tiles.par_iter().map(sort).collect::<Result<_, _>>()?
-    } else {
-        tiles.iter().map(sort).collect::<Result<_, _>>()?
+        sorter.sort_tile(start, places.slice_read_typed::<P>(start..end)?, tile)
     };
-    let mut all = TableRows::default();
-    for part in parts {
-        all.handed.extend(part.handed);
-        all.copied.extend(part.copied);
+    let tiles = &mut tiles[..used];
+    if used > 1 {
+        tiles.par_iter_mut().enumerate().try_for_each(sort)?;
+    } else {
+        tiles.iter_mut().enumerate().try_for_each(sort)?;
     }
-    Ok(all)
+    Ok(used)
 }
 
 impl Sorter<'_> {
-    fn sort_tile<P: Placed>(&self, start: usize, tile: &[P]) -> Result<TableRows, SimError> {
-        let mut rows = TableRows::default();
-        let mut near = Vec::new();
+    fn sort_tile<P: Placed>(
+        &self,
+        start: usize,
+        tile: &[P],
+        rows: &mut TileRows,
+    ) -> Result<(), SimError> {
+        let TileRows {
+            handed,
+            copied,
+            near,
+        } = rows;
         // The cell looked at last. Nearly all rows are inside a cell of this
         // server, farther than the margin from its edges: nothing to do.
         let mut span = [(i64::MAX, i64::MIN); 2];
@@ -240,7 +268,7 @@ impl Sorter<'_> {
             let owner = self.index(self.territory.owners.owner(cell), cell)?;
             mine = owner == self.me;
             if !mine {
-                rows.handed.push((owner, row));
+                handed.push((owner, row));
             }
             near.clear();
             let mut unknown = None;
@@ -253,9 +281,9 @@ impl Sorter<'_> {
             if let Some(node) = unknown {
                 return Err(ExchangeError::NoServer { node, cell }.into());
             }
-            rows.copied.extend(near.iter().map(|&node| (node, row)));
+            copied.extend(near.iter().map(|&node| (node, row)));
         }
-        Ok(rows)
+        Ok(())
     }
 
     fn index(&self, node: NodeId, cell: CellId) -> Result<usize, SimError> {

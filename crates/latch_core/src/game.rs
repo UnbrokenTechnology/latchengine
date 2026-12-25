@@ -130,6 +130,8 @@ pub struct Game {
     /// With neighbours: inputs given here that the others know. For an
     /// entity owned here they count before what other servers gave.
     own: BTreeMap<u64, TickInputs>,
+    /// What the servers said last, for its memory.
+    proposals: Vec<Proposal>,
     /// Have the servers agreed on what comes before the next tick?
     agreed: bool,
     spent: Duration,
@@ -170,6 +172,7 @@ impl Game {
             neighbours: None,
             given: BTreeMap::new(),
             own: BTreeMap::new(),
+            proposals: Vec::new(),
             agreed: false,
             spent: Duration::ZERO,
             costs: VecDeque::with_capacity(HISTORY),
@@ -236,9 +239,11 @@ impl Game {
             inputs: open,
         };
         let start = Instant::now();
-        let proposals = neighbours.agree(mine)?;
+        let mut proposals = std::mem::take(&mut self.proposals);
+        proposals.clear();
+        neighbours.agree(mine, &mut proposals)?;
         self.spent += start.elapsed();
-        for proposal in proposals {
+        for proposal in &proposals {
             let theirs = (proposal.tick, proposal.seed, proposal.oldest);
             if theirs != (tick, self.simulation.seed(), oldest) {
                 return Err(SimError::OutOfStep {
@@ -258,6 +263,7 @@ impl Game {
                 self.rerun_from = Some(self.rerun_from.map_or(from, |t| t.min(from)));
             }
         }
+        self.proposals = proposals;
         self.agreed = true;
         Ok(())
     }

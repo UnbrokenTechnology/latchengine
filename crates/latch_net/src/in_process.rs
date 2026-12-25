@@ -7,8 +7,7 @@ use crate::transport::{
 use crate::NodeId;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 /// States waiting for a client that does not keep up: 16 ticks, 256 ms.
@@ -136,23 +135,32 @@ impl Drop for ClientSide {
 /// One end of a connection between two servers. Nothing is dropped; the
 /// servers run in step, so no more than the packets of one tick wait.
 pub struct PeerSide {
-    to: Sender<PeerPacket>,
-    from: Receiver<PeerPacket>,
+    to: Arc<Pipe>,
+    from: Arc<Pipe>,
+}
+
+/// One direction. A queue of its own and not a `std` channel, which asks for
+/// fresh memory again and again.
+#[derive(Default)]
+struct Pipe {
+    packets: Mutex<VecDeque<PeerPacket>>,
+    arrived: Condvar,
+    /// One of the two ends is gone. Set while `packets` is locked.
+    closed: AtomicBool,
 }
 
 /// The two ends of a connection between two servers.
 pub fn peers() -> (PeerSide, PeerSide) {
-    let ((to_b, from_a), (to_a, from_b)) = (channel(), channel());
-    (
-        PeerSide {
-            to: to_b,
-            from: from_b,
-        },
-        PeerSide {
-            to: to_a,
-            from: from_a,
-        },
-    )
+    let (there, back) = (Arc::<Pipe>::default(), Arc::<Pipe>::default());
+    let a = PeerSide {
+        to: there.clone(),
+        from: back.clone(),
+    };
+    let b = PeerSide {
+        to: back,
+        from: there,
+    };
+    (a, b)
 }
 
 /// A connection between every two of `nodes`: for each node, in the order
@@ -171,13 +179,39 @@ pub fn mesh(nodes: &[NodeId]) -> Vec<Vec<(NodeId, PeerSide)>> {
 
 impl PeerEnd for PeerSide {
     fn send(&mut self, packet: PeerPacket) -> Result<(), Disconnected> {
-        self.to.send(packet).map_err(|_| Disconnected)
+        let mut packets = lock(&self.to.packets);
+        if self.to.closed.load(Ordering::Acquire) {
+            return Err(Disconnected);
+        }
+        packets.push_back(packet);
+        drop(packets);
+        self.to.arrived.notify_one();
+        Ok(())
     }
     fn receive(&mut self, patience: Duration) -> Result<Option<PeerPacket>, Disconnected> {
-        match self.from.recv_timeout(patience) {
-            Ok(packet) => Ok(Some(packet)),
-            Err(RecvTimeoutError::Timeout) => Ok(None),
-            Err(RecvTimeoutError::Disconnected) => Err(Disconnected),
+        let closed = || self.from.closed.load(Ordering::Acquire);
+        let packets = lock(&self.from.packets);
+        let wait = |packets: &mut VecDeque<PeerPacket>| packets.is_empty() && !closed();
+        let waited = self
+            .from
+            .arrived
+            .wait_timeout_while(packets, patience, wait);
+        let (mut packets, _) = waited.unwrap_or_else(|poisoned| poisoned.into_inner());
+        // What was sent before the other end went away still arrives.
+        match packets.pop_front() {
+            Some(packet) => Ok(Some(packet)),
+            None if closed() => Err(Disconnected),
+            None => Ok(None),
+        }
+    }
+}
+impl Drop for PeerSide {
+    fn drop(&mut self) {
+        for pipe in [&self.to, &self.from] {
+            let packets = lock(&pipe.packets);
+            pipe.closed.store(true, Ordering::Release);
+            drop(packets);
+            pipe.arrived.notify_all();
         }
     }
 }

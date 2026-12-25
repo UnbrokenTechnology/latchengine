@@ -6,10 +6,19 @@ use crate::ecs::{ArchetypeLayout, Component};
 /// The current values of a set of entities, one byte run per component and
 /// archetype. What [`EntityRecord`](super::EntityRecord) is for one entity,
 /// without an allocation per value: this is what servers exchange per tick.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default)]
 pub struct EntityBatch {
     pub(super) tables: Vec<BatchTable>,
+    /// Tables of earlier contents, for their memory: one per archetype.
+    spare: Vec<BatchTable>,
 }
+
+impl PartialEq for EntityBatch {
+    fn eq(&self, other: &Self) -> bool {
+        self.tables == other.tables
+    }
+}
+impl Eq for EntityBatch {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct BatchTable {
@@ -20,6 +29,28 @@ pub(super) struct BatchTable {
 }
 
 impl EntityBatch {
+    /// Hold nothing, and keep the memory.
+    pub fn clear(&mut self) {
+        self.spare.append(&mut self.tables);
+    }
+
+    /// A table to fill, one column per component. Its columns still hold
+    /// what they held before.
+    pub(super) fn add_table(&mut self, layout: &ArchetypeLayout, rows: usize) -> &mut BatchTable {
+        let used = self.spare.iter().position(|t| t.layout == *layout);
+        let mut table = match used {
+            Some(i) => self.spare.swap_remove(i),
+            None => BatchTable {
+                layout: layout.clone(),
+                rows,
+                columns: vec![Vec::new(); layout.components().len()],
+            },
+        };
+        table.rows = rows;
+        self.tables.push(table);
+        self.tables.last_mut().expect("just added")
+    }
+
     pub fn len(&self) -> usize {
         self.tables.iter().map(|t| t.rows).sum()
     }

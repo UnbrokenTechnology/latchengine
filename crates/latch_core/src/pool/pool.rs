@@ -263,11 +263,10 @@ impl<T> PagedPool<T> {
     /// they happen; an item can move more than once.
     pub fn free_bulk_swap_remove(
         &mut self,
-        mut gidxs: Vec<usize>,
+        gidxs: &[usize],
         mut fix_index: impl FnMut(usize, usize),
     ) -> Result<(), PoolError> {
-        gidxs.sort_unstable();
-        gidxs.dedup();
+        debug_assert!(gidxs.is_sorted_by(|a, b| a < b), "ascending, each once");
         for &gidx in gidxs.iter().rev() {
             self.free_one_swap_remove(gidx, &mut fix_index)?;
         }

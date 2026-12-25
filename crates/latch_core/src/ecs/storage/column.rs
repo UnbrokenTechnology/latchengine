@@ -124,7 +124,7 @@ impl<T> Column<T> {
     /// Remove multiple rows deterministically via swap-remove.
     pub fn free_bulk_swap_remove(
         &mut self,
-        gidxs: Vec<usize>,
+        gidxs: &[usize],
         mut fix_index: impl FnMut(usize, usize),
     ) -> Result<(), PoolError> {
         if gidxs.is_empty() {
@@ -133,7 +133,7 @@ impl<T> Column<T> {
 
         let mut moves = Vec::new();
         self.cur
-            .free_bulk_swap_remove(gidxs.clone(), |from, to| moves.push((from, to)))?;
+            .free_bulk_swap_remove(gidxs, |from, to| moves.push((from, to)))?;
         self.nxt.free_bulk_swap_remove(gidxs, |_from, _to| {})?;
         for (from, to) in moves {
             fix_index(from, to);

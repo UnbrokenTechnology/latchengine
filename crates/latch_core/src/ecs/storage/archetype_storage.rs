@@ -5,7 +5,7 @@ use crate::{
 use latch_env::memory::Memory;
 use std::{
     alloc::{alloc, dealloc, handle_alloc_error, Layout},
-    collections::{BTreeMap, HashMap},
+    collections::HashMap,
     mem,
     num::NonZeroUsize,
     ops::Range,
@@ -626,17 +626,12 @@ impl ComponentColumn {
     }
 
     /// Remove rows highest first, each by moving the global last row into it.
-    /// Returns the moves `(from, to)` in the order they happen.
-    pub fn free_bulk_swap_remove(
-        &mut self,
-        mut gidxs: Vec<usize>,
-    ) -> Result<Vec<(usize, usize)>, ColumnError> {
+    /// `gidxs` are ascending, each once.
+    pub fn free_bulk_swap_remove(&mut self, gidxs: &[usize]) -> Result<(), ColumnError> {
+        debug_assert!(gidxs.is_sorted_by(|a, b| a < b), "ascending, each once");
         if gidxs.is_empty() {
-            return Ok(Vec::new());
+            return Ok(());
         }
-        gidxs.sort_unstable();
-        gidxs.dedup();
-        let mut moves = Vec::new();
         for &gidx in gidxs.iter().rev() {
             if gidx >= self.len {
                 return Err(ColumnError::IndexOutOfBounds {
@@ -647,13 +642,12 @@ impl ComponentColumn {
             let last_idx = self.len - 1;
             if gidx != last_idx {
                 self.move_row(last_idx, gidx)?;
-                moves.push((last_idx, gidx));
             }
             self.pop_last();
             self.len -= 1;
         }
         self.trim_trailing_pages();
-        Ok(moves)
+        Ok(())
     }
 
     #[inline]
@@ -1042,7 +1036,9 @@ impl ArchetypeStorage {
             self.alloc_bulk(more, |_| EntityId::MAX);
         } else {
             // The highest rows, so no other row moves.
-            self.free_bulk_swap_remove((rows..self.len).collect(), |_, _| {})?;
+            for row in (rows..self.len).rev() {
+                self.free_one_swap_remove(row, |_, _| {})?;
+            }
         }
         Ok(())
     }
@@ -1111,27 +1107,23 @@ impl ArchetypeStorage {
     /// Remove the rows `gidxs` from the sidecar and every column with one
     /// swap-remove rule (highest row first, global last row moves into the hole).
     ///
-    /// `on_move(from, to)` is called once per surviving entity whose row changed,
-    /// with its row before and after the whole batch, in ascending `to` order.
+    /// `gidxs` are ascending, each once. Afterwards `moves` holds one
+    /// `(from, to)` per surviving entity whose row changed, with its row
+    /// before and after the whole batch, in ascending `to` order.
     pub fn free_bulk_swap_remove(
         &mut self,
-        gidxs: Vec<usize>,
-        mut on_move: impl FnMut(usize, usize),
+        gidxs: &[usize],
+        moves: &mut Vec<(usize, usize)>,
     ) -> Result<(), StorageError> {
-        if gidxs.is_empty() {
-            return Ok(());
-        }
-        let mut moves = Vec::new();
+        moves.clear();
         self.entity_ids
-            .free_bulk_swap_remove(gidxs.clone(), |from, to| moves.push((from, to)))
+            .free_bulk_swap_remove(gidxs, |from, to| moves.push((from, to)))
             .map_err(StorageError::EntityPool)?;
         for column in &mut self.columns {
-            let column_moves = column.free_bulk_swap_remove(gidxs.clone())?;
-            debug_assert_eq!(column_moves, moves, "column and entity_ids diverged");
+            column.free_bulk_swap_remove(gidxs)?;
+            debug_assert_eq!(column.len, self.entity_ids.len_total(), "rows of a column");
         }
-        for (to, from) in net_moves(&moves) {
-            on_move(from, to);
-        }
+        net_moves(moves);
         self.len = self.entity_ids.len_total();
         Ok(())
     }
@@ -1197,14 +1189,53 @@ impl ArchetypeStorage {
     }
 }
 
-/// Collapse a sequence of swap-remove moves into a map `final_row -> original_row`,
-/// one entry per moved row. A batch can move a row twice (row 4 into 3, then row 3
-/// into 0); only its final row matters to callers.
-fn net_moves(moves: &[(usize, usize)]) -> BTreeMap<usize, usize> {
-    let mut origin_by_row: BTreeMap<usize, usize> = BTreeMap::new();
-    for &(from, to) in moves {
-        let origin = origin_by_row.remove(&from).unwrap_or(from);
-        origin_by_row.insert(to, origin);
+/// Collapse the swap-remove moves of one batch, in the order they happened,
+/// into one `(first row, final row)` per moved row, by ascending final row.
+/// A batch can move a row twice (row 4 into 3, then row 3 into 0); only its
+/// final row matters to callers.
+fn net_moves(moves: &mut Vec<(usize, usize)>) {
+    const MOVED_ON: usize = usize::MAX;
+    // Highest row first: both `from` and `to` only go down, so the move that
+    // filled a row is found by walking along.
+    let mut earlier = 0;
+    for i in 0..moves.len() {
+        let from = moves[i].0;
+        while moves[earlier].1 > from {
+            earlier += 1;
+        }
+        if moves[earlier].1 == from {
+            moves[i].0 = moves[earlier].0;
+            moves[earlier].0 = MOVED_ON;
+            earlier += 1;
+        }
     }
-    origin_by_row
+    moves.retain(|&(from, _)| from != MOVED_ON);
+    moves.reverse();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::net_moves;
+
+    /// Every set of rows that can leave a table of up to 10.
+    #[test]
+    fn every_moved_row_is_named_once_with_its_first_and_final_row() {
+        for (rows, gone) in (1..=10).flat_map(|n| (0..1u32 << n).map(move |gone| (n, gone))) {
+            let mut table: Vec<usize> = (0..rows).collect();
+            let mut moves = Vec::new();
+            for row in (0..rows).rev().filter(|row| gone >> row & 1 == 1) {
+                let last = table.len() - 1;
+                table.swap_remove(row);
+                if row != last {
+                    moves.push((last, row));
+                }
+            }
+            net_moves(&mut moves);
+            let now = table.iter().enumerate();
+            let expected = now
+                .filter(|(to, from)| to != *from)
+                .map(|(to, &from)| (from, to));
+            assert_eq!(moves, expected.collect::<Vec<_>>(), "{gone:b} of {rows}");
+        }
+    }
 }
