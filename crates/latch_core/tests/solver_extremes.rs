@@ -105,7 +105,7 @@ fn the_highest_speeds_stay_in_range() {
             for i in 0..216i32 {
                 let at = [i % 6, i / 6 % 6, i / 36].map(|c| -7_500 + 3_000 * c);
                 let mut speed = || if next(2) == 0 { i16::MIN } else { i16::MAX };
-                let vel = Vel { x: speed(), y: speed(), z: speed(), rest: 0 };
+                let vel = Vel { x: speed(), y: speed(), z: speed(), ..Vel::ZERO };
                 if sizes {
                     let body = SphereBody { diameter: 1_000 + i % 3 * 900, mass: [1, 1_000, u32::MAX - 1][i as usize % 3] };
                     spawn!(world, Key(i as u64), Pos::at(at), vel, body);

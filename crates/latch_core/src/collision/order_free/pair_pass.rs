@@ -517,9 +517,12 @@ impl Head {
             return (0, out, rubs);
         }
         let sleeps = [self.has(0, ASLEEP) && !a.struck, self.has(1, ASLEEP) && !b.struck];
-        // An immovable body takes nothing; a sleeper nothing from what is
-        // still itself.
-        let mut takes_part = [0, 1].map(|s| !self.has(s, IMMOVABLE) && !(sleeps[s] && (sleeps[1 - s] || self.has(1 - s, STILL))));
+        // An immovable body takes nothing; a sleeper nothing from another
+        // that stays asleep or from what cannot move and does not. One that
+        // was struck in this tick moves: the other must see its push, or
+        // the struck one would give up momentum that nobody takes.
+        let stands = |s: usize| self.has(s, IMMOVABLE) && self.has(s, STILL);
+        let mut takes_part = [0, 1].map(|s| !self.has(s, IMMOVABLE) && !(sleeps[s] && (sleeps[1 - s] || stands(1 - s))));
         if !(takes_part[0] || takes_part[1]) {
             return (0, out, rubs);
         }

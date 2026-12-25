@@ -54,7 +54,7 @@ impl MixedScene {
         let mut world = World::new();
         for i in super::sand_scene::shuffled(self.balls.len() + self.links.len(), order) {
             if let Some(b) = self.balls.get(i) {
-                let vel = Vel { x: b.vel[0], y: b.vel[1], z: b.vel[2], rest: 0 };
+                let vel = Vel { x: b.vel[0], y: b.vel[1], z: b.vel[2], ..Vel::ZERO };
                 spawn!(world, b.key, Pos::at(b.pos), vel, b.body);
             } else {
                 let (key, link) = self.links[i - self.balls.len()];

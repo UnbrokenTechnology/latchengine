@@ -1,7 +1,7 @@
 //! Passes over all bodies, each reading only the pass before it.
 
 use super::body::Body;
-use super::fixed::{add, from_units, round_to_units, sub, to_f32, to_fixed, Fixed3};
+use super::fixed::{add, from_units, remainder, round_to_units, split, sub, to_f32, to_fixed, Fixed3};
 use super::light_body::{is_light_for, Heavier, Light, Press};
 use super::link_groups::LinkGroups;
 use super::pair_pass::{empty_presses, Found, PairTable, PassContext, PassMemory};
@@ -31,6 +31,9 @@ pub(crate) struct PassState {
     /// Displacement over the tick from the shifted start as its momentum
     /// wants it: this becomes its velocity.
     pub off: Fixed3,
+    /// Velocity the impact estimate took out of `off` when it rounded
+    /// toward zero. No pass reads it; `finish` adds it to what is stored.
+    pub kept: Fixed3,
     /// The part of `off` that comes from contacts between light and heavy
     /// bodies. It is worked out anew in every pass (see `light_body`).
     pressed: Fixed3,
@@ -377,7 +380,10 @@ fn relax_from_one_side<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model
     for (k, &j) in related.iter().enumerate() {
         let (other, it) = (&bodies[j as usize], &before.states[j as usize]);
         let other_sleeps = other.asleep && !it.struck;
-        if sleeps && (other_sleeps || other.is_still()) {
+        // Two bodies that stay asleep do nothing to each other. One that was
+        // struck in this tick moves: the other must see its push, or the
+        // struck one would give up momentum that nobody takes.
+        if sleeps && (other_sleeps || (other.immovable && other.disp == [0; 3])) {
             continue;
         }
         let mut pair = PairState {
@@ -526,7 +532,7 @@ impl Solved {
         let (body, state) = (&bodies[i], &self.last[i]);
         if body.asleep && !state.struck {
             let rest = woken.rest(body.motion.rest);
-            return GrainMotion { pos: body.motion.pos, vel: [0; 3], rest };
+            return GrainMotion { pos: body.motion.pos, vel: [0; 3], rest, frac: [0; 3] };
         }
         let moved = state.end;
         let pos = [0, 1, 2].map(|a| {
@@ -541,14 +547,21 @@ impl Solved {
         let rest = if state.struck { 0 } else { next_rest(body.motion.rest, self.is_at_rest(i, moved, scene), &params.sleep) };
         // A linked group falls asleep as a whole (see `LinkGroups::build`).
         if params.sleep.ticks > 0 && rest >= params.sleep.ticks && !state.struck && !body.linked {
-            return GrainMotion { pos, vel: [0; 3], rest };
+            return GrainMotion { pos, vel: [0; 3], rest, frac: [0; 3] };
         }
         let damping = if state.touched { params.linear_damping.to_f32() } else { 1.0 };
         // Only contacts lift a body out of something it stands on.
         let shift = if state.lifted { to_f32(state.shift) } else { [0.0; 3] };
         let carried = carried_velocity(shift, to_f32(state.off), params);
-        let vel = carried.map(|v| (v * damping).round().clamp(f32::from(i16::MIN), f32::from(i16::MAX)) as i16);
-        GrainMotion { pos, vel, rest }
+        // What the last tick could not store and what the impact estimate
+        // set aside in this one are velocity like the rest: damped with it,
+        // added before rounding, and the new left-over stored. Per body and
+        // in whole 1/256 units, so no order or region split changes it.
+        let left = [0, 1, 2].map(|a| remainder(body.motion.vel[a], body.motion.frac[a]) + state.kept[a]);
+        let left = if damping == 1.0 { left } else { to_fixed(to_f32(left).map(|v| v * damping)) };
+        let total = add(to_fixed(carried.map(|v| v * damping)), left);
+        let stored = total.map(split);
+        GrainMotion { pos, vel: stored.map(|s| s.0), rest, frac: stored.map(|s| s.1) }
     }
 
     /// The body moved little and ends overlapping nothing by much. Other
@@ -645,7 +658,7 @@ mod tests {
             sleep: SleepParams::for_diameter(2_000),
         };
         let body = |key, x| {
-            let motion = GrainMotion { pos: [x, 0, 0], vel: [0; 3], rest: params.sleep.ticks - 1 };
+            let motion = GrainMotion { pos: [x, 0, 0], vel: [0; 3], rest: params.sleep.ticks - 1, frac: [0; 3] };
             Body::new(key, motion, SphereBody { diameter: 2_000, mass: 1 }, false, &params)
         };
         let bodies = [body(1, 0), body(2, 1_903)];
@@ -701,7 +714,7 @@ mod tests {
                     let at = if i % 16 == 15 { i - 1 } else { i };
                     let pos = [at % 8 * 1_800 + 500, at / 64 * 2_000 + 2_000, at / 8 % 8 * 1_800 + 500];
                     let pos = if at == i { pos.map(|c| c + jitter(500)) } else { pos };
-                    GrainMotion { pos, vel: [jitter(600) as i16, 0, jitter(600) as i16], rest: 0 }
+                    GrainMotion { pos, vel: [jitter(600) as i16, 0, jitter(600) as i16], rest: 0, frac: [0; 3] }
                 })
                 .collect();
             let links = LinkGroups::default();
@@ -760,7 +773,7 @@ mod tests {
             .map(|i| {
                 let mut jitter = |span: usize| next(&mut seed, span) as i32 - span as i32 / 2;
                 let pos = [i % 8 * 1_800 + 500, i / 64 * 2_000 + 2_000, i / 8 % 8 * 1_800 + 500].map(|c| c + jitter(500));
-                GrainMotion { pos, vel: [jitter(600) as i16, 0, jitter(600) as i16], rest: 0 }
+                GrainMotion { pos, vel: [jitter(600) as i16, 0, jitter(600) as i16], rest: 0, frac: [0; 3] }
             })
             .collect();
         let links = LinkGroups::default();
@@ -791,5 +804,55 @@ mod tests {
             grains = (0..bodies.len()).map(|i| fresh.finish(i, scene, Wake::None)).collect();
         }
         assert!(acted > 5_000, "only {acted} bodies were pushed");
+    }
+
+    fn alone(motion: GrainMotion, params: &SphereParams, off: [f32; 3], kept: [f32; 3]) -> GrainMotion {
+        let bodies = [Body::new(1, motion, SphereBody { diameter: 2_000, mass: 1 }, false, params)];
+        let links = LinkGroups::default();
+        let relations = Relations::find(&bodies, &links, 500);
+        let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params };
+        let last = PassState { end: to_fixed(off), off: to_fixed(off), kept: to_fixed(kept), touched: true, ..PassState::default() };
+        Solved { last: vec![last], before_last: vec![PassState::default()] }.finish(0, scene, Wake::None)
+    }
+
+    fn space(linear_damping: crate::Fraction, sleep: SleepParams) -> SphereParams {
+        SphereParams { diameter: 2_000, walls: BoxWalls::OPEN, gravity: [0; 3], contact_margin: 500, linear_damping, tangent_friction: crate::Fraction::new(0.0), sleep }
+    }
+
+    #[test]
+    fn gains_below_half_a_unit_add_up_over_ticks() {
+        let params = space(crate::Fraction::new(1.0), SleepParams::OFF);
+        let mut motion = GrainMotion::default();
+        let mut speeds = Vec::new();
+        for _ in 0..8 {
+            // Each tick the passes leave its whole velocity plus 5/16 and
+            // the estimate set 1/16 aside, towards -z as towards +x.
+            let off = [f32::from(motion.vel[0]) + 0.3125, 0.0, f32::from(motion.vel[2]) - 0.3125];
+            motion = alone(motion, &params, off, [0.0625, 0.0, -0.0625]);
+            speeds.push(motion.vel[0]);
+            assert_eq!(motion.vel[2], -motion.vel[0]);
+            assert_eq!(motion.exact_velocity()[2], -motion.exact_velocity()[0]);
+        }
+        // 3/8 a tick: 0.375, 0.75, 1.125, 1.5, 1.875, 2.25, 2.625, 3.
+        assert_eq!(speeds, [0, 1, 1, 2, 2, 2, 3, 3]);
+        assert_eq!(motion.exact_velocity(), [768, 0, -768]);
+    }
+
+    #[test]
+    fn damping_slows_the_remainder_too() {
+        let params = space(crate::Fraction::new(0.5), SleepParams::OFF);
+        let motion = GrainMotion { vel: [1, 0, 0], frac: [64, 0, 0], ..GrainMotion::default() };
+        // (1 + 1/4 + 1/4 set aside) halved.
+        assert_eq!(alone(motion, &params, [1.0, 0.0, 0.0], [0.25, 0.0, 0.0]).exact_velocity(), [192, 0, 0]);
+    }
+
+    #[test]
+    fn a_body_that_falls_asleep_or_sleeps_keeps_no_remainder() {
+        let params = space(crate::Fraction::new(1.0), SleepParams::for_diameter(2_000));
+        let dozing = GrainMotion { rest: params.sleep.ticks - 1, frac: [100, -128, 7], ..GrainMotion::default() };
+        let slept = alone(dozing, &params, [0.0; 3], [0.25, 0.0, 0.0]);
+        assert_eq!((slept.rest, slept.vel, slept.frac), (params.sleep.ticks, [0; 3], [0; 3]));
+        let asleep = GrainMotion { frac: [100, -128, 7], ..slept };
+        assert_eq!(alone(asleep, &params, [0.0; 3], [0.25, 0.0, 0.0]), slept);
     }
 }

@@ -340,8 +340,13 @@ fn solve_group(
             f64::from(bodies[i].mass) * (stored.length_squared() - velocity[l].length_squared())
         })
         .sum();
+    // What that takes out is not dropped: `finish` adds it to the stored
+    // velocity and its remainder (`PassState::kept`), so the passes of this
+    // tick work with the slower whole speeds and nothing is lost over ticks.
+    let mut kept = vec![DVec3::ZERO; group.len()];
     if gain > 0. {
-        for v in &mut solved {
+        for (v, k) in solved.iter_mut().zip(&mut kept) {
+            *k = *v - v.trunc();
             *v = v.trunc();
         }
     }
@@ -352,6 +357,7 @@ fn solve_group(
     let remaining = (1. - f64::from(time)).min(0.5 * f64::from(params.contact_margin.max(0)) / fastest.max(1.));
     for (l, &i) in group.iter().enumerate() {
         let off = to_fixed(solved[l].to_array().map(|x| x as f32));
+        states[i].kept = to_fixed(kept[l].to_array().map(|x| x as f32));
         if off == states[i].off {
             continue;
         }

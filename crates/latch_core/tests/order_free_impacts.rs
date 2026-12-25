@@ -89,7 +89,7 @@ fn start(scene: MixedScene, params: latch_core::collision::SphereParams, config:
     for b in &scene.balls {
         let [x, y, z] = b.vel;
         let rest = if b.key == Key(1) { 0 } else { params.sleep.ticks };
-        spawn!(world, b.key, Pos::at(b.pos), Vel { x, y, z, rest }, b.body);
+        spawn!(world, b.key, Pos::at(b.pos), Vel { x, y, z, rest, ..Vel::ZERO }, b.body);
     }
     let mut run = MixedRun::new(scene, params, config);
     run.world = world;
@@ -489,11 +489,10 @@ fn disabling_impact_estimates_keeps_the_two_hops_needed_to_wake_a_squeezed_pair(
 }
 
 /// Issue #63. A slow push on 48 lights reaches the far heavy end only as
-/// a fraction of a unit of velocity per tick. Rounded to whole units, it
-/// is lost every tick, so the far end never takes the momentum. Whole
-/// unit drops of the near end lose more. Fails until #63 is fixed.
+/// a fraction of a unit of velocity per tick. What a light gives up against
+/// a body that stays asleep is lost.
 #[test]
-#[ignore = "issue #63: momentum lost through a row longer than the impact reach"]
+#[ignore = "issue #63: 1,286 is still lost against the bodies still asleep"]
 fn a_slow_push_through_a_long_row_keeps_its_momentum() {
     let mut run = impact("floor", 48, 1000, 300, 10);
     let initial = run.momentum()[0];
@@ -506,3 +505,90 @@ fn a_slow_push_through_a_long_row_keeps_its_momentum() {
     assert!(run.state(99).1.x > 0, "far end {:?}", run.state(99));
 }
 
+/// The same run with nothing asleep at the start.
+fn awake(run: MixedRun) -> MixedRun {
+    let params = *run.resolver.params();
+    let mut world = World::new();
+    for b in &run.scene.balls {
+        let [x, y, z] = b.vel;
+        spawn!(world, b.key, Pos::at(b.pos), Vel { x, y, z, ..Vel::ZERO }, b.body);
+    }
+    let mut awake = MixedRun::new(run.scene, params, order_free(10));
+    awake.world = world;
+    awake
+}
+
+// Without the velocity remainder this lost 22,545: gains below half a unit a
+// tick were rounded away at both heavy ends, and so was what the impact
+// estimate rounds toward zero.
+#[test]
+fn a_slow_push_through_a_long_awake_row_keeps_its_momentum() {
+    let mut run = awake(impact("floor", 48, 1000, 300, 10));
+    let initial = run.momentum()[0];
+    for _ in 0..300 {
+        run.tick();
+    }
+    let lost = initial - run.momentum()[0];
+    // Half a unit for each heavy end and each light.
+    assert!(lost.abs() <= 0.5 * (2. * 1000. + 48.), "lost {lost} of {initial}");
+    assert!(run.state(99).1.x > 0, "far end {:?}", run.state(99));
+}
+
+/// Mass times squared speed over all bodies: (as stored, with remainders).
+fn energies(run: &MixedRun) -> (f64, f64) {
+    use latch_core::collision::GrainComponents;
+    let states = run.states();
+    let (mut stored, mut exact) = (0., 0.);
+    for b in &run.scene.balls {
+        let (p, v) = states[&b.key];
+        let square = |v: [f64; 3]| v.iter().map(|c| c * c).sum::<f64>();
+        stored += f64::from(b.body.mass) * square([v.x, v.y, v.z].map(f64::from));
+        exact += f64::from(b.body.mass) * square(common::sand_scene::Sand::load(p, v).exact_velocity().map(|c| f64::from(c) / 256.));
+    }
+    (stored, exact)
+}
+
+/// Runs 1,000 ticks. Returns the largest rise of the energy with remainders
+/// above an earlier low, and how far the stored energy was above the start,
+/// both as parts of the start.
+fn energy_made(mut run: MixedRun) -> (f64, f64) {
+    let (start, _) = energies(&run);
+    let (mut low, mut rise, mut above) = (start, 0f64, 0f64);
+    for _ in 0..1000 {
+        run.tick();
+        let (stored, exact) = energies(&run);
+        rise = rise.max((exact - low) / start);
+        above = above.max((stored - start) / start);
+        low = low.min(exact);
+    }
+    (rise, above)
+}
+
+// The impact estimate rounds a group toward zero when storing it would add
+// energy, and the remainder gives back later what that took out. Giving it
+// back must not add energy.
+#[test]
+fn keeping_remainders_adds_no_energy_over_a_long_push() {
+    let mut runs = vec![("spaced", 12, spaced(12, 300, 100)), ("free", 48, impact("free", 48, 1000, 300, 10))];
+    for n in (32..64).step_by(4) {
+        runs.push(("asleep", n, impact("floor", n, 1000, 300, 10)));
+        runs.push(("awake", n, awake(impact("floor", n, 1000, 300, 10))));
+    }
+    for (name, n, run) in runs {
+        let (rise, above) = energy_made(run);
+        assert!(above <= 0. && rise <= 1e-4, "{name}, {n} lights: rose by {rise}, {above} above the start");
+    }
+}
+
+// Ten times as fast, the row is pressed together completely and comes apart
+// again. Which way is chance, with or without remainders: single lengths
+// jump by up to a tenth of the start. It must stay near what it started with.
+#[test]
+fn a_fast_hit_ends_with_no_more_energy_than_it_began_with() {
+    for n in (32..64).step_by(4) {
+        for (name, run) in [("asleep", impact("floor", n, 1000, 3000, 10)), ("awake", awake(impact("floor", n, 1000, 3000, 10)))] {
+            let (_, above) = energy_made(run);
+            assert!(above <= 0.05, "{name}, {n} lights: {above} above the start");
+        }
+    }
+}

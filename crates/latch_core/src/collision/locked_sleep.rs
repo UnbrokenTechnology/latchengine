@@ -248,6 +248,7 @@ pub(crate) fn locked_motion(record: &GrainRecord, walls: &super::BoxWalls) -> su
     if record.flags & FALLING == 0 {
         return super::GrainMotion {
             vel: [0; 3],
+            frac: [0; 3],
             ..record.motion
         };
     }
@@ -260,12 +261,14 @@ pub(crate) fn locked_motion(record: &GrainRecord, walls: &super::BoxWalls) -> su
             pos,
             vel: [0; 3],
             rest: 0,
+            frac: [0; 3],
         }
     } else {
         super::GrainMotion {
             pos,
             vel: record.disp.map(|d| d as i16),
             rest: record.motion.rest,
+            frac: [0; 3],
         }
     }
 }

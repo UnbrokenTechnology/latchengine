@@ -119,6 +119,7 @@ Idea, not built: "sub-tick processing for graph coloring" at borders for cross-e
 | Mark resting entities instead of reordering them, because game logic still runs on them | **Built**: each grain carries a rest counter; rows are not moved | `collision/rest_state.rs`, [locked-sleeping.md](locked-sleeping.md) |
 | Same result on several servers as on one | **Built** for the order-free solver. The default solver breaks ties by `Key`, but each server cuts its own regions, so shared borders need the order-free solver | [order-free-solver.md](order-free-solver.md), [system-scheduler.md, Collision order](system-scheduler.md#collision-order) |
 | Spheres of mixed sizes and masses, distance links | **Built** | [order-free-solver.md](order-free-solver.md) |
+| A slow push gets through a long row of light bodies between heavy ones, at no cost to scenes without one: the solver switches impact records on by itself | Planned, not built | [impact-records.md](impact-records.md) |
 | Upright character, boxes, ramps, stairs | **Built** | [solid-level.md](solid-level.md), [walking.md](walking.md) |
 | Capsules, boxes and ball joints as general bodies | **Decided** as later work | [#51](https://github.com/UnbrokenTechnology/latchengine/issues/51) |
 | 100,000 awake grains in one 16 ms tick | **Open** | [#54](https://github.com/UnbrokenTechnology/latchengine/issues/54) |

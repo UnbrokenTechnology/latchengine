@@ -91,6 +91,7 @@ impl GrainComponents for SandGrain {
             pos: [position.x, position.y, 0],
             vel: [velocity.x, velocity.y, 0],
             rest: velocity.rest,
+            frac: [0; 3],
         }
     }
 
