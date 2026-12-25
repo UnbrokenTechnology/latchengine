@@ -32,7 +32,7 @@ pub(crate) struct PassState {
     /// wants it: this becomes its velocity.
     pub off: Fixed3,
     /// Velocity the impact estimate took out of `off` when it rounded
-    /// towards zero. No pass reads it; `finish` adds it to what is stored.
+    /// toward zero. No pass reads it; `finish` adds it to what is stored.
     pub kept: Fixed3,
     /// The part of `off` that comes from contacts between light and heavy
     /// bodies. It is worked out anew in every pass (see `light_body`).
@@ -382,7 +382,7 @@ fn relax_from_one_side<'a>(i: usize, scene: Scene<'a>, before: Before<'a>, model
         let other_sleeps = other.asleep && !it.struck;
         // Two bodies that stay asleep do nothing to each other. One that was
         // struck in this tick moves: the other must see its push, or the
-        // struck one would give up momentum that nobody takes (issue #63).
+        // struck one would give up momentum that nobody takes.
         if sleeps && (other_sleeps || (other.immovable && other.disp == [0; 3])) {
             continue;
         }

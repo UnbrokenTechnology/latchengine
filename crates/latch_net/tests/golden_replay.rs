@@ -32,7 +32,7 @@ impl Recorded for Vel {
     fn from_numbers(numbers: [i32; 4]) -> Self {
         let [x, y, z, rest] = numbers.map(|n| n as i16);
         let rest = rest as u16;
-        Vel { x, y, z, rest }
+        Vel { x, y, z, rest, ..Vel::ZERO }
     }
 }
 impl Recorded for Thrust {
@@ -243,7 +243,7 @@ fn solve(config: ResolverConfig, half_width: i32) -> Schedule {
 
 fn shove(next: &mut dyn FnMut(u64) -> u64) -> Vel {
     let [x, y, z] = [0; 3].map(|_| next(2_001) as i16 - 1_000);
-    Vel { x, y, z, rest: 0 }
+    Vel { x, y, z, ..Vel::ZERO }
 }
 
 /// Every size and mass, a heavy ball on a chain and a net, thrown about.
@@ -284,7 +284,7 @@ fn mixed_masses_and_links() {
         let all = build();
         let balls = all.balls.iter().map(|ball| {
             let [x, y, z] = ball.vel;
-            let vel = Vel { x, y, z, rest: 0 };
+            let vel = Vel { x, y, z, ..Vel::ZERO };
             (ball.key, grain(ball.pos, vel).with(ball.body))
         });
         let links = all.links.iter();
