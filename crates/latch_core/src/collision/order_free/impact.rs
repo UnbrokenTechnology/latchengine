@@ -5,6 +5,7 @@
 use super::body::Body;
 use super::fixed::{to_f32, to_fixed};
 use super::light_body::is_light_for;
+use super::memory::filled;
 use super::relations::reach;
 use super::solver::{PassState, Scene};
 use crate::collision::sweep_toi::first_touch;
@@ -154,7 +155,34 @@ fn advance(
     (time + delay <= 1.).then_some((time + delay, transmitted, true))
 }
 
-pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize) {
+/// What the search for the groups works in, one entry per body or per root,
+/// kept from tick to tick. Everything is set again before it is read.
+#[derive(Default)]
+pub(crate) struct ImpactMemory {
+    owner: Vec<usize>,
+    layer: Vec<usize>,
+    local: Vec<usize>,
+    load: Vec<f32>,
+    arrival: Vec<f32>,
+    across_gap: Vec<Option<usize>>,
+    /// The first one per root is in use.
+    groups: Vec<Vec<usize>>,
+    front: Vec<usize>,
+    next: Vec<usize>,
+}
+
+#[cfg(test)]
+impl ImpactMemory {
+    pub fn scribble(&mut self) {
+        let Self { owner, layer, local, load, arrival, across_gap, groups, front, next } = self;
+        [owner, layer, local, front, next].into_iter().for_each(|v| v.fill(1));
+        [load, arrival].into_iter().for_each(|v| v.fill(777.0));
+        across_gap.fill(Some(1));
+        groups.iter_mut().for_each(|g| *g = vec![2, 1, 0]);
+    }
+}
+
+pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize, memory: &mut ImpactMemory) {
     let roots = strikes(scene);
     if roots.is_empty() {
         return;
@@ -162,17 +190,22 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize) 
     // Breadth first, in key order within each layer. All members of one
     // front precede those of the next, regardless of neighbour list order.
     let Scene { bodies, relations, .. } = scene;
-    let mut owner = vec![usize::MAX; bodies.len()];
-    let mut groups = Vec::new();
-    let mut front = Vec::new();
-    let mut layer = vec![usize::MAX; bodies.len()];
-    let mut load = vec![0.; bodies.len()];
-    let mut arrival = vec![0.; bodies.len()];
-    let mut across_gap = vec![None; bodies.len()];
+    let count = bodies.len();
+    let owner = filled(&mut memory.owner, count, usize::MAX);
+    let layer = filled(&mut memory.layer, count, usize::MAX);
+    let load = filled(&mut memory.load, count, 0.);
+    let arrival = filled(&mut memory.arrival, count, 0.);
+    let across_gap = filled(&mut memory.across_gap, count, None);
+    if memory.groups.len() < roots.len() {
+        memory.groups.resize_with(roots.len(), Vec::new);
+    }
+    let groups = &mut memory.groups[..roots.len()];
+    groups.iter_mut().for_each(Vec::clear);
+    let (front, next) = (&mut memory.front, &mut memory.next);
+    front.clear();
     for (k, &(i, _)) in roots.iter().enumerate() {
         owner[i] = k;
         layer[i] = 0;
-        groups.push(Vec::new());
         front.push(i);
         let v = bodies[i].disp.map(|x| x as f32);
         load[i] = dot(v, v).sqrt();
@@ -181,8 +214,8 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize) 
         if front.is_empty() {
             break;
         }
-        let mut next = Vec::new();
-        for i in front {
+        next.clear();
+        for &i in front.iter() {
             let k = owner[i];
             for &j in relations.of(i) {
                 let j = j as usize;
@@ -226,10 +259,10 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize) 
                 next.push(j);
             }
         }
-        front = next;
+        std::mem::swap(front, next);
     }
-    let mut local = vec![usize::MAX; bodies.len()];
-    for (k, mut group) in groups.into_iter().enumerate() {
+    let local = filled(&mut memory.local, count, usize::MAX);
+    for (k, group) in groups.iter_mut().enumerate() {
         let (root, time) = roots[k];
         // One awake light body already solves both neighbours in light_body.
         // A sleeping one cannot do so until it knows it has been struck.
@@ -257,8 +290,8 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize) 
         for (l, &i) in group.iter().enumerate() {
             local[i] = l;
         }
-        solve_group(scene, states, &group, &local, &across_gap, (root, time));
-        for i in group {
+        solve_group(scene, states, group, local, across_gap, (root, time));
+        for &mut i in group {
             local[i] = usize::MAX;
         }
     }

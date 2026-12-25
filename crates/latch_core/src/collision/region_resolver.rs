@@ -5,7 +5,7 @@ use super::grain_rows::GrainRows;
 use super::grain_snapshot::snapshot_grains;
 use super::grain_writeback::write_back;
 use super::motion_bounds::MotionBounds;
-use super::order_free::OrderFreeTick;
+use super::order_free::{OrderFreeTick, TickMemory};
 use super::region_buffer::RegionBuffer;
 use super::region_partition::RegionPartition;
 use super::region_solve::RESTING_GRAVITY_STEPS;
@@ -49,6 +49,8 @@ pub struct RegionResolver {
     cruise: LockedCruise,
     /// Locked clusters after the last tick, by ascending key.
     clusters: Vec<LockedCluster>,
+    /// Buffers of the order-free mode, kept across ticks.
+    tick_memory: TickMemory,
 }
 
 impl RegionResolver {
@@ -67,6 +69,7 @@ impl RegionResolver {
             locked: LockedSleep::default(),
             cruise: LockedCruise::default(),
             clusters: Vec::new(),
+            tick_memory: TickMemory::default(),
         }
     }
 
@@ -185,7 +188,8 @@ impl RegionResolver {
 
     fn run_order_free<G: GrainComponents>(&mut self, world: &mut World, copies: Option<&World>) -> Result<ResolverStats, ResolverError> {
         let tick = OrderFreeTick { params: &self.params, config: &self.config, wake_boxes: &self.wake_boxes };
-        let stats = tick.run::<G>(world, copies);
+        let stats = tick.run::<G>(world, copies, &mut self.tick_memory);
+        self.tick_memory.end_tick();
         self.wake_boxes.clear();
         stats
     }

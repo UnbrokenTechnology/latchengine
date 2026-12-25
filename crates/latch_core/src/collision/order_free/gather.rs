@@ -5,18 +5,24 @@ use super::link_groups::Link;
 use crate::collision::{BoxWalls, DistanceLink, GrainComponents, ResolverError, SphereBody, SphereParams};
 use crate::ecs::{ArchetypeId, Component, World};
 use crate::scheduler::Key;
+use rayon::prelude::*;
+
+/// Fewest bodies worth a task of their own (only scheduling).
+const TASK: usize = 1_024;
+
+const ROW: &str = "every column has all rows";
 
 /// Append every sphere in `world`'s current buffer to `out`, whatever other
-/// components it has. Returns each archetype with the index of its first
-/// sphere in `out`; its rows follow in storage order.
+/// components it has. Appends to `archetypes` each archetype with the index
+/// of its first sphere in `out`; its rows follow in storage order.
 pub(crate) fn gather_bodies<G: GrainComponents>(
     world: &World,
     params: &SphereParams,
     wake_boxes: &[BoxWalls],
     out: &mut Vec<Body>,
-) -> Result<Vec<(ArchetypeId, usize)>, ResolverError> {
+    archetypes: &mut Vec<(ArchetypeId, usize)>,
+) -> Result<(), ResolverError> {
     let usual = SphereBody { diameter: params.diameter, mass: 1 };
-    let mut archetypes = Vec::new();
     for &archetype in world.archetypes_with(<G::Position as Component>::id()) {
         let Some(storage) = world.storage(archetype) else { continue };
         let Ok(velocity) = storage.column(<G::Velocity as Component>::id()) else { continue };
@@ -32,20 +38,21 @@ pub(crate) fn gather_bodies<G: GrainComponents>(
             Err(_) => None,
         };
         archetypes.push((archetype, out.len()));
-        for (page, ((keys, positions), velocities)) in keys.pages().iter().zip(positions.pages()).zip(velocities.pages()).enumerate() {
-            let shapes = shapes.as_ref().map(|s| s.pages()[page]);
-            for (row, ((&key, &p), &v)) in keys.iter().zip(*positions).zip(*velocities).enumerate() {
-                let shape = shapes.map_or(usual, |s| s[row]);
-                if shape.diameter <= 0 || shape.mass == 0 {
-                    return Err(ResolverError::BadBody { key, shape });
-                }
-                let motion = G::load(p, v);
-                let boxed = wake_boxes.iter().any(|b| b.contains(motion.pos));
-                out.push(Body::new(key.0, motion, shape, boxed, params));
+        if let Some(shapes) = &shapes {
+            let bad = |shape: &SphereBody| shape.diameter <= 0 || shape.mass == 0;
+            if let Some((row, &shape)) = shapes.pages().iter().copied().flatten().enumerate().find(|(_, s)| bad(s)) {
+                return Err(ResolverError::BadBody { key: *keys.get(row).expect(ROW), shape });
             }
         }
+        // Written on every thread straight to its place: no order to fix up.
+        out.par_extend((0..keys.len()).into_par_iter().with_min_len(TASK).map(|row| {
+            let shape = shapes.as_ref().map_or(usual, |s| *s.get(row).expect(ROW));
+            let motion = G::load(*positions.get(row).expect(ROW), *velocities.get(row).expect(ROW));
+            let boxed = wake_boxes.iter().any(|b| b.contains(motion.pos));
+            Body::new(keys.get(row).expect(ROW).0, motion, shape, boxed, params)
+        }));
     }
-    Ok(archetypes)
+    Ok(())
 }
 
 /// Append every link in `world`'s current buffer to `out`.

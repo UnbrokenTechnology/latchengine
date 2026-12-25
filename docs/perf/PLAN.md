@@ -27,7 +27,7 @@ Order-free solver, 3,000 bodies, ms per tick (middle of three to eight runs on a
 | Solve bodies in spatial order | Neighbors in space are far apart in memory. With rows created cell by cell (`--order spatial`), big scenes run clearly faster, with the same results |
 | Sleeping bodies cost less still | They are not searched or solved, but every tick still reads, copies and writes back all of them |
 | Faster pair search | Every body is entered in every grid cell it overlaps and the entries are sorted by comparison. A counting sort needs neither |
-| No fresh memory every tick | A tick allocates its working memory anew and clears it on one thread |
+| Less fresh memory every tick | The solve and the list of bodies keep theirs (`order_free/memory.rs`). The pair search, the active set and the links still allocate anew |
 | Impact estimate on all threads | It runs on one thread. Which strike claims a body must stay in key order; the solves can run side by side |
 | Links | Groups and their matrices are built anew every tick, also when no link changed |
 | Fewer tries in the light bodies' search | Where masses differ, `light_body::balance` is a large part of a pass |

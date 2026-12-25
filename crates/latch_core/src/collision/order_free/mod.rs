@@ -23,6 +23,7 @@ mod impact;
 mod light_body;
 mod link_groups;
 mod link_solve;
+mod memory;
 mod pair_pass;
 mod pair_push;
 #[cfg(feature = "tick_profile")]
@@ -33,4 +34,5 @@ mod tick;
 mod wake;
 
 pub(crate) use impact::copy_hops;
+pub(crate) use memory::TickMemory;
 pub(crate) use tick::OrderFreeTick;
