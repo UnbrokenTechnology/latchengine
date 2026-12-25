@@ -26,9 +26,19 @@ pub(crate) struct TickMemory {
     pub archetypes: Vec<(ArchetypeId, usize)>,
     pub solve: SolveMemory,
     pub solved: Vec<GrainMotion>,
-    /// The entry of `solved` that each row of an archetype receives.
-    pub slot_of_row: Vec<u32>,
+    pub order: OrderMemory,
     ticks_too_big: u32,
+}
+
+/// What putting the solved bodies in cell order works in.
+#[derive(Default)]
+pub(crate) struct OrderMemory {
+    /// The bodies that are solved, if they are not all.
+    pub part: Vec<Body>,
+    /// The other buffer while bodies are put in order.
+    pub sorted: Vec<Body>,
+    /// The entry of `solved` of every body, in the order they were gathered.
+    pub place: Vec<u32>,
 }
 
 /// What `solver::solve` works in.
@@ -128,11 +138,14 @@ mod tests {
             let mut kept = TickMemory::default();
             // Grow, shrink, grow, nothing at all, grow.
             for (tick, count) in [100, 700, 40, 1_500, 0, 900, 1_501].into_iter().enumerate() {
-                let bodies = heap(count, tick as i32, &params);
+                let bodies = || heap(count, tick as i32, &params);
+                let (mut order, mut kept_order) = (OrderMemory::default(), std::mem::take(&mut kept.order));
                 let (mut solve, mut expected) = (SolveMemory::default(), Vec::new());
-                let fresh = solve_bodies(&bodies, links(), count, &params, &config, &mut solve, &mut expected);
+                let fresh = solve_bodies(&mut bodies(), links(), count, &params, &config, &mut order, &mut solve, &mut expected);
                 kept.solve.scribble();
-                let again = solve_bodies(&bodies, links(), count, &params, &config, &mut kept.solve, &mut kept.solved);
+                let again = solve_bodies(&mut bodies(), links(), count, &params, &config, &mut kept_order, &mut kept.solve, &mut kept.solved);
+                assert!(order.place == kept_order.place);
+                kept.order = kept_order;
                 assert!(fresh == again && expected == kept.solved, "{iterations} passes, {count} bodies");
                 assert!(count < 100 || iterations == 0 || !kept.solve.pass.presses[0].is_empty(), "no unequal pair");
             }

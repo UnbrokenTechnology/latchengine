@@ -69,6 +69,8 @@ With gravity and sleeping on, the 15 original piles in `order_free_size_sleep` a
 
 A sleeper pressed into a still immovable body beyond the rest allowance wakes, whether or not anything else moves. So worlds that hold still immovable bodies look for such sleepers in every tick; a sleeping world without them is returned as it is.
 
+**The bodies a tick solves are sorted by place first.** The world's rows are in the order entities came and went, so neighbors in space can be anywhere in memory. From 1,024 solved bodies on, the solver's copies of them are sorted along a curve through the cells of a grid (`cell_order.rs`), the server's own and the border copies apart, and the results go back through the same index. The world's rows stay where they are. No order can change a result, so this one cannot either. The pair search (`pair_grid.rs`) puts each body in one cell of a grid for its size and looks into the cells around it. It only proposes pairs: which of them are related is decided from the two bodies alone.
+
 ## Links
 
 `DistanceLink { a, b, length }` keeps two spheres' centres at `length`. It is an entity of its own with a `Key` and no position, has no state, and belongs to the owner of the sphere with the smaller key (`relation_owner`). Linked spheres do not collide with each other. A link to a sphere that is not there does nothing. A schedule must declare `looks_up` for `SphereBody` and `DistanceLink`.
@@ -246,4 +248,4 @@ Momentum is kept because a body's velocity is its displacement without the movin
 - **Sleep**: one awake grain brings back the full neighbour search. Very deep piles (200 layers) still have a third awake after 1,500 ticks. A struck sleeping body moves in the same tick. A heavy body that drifts slower than `rest_speed` without gravity falls asleep and loses its momentum.
 - **Falling piles are braked** by `linear_damping` as in the default solver.
 - **Spheres only.** Capsules and boxes need orientation, angular velocity and inertia, several contact points per pair, and their own longest extent in the search box and in the copy distance (the rule itself stays). A ball joint is a link whose ends sit off the centres, with three equations instead of one, in the same group solver.
-- The search for close pairs, the passes and the link solver are not optimized.
+- The passes and the link solver are not optimized.
