@@ -65,6 +65,10 @@ Two neighbours can both enter sleep on the same pass. Each knows its own final s
 
 With gravity and sleeping on, the 15 original piles in `order_free_size_sleep` all slept by tick 1,500. So did 20 new equal-mass and 20 new mixed-mass piles of 2,880 spheres. Their positions, velocities and rest counts were unchanged at tick 3,000. Worst final overlaps in the new piles were 4.959% and 4.939% respectively. Run the ignored `follow_piles_through_three_thousand_ticks` measurement to repeat those falls and an additional compression case.
 
+**Sleeping bodies are not looked at.** The tick searches and solves only the *active set* (`order_free/active.rs`): every body that is not still (asleep, or immovable and not moving), and the still ones within a few neighbor steps of them. That is two steps as a rule, `impact_reach + 1` in a tick where the strike estimate can run, and `iterations` in a tick where a support wave starts. The result is that of solving every body, bit for bit: a sleeper that is not struck ignores every neighbor that stays still, so the ones left out cannot matter to it. After the solve the outermost layer is checked, and if one of its bodies was struck the set grows and the tick is solved again. The set is used when at least one body in eight is still. `ResolverStats::contacts` counts the pairs among the bodies searched.
+
+A sleeper pressed into a still immovable body beyond the rest allowance wakes, whether or not anything else moves. So worlds that hold still immovable bodies look for such sleepers in every tick; a sleeping world without them is returned as it is.
+
 ## Links
 
 `DistanceLink { a, b, length }` keeps two spheres' centres at `length`. It is an entity of its own with a `Key` and no position, has no state, and belongs to the owner of the sphere with the smaller key (`relation_owner`). Linked spheres do not collide with each other. A link to a sphere that is not there does nothing. A schedule must declare `looks_up` for `SphereBody` and `DistanceLink`.

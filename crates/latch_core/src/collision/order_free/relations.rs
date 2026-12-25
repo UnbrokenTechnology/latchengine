@@ -18,11 +18,6 @@ pub(crate) struct Relations {
 }
 
 impl Relations {
-    /// No pairs among `bodies` bodies.
-    pub fn none(bodies: usize) -> Self {
-        Self { starts: vec![0; bodies + 1], others: Vec::new(), mirror: Vec::new() }
-    }
-
     /// Find all pairs whose surfaces come within `margin`, except linked
     /// ones. Two sleeping bodies are a pair too: one may be struck and hit
     /// the other within the tick.
