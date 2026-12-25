@@ -351,7 +351,8 @@ fn profile(o: &Options) {
         RegionResolver::new(case.params, config)
             .run::<Sand>(&mut plain)
             .unwrap();
-        tp::profiled_tick::<Sand>(&mut timed, &case.params, &config, true).unwrap();
+        let mut memory = tp::KeptMemory::default();
+        tp::profiled_tick::<Sand>(&mut timed, &case.params, &config, true, &mut memory).unwrap();
         plain.swap_buffers();
         timed.swap_buffers();
         assert_eq!(
@@ -364,10 +365,11 @@ fn profile(o: &Options) {
                 .map(|_| {
                     pool.install(|| {
                         let mut world = case.world(o.order);
+                        let mut memory = tp::KeptMemory::default();
                         let mut ticks = Vec::new();
                         for tick in 0..SKIP + o.ticks {
                             let (_, p) =
-                                tp::profiled_tick::<Sand>(&mut world, &case.params, &config, true)
+                                tp::profiled_tick::<Sand>(&mut world, &case.params, &config, true, &mut memory)
                                     .unwrap();
                             world.swap_buffers();
                             if tick >= SKIP {
