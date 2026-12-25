@@ -1,8 +1,8 @@
 use crate::ecs::{
     storage::{plan_archetype, ArchetypeStorage, PageBudget, PlanError, StorageError},
-    ArchetypeId, ArchetypeLayout, ComponentId, Entity, EntityBuilder,
-    EntityBuilderError, EntityId, EntityLoc, Generation, LayoutError, SystemDescriptor,
-    SystemHandle, SystemRegistrationError, SystemRegistry,
+    ArchetypeId, ArchetypeLayout, ComponentId, Entity, EntityBuilder, EntityBuilderError, EntityId,
+    EntityLoc, Generation, LayoutError, SystemDescriptor, SystemHandle, SystemRegistrationError,
+    SystemRegistry,
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -216,42 +216,70 @@ impl World {
         if rows == 0 {
             return Ok(Vec::new());
         }
-        let archetype_id = layout.id();
-        self.ensure_archetype_exists(layout)?;
         let mut entities = Vec::with_capacity(rows);
-        let mut ids = Vec::with_capacity(rows);
-        for _ in 0..rows {
-            let (entity, entity_id) = self.allocate_entity()?;
-            entities.push(entity);
-            ids.push(entity_id);
-        }
-        let start = {
-            let entry = self
-                .storages
-                .get_mut(&archetype_id)
-                .ok_or(WorldError::MissingArchetype { archetype_id })?;
-            let start = entry.storage.entity_count();
-            entry.storage.alloc_bulk(rows, ids.iter().copied())?;
-            for (&component_id, bytes) in layout.components().iter().zip(columns) {
-                entry
-                    .storage
-                    .column_mut(component_id)?
-                    .write_rows_both(start, bytes)
-                    .map_err(StorageError::from)?;
-            }
-            start
-        };
-        for (i, &entity_id) in ids.iter().enumerate() {
-            self.record_location(
-                entity_id,
-                SlotLocation {
-                    archetype: archetype_id,
-                    row: start + i,
-                },
-            )?;
+        self.append_rows(layout, rows, columns.iter().copied(), |entity| {
+            entities.push(entity)
+        })?;
+        Ok(entities)
+    }
+
+    /// `spawn_raw_bulk` for columns already checked, telling `spawned` of
+    /// every new entity in row order.
+    pub(crate) fn append_rows<'a>(
+        &mut self,
+        layout: &ArchetypeLayout,
+        rows: usize,
+        columns: impl Iterator<Item = &'a [u8]>,
+        mut spawned: impl FnMut(Entity),
+    ) -> Result<(), WorldError> {
+        // Before anything changes: every row can get a slot.
+        let index = self.slots.len() + rows;
+        u32::try_from(index).map_err(|_| WorldError::EntityIndexOverflow { index })?;
+        self.ensure_archetype_exists(layout)?;
+        let archetype = layout.id();
+        let Self {
+            storages,
+            slots,
+            free_list,
+            ..
+        } = self;
+        let storage = &mut storages
+            .get_mut(&archetype)
+            .ok_or(WorldError::MissingArchetype {
+                archetype_id: archetype,
+            })?
+            .storage;
+        let start = storage.entity_count();
+        storage.alloc_bulk(rows, |row| {
+            let id = free_list.pop().unwrap_or_else(|| {
+                slots.push(EntitySlot::new());
+                (slots.len() - 1) as EntityId
+            });
+            let slot = &mut slots[id as usize];
+            slot.location = Some(SlotLocation { archetype, row });
+            spawned(Entity::new(id, slot.generation));
+            id
+        });
+        for (&component_id, bytes) in layout.components().iter().zip(columns) {
+            storage
+                .column_mut(component_id)?
+                .write_rows_both(start, bytes)
+                .map_err(StorageError::from)?;
         }
         self.live_count += rows;
-        Ok(entities)
+        Ok(())
+    }
+
+    /// Remove every entity and keep the memory they were in. Handles count
+    /// from the start again, as in a new world: old ones mean nothing now.
+    pub(crate) fn clear(&mut self) {
+        for entry in self.storages.values_mut() {
+            entry.storage.clear();
+            entry.pending_despawns.clear();
+        }
+        self.slots.clear();
+        self.free_list.clear();
+        self.live_count = 0;
     }
 
     /// Give the archetype of `layout` exactly `rows` rows, for a world that
@@ -589,5 +617,31 @@ impl World {
 impl Default for World {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Position;
+
+    /// A failed tick can leave despawns waiting.
+    #[test]
+    fn a_cleared_world_forgets_waiting_despawns() {
+        let mut world = World::new();
+        let at = |x| EntityBuilder::new().with(Position { x, y: 0, z: 0 });
+        let old = world.spawn(at(1)).unwrap();
+        world.despawn(old).unwrap();
+        world.clear();
+        world.spawn(at(2)).unwrap();
+        world.flush_despawns().unwrap();
+        assert_eq!(world.entity_count(), 1);
+        assert_eq!(
+            world
+                .archetypes()
+                .map(|(_, s)| s.entity_count())
+                .sum::<usize>(),
+            1
+        );
     }
 }

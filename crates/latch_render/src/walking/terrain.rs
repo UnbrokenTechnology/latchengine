@@ -128,10 +128,7 @@ impl Face {
 }
 
 use glam::IVec3;
-use std::{
-    collections::HashMap,
-    sync::{Arc, RwLock},
-};
+use std::{collections::HashMap, sync::RwLock};
 
 // Include one neighbouring cell on each side: even at maximum tread depth
 // the approach, three adjacent steps and the rounded ends fit in the halo.
@@ -151,7 +148,7 @@ fn cells(low: IVec3, high: IVec3) -> impl Iterator<Item = IVec3> {
 /// instead of allocating a grid proportional to the volume of the room.
 #[derive(Default)]
 pub struct Terrain {
-    revisions: Vec<Arc<()>>,
+    revisions: Vec<latch_core::ecs::Revision>,
     boxes: Vec<LevelBox>,
     buckets: HashMap<IVec3, Vec<usize>>,
     large: Vec<usize>,
@@ -227,13 +224,13 @@ impl Terrain {
             && columns
                 .clone()
                 .zip(&self.revisions)
-                .all(|(column, previous)| Arc::ptr_eq(column.revision(), previous))
+                .all(|(column, &previous)| column.revision() == previous)
         {
             return;
         }
         self.revisions.clear();
         self.revisions
-            .extend(columns.clone().map(|column| column.revision().clone()));
+            .extend(columns.clone().map(|column| column.revision()));
         let pages: Vec<_> = columns
             .map(|column| column.pages_read_typed::<LevelBox>().unwrap())
             .collect();

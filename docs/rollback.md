@@ -57,26 +57,30 @@ Measured with `cargo run --release -p latch_core --example rollback_bench` on th
 
 The chosen scheme uses the token each column already has for "not written since": a column that still shows the token of the last frame is shared with it, at no cost in time or bytes. Fresh buffers are what makes `save()` slow (the allocator hands back new pages each tick); the frame that leaves the window gives its buffers to the next one. Columns of 1 MiB or more are copied page by page on the worker threads. In a debug build every shared column is compared with the live one.
 
+**Memory is asked for once.** Going back empties the world in place and fills it again: its pages, its list of entities and its key index stay. The kept states use the buffers of states that are gone, and a state handed to a client gives its memory back when the client lets go of it. Once the window is full, keeping a tick and going back ask for no memory; it grows only when the world gets bigger than it was before. `tests/tick_allocations.rs` counts this and accepts only zero.
+
 With 100 walkers a frame is 2.8 kB and takes 0.001 ms.
 
 The worst case, an intent for the oldest tick held (go back, 16 ticks again, then the new tick), in one `Game::step`:
 
 | Walkers | Step, intents on time | Step, intent 16 ticks late | Of which going back |
 |---|---|---|---|
-| 100 | 0.002 ms | 0.05 ms | 0.02 to 0.07 ms (noise) |
-| 100,000 | 0.42 ms | 12.2 ms | 7.4 ms |
-| 1,000,000 | 2.9 ms | 119 ms | 75 ms |
+| 100 | 0.002 ms | 0.03 to 0.06 ms | 0.01 to 0.02 ms |
+| 100,000 | 0.43 to 0.61 ms | 10 to 15 ms | 3 to 5 ms |
+| 1,000,000 | 2.2 to 5.2 ms | 74 to 156 ms | 37 to 65 ms |
+
+The machine was also doing other work, hence the ranges: the lower ends are the better guide.
 
 So the worst case fits in one 16 ms tick up to about 100,000 bodies of this kind. Above that it shows as one long frame; 16 ticks of the tick alone are already 27 ms at a million.
 
 Known ways to make it cheaper, not built:
 
-- Going back rebuilds the world and its key index as a restore does. Writing the frames back into the columns in place when no entity came or went would cost about one frame copy (by the copy measured above, about 1 ms at a million walkers instead of 75 ms; an estimate, not measured).
+- Going back fills the list of entities and the key index again, entity by entity, as a restore does. Writing only the columns when no entity came or went would cost about one frame copy (by the copy measured above, about 1 ms at a million walkers; an estimate, not measured).
 - A system that writes a few rows of a column makes the whole column a copy. Tokens per page would copy only the pages written.
 - The scheduler could hand the buffer it is about to overwrite to the history instead of copying it.
 
 ## Proof
 
-- `crates/latch_core/tests/rollback.rs`: five seeds of random intents, each 0 to 16 ticks late, on the logic game (bullets spawned and despawned every tick, a newcomer added between ticks, events). Hash, keys alive and events of every tick equal those of the run on time, both 16 ticks after each tick and at the end. Also: exactly 16 late is accepted, 17 is refused and changes nothing; several late intents cost one run; a late intent does change what follows.
+- `crates/latch_core/tests/rollback.rs`: five seeds of random intents, each 0 to 16 ticks late, on the logic game (bullets spawned and despawned every tick, a newcomer added between ticks, events). Hash, keys alive and events of every tick equal those of the run on time, both 16 ticks after each tick and at the end. Also: exactly 16 late is accepted, 17 is refused and changes nothing; several late intents cost one run; a late intent does change what follows; border copies of the tick that was left are gone.
 - `crates/latch_core/tests/rollback_two_servers.rs`: three seeds, two servers with different page sizes, late intents for walkers at the border; hand-overs and tethers across the border happen inside the ticks run again. The sum of the two hashes equals one server on time at every tick, and the state entity by entity at the end.
 - `crates/latch_runtime/tests/rollback.rs`: a `Client` with a keyboard player, a remote player and an AI that chases it; packets 0 to 16 ticks late (six seeds) give the hashes of packets on time, possession changes inside the window included; each sound plays once.

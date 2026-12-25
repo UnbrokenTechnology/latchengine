@@ -3,9 +3,9 @@
 //! forward again.
 
 use super::{Key, SimError, Simulation, StateFrame};
-use crate::ecs::storage::ComponentColumn;
+use crate::ecs::storage::{ArchetypePlan, ComponentColumn, Revision};
 use crate::ecs::{
-    meta_of, raw_codec, ArchetypeId, ArchetypeLayout, Component, LayoutError, SavedLayout,
+    raw_codec, with_meta, ArchetypeId, ArchetypeLayout, Component, LayoutError, SavedLayout,
 };
 use crate::{Position, Velocity};
 use rayon::prelude::*;
@@ -23,7 +23,8 @@ pub const ROLLBACK_TICKS: u64 = 16;
 /// Call [`record`](Self::record) before every tick. A column that was not
 /// written since the previous record is shared with it, not copied; a
 /// column that was written is copied into a buffer taken back from the
-/// state that just left the window. Border copies are not kept: after
+/// state that just left the window, so once the window is full a record
+/// asks for no memory. Border copies are not kept: after
 /// [`rewind`](Self::rewind), send them again for that tick.
 pub struct History {
     frames: VecDeque<Frame>,
@@ -31,12 +32,32 @@ pub struct History {
     /// the bytes copied for it. `record` takes over its columns, so a state
     /// that is both published and kept is copied once.
     early: Option<(Arc<Frame>, usize)>,
-    spare: Vec<Vec<u8>>,
+    /// States handed out by `publish`, held here too so that their memory
+    /// comes back once nobody else holds them.
+    published: Vec<Arc<Frame>>,
+    spare: Spare,
     share: bool,
     copied: usize,
     shared: usize,
 }
 
+/// Memory of states that are gone, for the next ones.
+#[derive(Default)]
+struct Spare {
+    /// Each held by nobody else.
+    buffers: Vec<Arc<Vec<u8>>>,
+    /// Empty lists.
+    columns: Vec<Vec<ColumnImage>>,
+    archetypes: Vec<Vec<ArchetypeFrame>>,
+    /// Without archetypes, each held by nobody else.
+    frames: Vec<Arc<Frame>>,
+}
+
+/// Most buffers kept for later, and most published states waited for.
+const MOST_SPARE: usize = 4_096;
+const MOST_PUBLISHED: usize = 64;
+
+#[derive(Default)]
 pub(super) struct Frame {
     pub(super) tick: u64,
     pub(super) seed: u64,
@@ -46,7 +67,7 @@ pub(super) struct Frame {
 
 pub(super) struct ArchetypeFrame {
     pub(super) id: ArchetypeId,
-    pub(super) layout: ArchetypeLayout,
+    plan: Arc<ArchetypePlan>,
     pub(super) rows: usize,
     /// One per component, in layout order.
     pub(super) columns: Vec<ColumnImage>,
@@ -57,7 +78,7 @@ pub(super) struct ColumnImage {
     pub(super) bytes: Arc<Vec<u8>>,
     /// The column's token when `bytes` was read. While the column still
     /// shows this token, its current buffer is still `bytes`.
-    revision: Arc<()>,
+    revision: Revision,
     /// The layout the bytes were read with, checked before going back
     /// (`None` for a component raw bytes may not carry between programs:
     /// inside one program its bytes are still put back as they were).
@@ -65,16 +86,20 @@ pub(super) struct ColumnImage {
 }
 
 impl ArchetypeFrame {
+    pub(super) fn layout(&self) -> &ArchetypeLayout {
+        &self.plan.layout
+    }
+
     /// The key of every row, as stored. `None` without a key column.
     pub(super) fn keys(&self) -> Option<&[[u8; 8]]> {
-        let components = self.layout.components();
+        let components = self.layout().components();
         let index = components.iter().position(|&c| c == Key::id())?;
         Some(self.columns.get(index)?.bytes.as_chunks::<8>().0)
     }
 
     /// Does every column hold one whole value per row?
     pub(super) fn check(&self) -> Result<(), SimError> {
-        let components = self.layout.components();
+        let components = self.layout().components();
         let bad = |reason: &str| SimError::BadSnapshot {
             reason: reason.into(),
         };
@@ -85,9 +110,8 @@ impl ArchetypeFrame {
             return Err(bad("an archetype needs one key per row"));
         }
         for (&component, image) in components.iter().zip(&self.columns) {
-            let stride = meta_of(component)
-                .ok_or(LayoutError::UnknownComponent { component })?
-                .stride;
+            let stride = with_meta(component, |meta| meta.stride)
+                .ok_or(LayoutError::UnknownComponent { component })?;
             let expected = self.rows.saturating_mul(stride);
             if image.bytes.len() != expected {
                 return Err(LayoutError::Truncated {
@@ -115,7 +139,8 @@ impl History {
         Self {
             frames: VecDeque::with_capacity(ROLLBACK_TICKS as usize + 1),
             early: None,
-            spare: Vec::new(),
+            published: Vec::new(),
+            spare: Spare::default(),
             share: true,
             copied: 0,
             shared: 0,
@@ -154,7 +179,7 @@ impl History {
     pub fn clear(&mut self) {
         self.early = None;
         while let Some(frame) = self.frames.pop_back() {
-            self.reclaim(frame);
+            self.spare.take_back(frame);
         }
     }
 
@@ -213,12 +238,12 @@ impl History {
             frame
         };
         if let Some(previous) = previous {
-            self.reclaim(previous);
+            self.spare.take_back(previous);
         }
         self.frames.push_back(frame);
         while self.frames.len() > ROLLBACK_TICKS as usize {
             let old = self.frames.pop_front().expect("length checked");
-            self.reclaim(old);
+            self.spare.take_back(old);
         }
     }
 
@@ -226,9 +251,24 @@ impl History {
     /// coming tick shares its columns: a state published right after its
     /// tick costs no second copy, only an earlier one.
     pub(crate) fn publish(&mut self, sim: &Simulation) -> StateFrame {
+        self.early = None;
+        let mut at = 0;
+        while at < self.published.len() {
+            if let Some(frame) = Arc::get_mut(&mut self.published[at]) {
+                self.spare.take_back(std::mem::take(frame));
+                self.spare.frames.push(self.published.swap_remove(at));
+            } else {
+                at += 1;
+            }
+        }
         let base = self.frames.back().filter(|_| self.share);
-        let (frame, copied, _) = capture(sim, base, &mut self.spare);
-        let frame = Arc::new(frame);
+        let (state, copied, _) = capture(sim, base, &mut self.spare);
+        let mut frame = self.spare.frames.pop().unwrap_or_default();
+        *Arc::get_mut(&mut frame).expect("held by nobody else") = state;
+        // Someone who keeps very many of them keeps their memory too.
+        if self.published.len() < MOST_PUBLISHED {
+            self.published.push(frame.clone());
+        }
         self.early = Some((frame.clone(), copied));
         StateFrame::new(frame, sim.events().to_vec())
     }
@@ -244,7 +284,7 @@ impl History {
         // As for a snapshot, nothing is changed before every column is
         // known to hold whole values of the layout it was kept with.
         for archetype in &self.frames[index].archetypes {
-            let components = archetype.layout.components();
+            let components = archetype.layout().components();
             for (&component, image) in components.iter().zip(&archetype.columns) {
                 if let Some(saved) = &image.saved {
                     let codec = raw_codec(component)?;
@@ -255,15 +295,15 @@ impl History {
         }
         while self.frames.len() > index + 1 {
             let later = self.frames.pop_back().expect("length checked");
-            self.reclaim(later);
+            self.spare.take_back(later);
         }
         let frame = self.frames.back_mut().expect("the frame found above");
         sim.restore_columns(
             frame.tick,
             frame.seed,
             frame.archetypes.iter().map(|a| {
-                let columns = a.columns.iter().map(|c| c.bytes.as_slice()).collect();
-                (&a.layout, a.rows, columns)
+                let columns = a.columns.iter().map(|c| c.bytes.as_slice());
+                (a.layout(), a.rows, columns)
             }),
         )?;
         // The rebuilt columns hold exactly these bytes: take their tokens,
@@ -276,32 +316,57 @@ impl History {
                 for (image, column) in archetype.columns.iter_mut().zip(storage.columns()) {
                     let id = column.plan().component_id;
                     if !(locked && (id == Position::id() || id == Velocity::id())) {
-                        image.revision = column.revision().clone();
+                        image.revision = column.revision();
                     }
                 }
             }
         }
         Ok(())
     }
+}
 
-    fn reclaim(&mut self, frame: Frame) {
-        for column in frame.archetypes.into_iter().flat_map(|a| a.columns) {
-            if let Ok(buffer) = Arc::try_unwrap(column.bytes) {
-                if self.spare.len() < 4096 {
-                    self.spare.push(buffer);
+impl Spare {
+    fn take_back(&mut self, mut frame: Frame) {
+        for mut archetype in frame.archetypes.drain(..) {
+            for mut column in archetype.columns.drain(..) {
+                if Arc::get_mut(&mut column.bytes).is_some() && self.buffers.len() < MOST_SPARE {
+                    self.buffers.push(column.bytes);
                 }
             }
+            self.columns.push(archetype.columns);
         }
+        if frame.archetypes.capacity() > 0 {
+            self.archetypes.push(frame.archetypes);
+        }
+    }
+
+    /// A buffer of `len` bytes to overwrite: a used one of the nearest size
+    /// when there is one (its old bytes stay, so nothing is cleared twice).
+    /// When all are too small the largest makes way for a bigger one, so a
+    /// growing world does not leave a trail of buffers nobody can use.
+    fn buffer(&mut self, len: usize) -> Arc<Vec<u8>> {
+        let sizes = self.buffers.iter().map(|b| b.capacity()).enumerate();
+        let fits = sizes.clone().filter(|&(_, size)| size >= len);
+        let mut buffer = if let Some((i, _)) = fits.min_by_key(|&(_, size)| size) {
+            self.buffers.swap_remove(i)
+        } else {
+            if let Some((i, _)) = sizes.max_by_key(|&(_, size)| size) {
+                self.buffers.swap_remove(i);
+            }
+            // Some room, so that a slowly growing world does not come here
+            // every tick.
+            Arc::new(Vec::with_capacity(len + len / 8))
+        };
+        Arc::get_mut(&mut buffer)
+            .expect("held by nobody else")
+            .resize(len, 0);
+        buffer
     }
 }
 
-fn capture(
-    sim: &Simulation,
-    base: Option<&Frame>,
-    spare: &mut Vec<Vec<u8>>,
-) -> (Frame, usize, usize) {
+fn capture(sim: &Simulation, base: Option<&Frame>, spare: &mut Spare) -> (Frame, usize, usize) {
     let (mut copied, mut shared) = (0, 0);
-    let mut archetypes = Vec::new();
+    let mut archetypes = spare.archetypes.pop().unwrap_or_default();
     let mut base_archetypes = base.map(|f| f.archetypes.iter().peekable());
     for (id, storage) in sim.world().archetypes() {
         if storage.is_empty() {
@@ -314,12 +379,12 @@ fn capture(
         });
         let rows = storage.entity_count();
         let old = old.filter(|a| a.rows == rows && a.columns.len() == storage.columns().len());
-        let mut columns = Vec::with_capacity(storage.columns().len());
+        let mut columns = spare.columns.pop().unwrap_or_default();
         for (index, column) in storage.columns().iter().enumerate() {
             let len = column.len() * column.stride();
             let kept = old
                 .map(|a| &a.columns[index])
-                .filter(|image| Arc::ptr_eq(&image.revision, column.revision()));
+                .filter(|image| image.revision == column.revision());
             if let Some(image) = kept {
                 debug_assert!(
                     same_bytes(column, &image.bytes),
@@ -329,17 +394,18 @@ fn capture(
                 shared += len;
                 columns.push(ColumnImage {
                     bytes: image.bytes.clone(),
-                    revision: image.revision.clone(),
+                    revision: image.revision,
                     saved: image.saved,
                 });
                 continue;
             }
-            let mut bytes = take_buffer(spare, len);
-            copy_column(column, &mut bytes, len >= PARALLEL_BYTES);
+            let mut bytes = spare.buffer(len);
+            let to = Arc::get_mut(&mut bytes).expect("held by nobody else");
+            copy_column(column, to, len >= PARALLEL_BYTES);
             copied += len;
             columns.push(ColumnImage {
-                bytes: Arc::new(bytes),
-                revision: column.revision().clone(),
+                bytes,
+                revision: column.revision(),
                 saved: raw_codec(column.plan().component_id)
                     .ok()
                     .map(|codec| codec.saved()),
@@ -347,7 +413,7 @@ fn capture(
         }
         archetypes.push(ArchetypeFrame {
             id,
-            layout: storage.plan().layout.clone(),
+            plan: storage.shared_plan().clone(),
             rows,
             columns,
         });
@@ -365,41 +431,17 @@ const PARALLEL_BYTES: usize = 1 << 20;
 
 /// Fill `bytes` with the rows of `column`.
 fn copy_column(column: &ComponentColumn, bytes: &mut [u8], parallel: bool) {
-    let stride = column.stride();
-    let mut pages = Vec::with_capacity(column.page_count());
-    let mut rest = bytes;
-    for page in 0..column.page_count() {
-        let rows = column.page_range(page);
-        let (run, after) = rest.split_at_mut(rows.len() * stride);
-        pages.push((rows, run));
-        rest = after;
-    }
-    let copy = |(rows, run): (std::ops::Range<usize>, &mut [u8])| {
-        let from = column.slice_read(rows).expect("a page of the column");
-        run.copy_from_slice(from);
+    // Every page but the last is full.
+    let page_bytes = (column.rows_per_page() * column.stride()).max(1);
+    let copy = |(page, run): (usize, &mut [u8])| {
+        let from = column.slice_read(column.page_range(page));
+        run.copy_from_slice(from.expect("a page of the column"));
     };
     if parallel {
-        pages.into_par_iter().for_each(copy);
+        bytes.par_chunks_mut(page_bytes).enumerate().for_each(copy);
     } else {
-        pages.into_iter().for_each(copy);
+        bytes.chunks_mut(page_bytes).enumerate().for_each(copy);
     }
-}
-
-/// A buffer of `len` bytes to overwrite: a used one of the nearest size
-/// when there is one (its old bytes stay, so nothing is cleared twice).
-fn take_buffer(spare: &mut Vec<Vec<u8>>, len: usize) -> Vec<u8> {
-    let best = spare
-        .iter()
-        .enumerate()
-        .filter(|(_, b)| b.capacity() >= len)
-        .min_by_key(|(_, b)| b.capacity())
-        .map(|(i, _)| i);
-    let mut buffer = match best {
-        Some(i) => spare.swap_remove(i),
-        None => Vec::with_capacity(len),
-    };
-    buffer.resize(len, 0);
-    buffer
 }
 
 fn same_bytes(column: &ComponentColumn, image: &[u8]) -> bool {
@@ -414,4 +456,20 @@ fn same_bytes(column: &ComponentColumn, image: &[u8]) -> bool {
         at += run.len();
     }
     at == image.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Spare;
+
+    #[test]
+    fn a_growing_world_leaves_no_trail_of_small_buffers() {
+        let mut spare = Spare::default();
+        for len in (100..10_000).step_by(50) {
+            let two = [spare.buffer(len), spare.buffer(len / 2)];
+            assert_eq!((two[0].len(), two[1].len()), (len, len / 2));
+            spare.buffers.extend(two);
+            assert!(spare.buffers.len() <= 3, "{} buffers", spare.buffers.len());
+        }
+    }
 }

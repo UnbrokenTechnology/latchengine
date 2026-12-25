@@ -12,9 +12,13 @@ mod common;
 use common::logic_game::*;
 use latch_core::ecs::{EntityBuilder, PageBudget};
 use latch_core::events::{Event, EventId};
-use latch_core::scheduler::{Key, Schedule, Simulation, System, ROLLBACK_TICKS};
+use latch_core::scheduler::{
+    EntityRecord, History, Key, Schedule, Simulation, System, TickInputs, ROLLBACK_TICKS,
+};
 use latch_core::Game;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::sync::Arc;
 
 const WALKERS: usize = 600;
 const TICKS: u64 = 150;
@@ -359,4 +363,34 @@ fn a_restore_by_hand_starts_a_new_window() {
     game.step().unwrap();
     game.inputs_at(30).unwrap();
     assert_eq!(game.pending_rerun(), Some(30));
+}
+
+/// The world is filled again in place: the border copies of the tick the
+/// game was in must not show up in the tick it went back to.
+#[test]
+fn border_copies_are_gone_after_going_back() {
+    let seen = Arc::new(AtomicUsize::new(0));
+    let count = seen.clone();
+    let look = System::new("look")
+        .reads::<Thrust>()
+        .looks_up::<Thrust>()
+        .run_world_with_copies(move |_, copies, _| {
+            count.store(copies.entity_count(), Relaxed);
+            Ok(())
+        });
+    let mut sim = Simulation::new(Schedule::build(vec![look]).unwrap(), 1);
+    sim.spawn(Key(1), EntityBuilder::new().with(Thrust { x: 1, y: 0 }))
+        .unwrap();
+    let mut history = History::new();
+    history.record(&sim);
+    let copy = EntityRecord {
+        key: Key(2),
+        components: sim.record(Key(1)).unwrap().components,
+    };
+    sim.set_ghosts(&[copy]).unwrap();
+    sim.tick(&TickInputs::new()).unwrap();
+    assert_eq!(seen.load(Relaxed), 1);
+    history.rewind(&mut sim, 0).unwrap();
+    sim.tick(&TickInputs::new()).unwrap();
+    assert_eq!(seen.load(Relaxed), 0);
 }

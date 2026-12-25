@@ -24,6 +24,7 @@ mod world;
 
 pub use archetype::{ArchetypeId, ArchetypeLayout};
 pub use builder::{ComponentBytes, EntityBlueprint, EntityBuilder, EntityBuilderError};
+pub(crate) use component::with_meta;
 pub use component::{
     __ComponentOnceCell, handle_of_name, meta_of, meta_of_name, register_component,
     register_component_with_id, register_external_component_with_fields,
@@ -42,7 +43,7 @@ pub use query::{
 pub use raw_field::{__field_size, RawField};
 pub use storage::{
     plan_archetype, ArchetypePlan, ArchetypeStorage, ColumnError, PageBudget, PagedSlices,
-    PagedSlicesMut, PlanError, StorageError, TileMut,
+    PagedSlicesMut, PlanError, Revision, StorageError, TileMut,
 };
 pub use system_descriptor::SystemDescriptor;
 pub use system_handle::SystemHandle;
