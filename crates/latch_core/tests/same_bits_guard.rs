@@ -31,6 +31,7 @@ const RESOLVERS: &[&str] = &[
     "latch_core/src/collision/order_free/light_body.rs",
     "latch_core/src/collision/order_free/link_groups.rs",
     "latch_core/src/collision/order_free/link_solve.rs",
+    "latch_core/src/collision/order_free/pair_pass.rs",
     "latch_core/src/collision/order_free/pair_push.rs",
     "latch_core/src/collision/order_free/relations.rs",
     "latch_core/src/collision/order_free/solver.rs",

@@ -48,6 +48,10 @@ pub(crate) struct Press {
 }
 
 impl Press {
+    /// What a tick could never leave behind: read by mistake, it shows.
+    #[cfg(test)]
+    pub const GARBAGE: Self = Self { normal: [9_999.0; 3], far: 123_456_789.0, push: [-55_555; 3], change: [77_777; 3] };
+
     pub fn pushes(&self) -> bool {
         self.far > 0.0
     }
@@ -84,6 +88,19 @@ pub(super) struct Contacts {
     planes: Vec<Plane>,
     walls: Vec<Plane>,
     pushing: Vec<Option<usize>>,
+    search: Search,
+}
+
+/// What `balance` knows of each plane while it looks; kept only to spare
+/// the allocations.
+#[derive(Default)]
+pub(crate) struct Search {
+    /// How much is missing where the search stands.
+    missing: Vec<f64>,
+    /// The same at the end of the step being tried.
+    missing_ahead: Vec<f64>,
+    /// How far the step goes along each plane's normal.
+    toward: Vec<f64>,
 }
 
 impl Light<'_> {
@@ -95,7 +112,7 @@ impl Light<'_> {
         heavier.sort_unstable_by_key(|h| h.body.key);
         let free = units(self.free);
         let mut x = units(self.state.off);
-        let Contacts { planes, walls, pushing } = contacts;
+        let Contacts { planes, walls, pushing, search } = contacts;
         planes.clear();
         walls.clear();
         self.walls(walls);
@@ -118,7 +135,7 @@ impl Light<'_> {
             if round > 0 && planes.len() == known {
                 break;
             }
-            x = balance(free, x, planes);
+            x = balance(free, x, planes, search);
         }
         for (h, at) in heavier.iter().zip(pushing.iter().copied()) {
             let (normal, far) = match at {
@@ -161,7 +178,8 @@ impl Light<'_> {
         // The push it has already taken is open to change too.
         let bound_now = bound + f64::from(old.far) * n;
         let height = pair.resting_height(motion, normal, model);
-        let (true_ratio, resting) = (ratio(0.0), ratio(height));
+        let true_ratio = ratio(0.0);
+        let resting = if height == 0.0 { true_ratio } else { ratio(height) };
         if height < 0.0 {
             // This body is the ground the other rests on and takes nothing
             // from it, except where it moves towards the other: ground that
@@ -235,14 +253,16 @@ pub(crate) fn along(n: [f32; 3], x: [f64; 3]) -> f64 {
 /// Where all pushes balance: the `x` that minimizes
 /// `|x - free|² + Σ stiff · missing²`. `guess`: where to begin looking. The
 /// planes must come in an order that does not depend on storage.
-pub(crate) fn balance(free: [f64; 3], guess: [f64; 3], planes: &[Plane]) -> [f64; 3] {
+pub(crate) fn balance(free: [f64; 3], guess: [f64; 3], planes: &[Plane], search: &mut Search) -> [f64; 3] {
+    let Search { missing, missing_ahead, toward } = search;
     let mut x = guess;
+    missing.clear();
+    missing.extend(planes.iter().map(|p| p.missing(x)));
     for _ in 0..ROUNDS {
         // Gradient and (symmetric) matrix of second derivatives, halved.
         let mut g = [x[0] - free[0], x[1] - free[1], x[2] - free[2]];
         let mut h = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0];
-        for p in planes {
-            let missing = p.missing(x);
+        for (p, &missing) in planes.iter().zip(missing.iter()) {
             if missing > 0.0 {
                 let n = p.normal.map(f64::from);
                 for k in 0..3 {
@@ -259,10 +279,17 @@ pub(crate) fn balance(free: [f64; 3], guess: [f64; 3], planes: &[Plane]) -> [f64
         if length_sq < 1e-10 {
             break;
         }
-        let t = best_step(free, x, step, planes);
+        let t = best_step(free, x, step, planes, missing, missing_ahead, toward);
         x = [0, 1, 2].map(|k| x[k] + t * step[k]);
         if t == 0.0 {
             break;
+        }
+        if t == 1.0 {
+            // The whole step was tried first: what is missing there is known.
+            std::mem::swap(missing, missing_ahead);
+        } else {
+            missing.clear();
+            missing.extend(planes.iter().map(|p| p.missing(x)));
         }
     }
     x
@@ -270,17 +297,34 @@ pub(crate) fn balance(free: [f64; 3], guess: [f64; 3], planes: &[Plane]) -> [f64
 
 /// The `t` in `0..=1` for which `x + t·step` is best. The slope along the
 /// step grows with `t`, so halving finds about where it changes sign; the next
-/// round does the rest.
-fn best_step(free: [f64; 3], x: [f64; 3], step: [f64; 3], planes: &[Plane]) -> f64 {
-    let slope = |t: f64| {
-        let at = [0, 1, 2].map(|k| x[k] + t * step[k]);
-        let mut sum = (0..3).map(|k| (at[k] - free[k]) * step[k]).sum::<f64>();
-        for p in planes {
-            sum -= p.stiff * p.missing(at) * along(p.normal, step);
-        }
-        sum
+/// round does the rest. `missing`: what is missing at `x`, by plane;
+/// `missing_ahead` is left with the same at `x + step`.
+fn best_step(
+    free: [f64; 3],
+    x: [f64; 3],
+    step: [f64; 3],
+    planes: &[Plane],
+    missing: &[f64],
+    missing_ahead: &mut Vec<f64>,
+    toward: &mut Vec<f64>,
+) -> f64 {
+    toward.clear();
+    toward.extend(planes.iter().map(|p| along(p.normal, step)));
+    let part_way = |t: f64| [0, 1, 2].map(|k| x[k] + t * step[k]);
+    let begin = |at: [f64; 3]| (0..3).map(|k| (at[k] - free[k]) * step[k]).sum::<f64>();
+    // The slope at `at`, where each plane misses what `missing` gives.
+    let slope = |at: [f64; 3], missing: &[f64]| {
+        let pushes = planes.iter().zip(missing).zip(toward.iter());
+        pushes.fold(begin(at), |sum, ((p, missing), toward)| sum - p.stiff * missing * toward)
     };
-    if slope(1.0) <= -1e-9 * slope(0.0) {
+    let slope_at = |t: f64| {
+        let at = part_way(t);
+        planes.iter().zip(toward.iter()).fold(begin(at), |sum, (p, toward)| sum - p.stiff * p.missing(at) * toward)
+    };
+    let ahead = part_way(1.0);
+    missing_ahead.clear();
+    missing_ahead.extend(planes.iter().map(|p| p.missing(ahead)));
+    if slope(ahead, missing_ahead) <= -1e-9 * slope(x, missing) {
         return 1.0;
     }
     let (mut lo, mut hi) = (0.0, 1.0);
@@ -289,7 +333,7 @@ fn best_step(free: [f64; 3], x: [f64; 3], step: [f64; 3], planes: &[Plane]) -> f
             break;
         }
         let mid = 0.5 * (lo + hi);
-        if slope(mid) > 0.0 { hi = mid } else { lo = mid }
+        if slope_at(mid) > 0.0 { hi = mid } else { lo = mid }
     }
     lo
 }
@@ -314,6 +358,66 @@ fn solve_symmetric(h: [f64; 6], g: [f64; 3]) -> [f64; 3] {
 mod tests {
     use super::*;
 
+    /// `balance` when nothing is kept from one step to the next.
+    fn balance_plainly(free: [f64; 3], guess: [f64; 3], planes: &[Plane]) -> [f64; 3] {
+        let mut x = guess;
+        for _ in 0..ROUNDS {
+            // Gradient and (symmetric) matrix of second derivatives, halved.
+            let mut g = [x[0] - free[0], x[1] - free[1], x[2] - free[2]];
+            let mut h = [1.0, 1.0, 1.0, 0.0, 0.0, 0.0];
+            for p in planes {
+                let missing = p.missing(x);
+                if missing > 0.0 {
+                    let n = p.normal.map(f64::from);
+                    for k in 0..3 {
+                        g[k] -= p.stiff * missing * n[k];
+                        h[k] += p.stiff * n[k] * n[k];
+                    }
+                    h[3] += p.stiff * n[0] * n[1];
+                    h[4] += p.stiff * n[1] * n[2];
+                    h[5] += p.stiff * n[2] * n[0];
+                }
+            }
+            let step = solve_symmetric(h, g).map(|v| -v);
+            let length_sq = step[0] * step[0] + step[1] * step[1] + step[2] * step[2];
+            if length_sq < 1e-10 {
+                break;
+            }
+            let t = best_step_plainly(free, x, step, planes);
+            x = [0, 1, 2].map(|k| x[k] + t * step[k]);
+            if t == 0.0 {
+                break;
+            }
+        }
+        x
+    }
+
+    /// The `t` in `0..=1` for which `x + t·step` is best. The slope along the
+    /// step grows with `t`, so halving finds about where it changes sign; the next
+    /// round does the rest.
+    fn best_step_plainly(free: [f64; 3], x: [f64; 3], step: [f64; 3], planes: &[Plane]) -> f64 {
+        let slope = |t: f64| {
+            let at = [0, 1, 2].map(|k| x[k] + t * step[k]);
+            let mut sum = (0..3).map(|k| (at[k] - free[k]) * step[k]).sum::<f64>();
+            for p in planes {
+                sum -= p.stiff * p.missing(at) * along(p.normal, step);
+            }
+            sum
+        };
+        if slope(1.0) <= -1e-9 * slope(0.0) {
+            return 1.0;
+        }
+        let (mut lo, mut hi) = (0.0, 1.0);
+        for halved in 0..60 {
+            if halved >= 8 && lo > 0.0 {
+                break;
+            }
+            let mid = 0.5 * (lo + hi);
+            if slope(mid) > 0.0 { hi = mid } else { lo = mid }
+        }
+        lo
+    }
+
     fn plane(normal: [f32; 3], bound: f64, stiff: f64) -> Plane {
         Plane { normal, bound, stiff }
     }
@@ -321,16 +425,16 @@ mod tests {
     #[test]
     fn what_asks_for_nothing_does_not_push() {
         let planes = [plane([1.0, 0.0, 0.0], -5.0, 1_000.0), plane([0.0, 1.0, 0.0], 1.0, RIGID)];
-        assert_eq!(balance([3.0, 2.0, 1.0], [0.0; 3], &planes), [3.0, 2.0, 1.0]);
+        assert_eq!(balance([3.0, 2.0, 1.0], [0.0; 3], &planes, &mut Search::default()), [3.0, 2.0, 1.0]);
     }
 
     /// Between two equally stiff ones it ends in the middle, and it moves
     /// aside if they press at an angle.
     #[test]
     fn pushes_balance() {
-        let x = balance([0.0; 3], [0.0; 3], &[plane([1.0, 0.0, 0.0], 300.0, 1_000.0), plane([-1.0, 0.0, 0.0], 0.0, 1_000.0)]);
+        let x = balance([0.0; 3], [0.0; 3], &[plane([1.0, 0.0, 0.0], 300.0, 1_000.0), plane([-1.0, 0.0, 0.0], 0.0, 1_000.0)], &mut Search::default());
         assert!((x[0] - 150.0).abs() < 0.1, "{x:?}");
-        let x = balance([0.0; 3], [0.0; 3], &[plane([0.6, 0.8, 0.0], 80.0, RIGID), plane([-0.6, 0.8, 0.0], 80.0, RIGID)]);
+        let x = balance([0.0; 3], [0.0; 3], &[plane([0.6, 0.8, 0.0], 80.0, RIGID), plane([-0.6, 0.8, 0.0], 80.0, RIGID)], &mut Search::default());
         assert!(x[0].abs() < 0.01 && (x[1] - 100.0).abs() < 0.01, "{x:?}");
     }
 
@@ -357,8 +461,9 @@ mod tests {
                 let moved: f64 = (0..3).map(|k| (x[k] - free[k]).powi(2)).sum();
                 moved + planes.iter().map(|p| p.stiff * p.missing(x).powi(2)).sum::<f64>()
             };
-            let x = balance(free, [0.0; 3], &planes);
-            let again = balance(free, free, &planes);
+            let x = balance(free, [0.0; 3], &planes, &mut Search::default());
+            assert_eq!(x, balance_plainly(free, [0.0; 3], &planes), "case {case}");
+            let again = balance(free, free, &planes, &mut Search::default());
             assert!((0..3).all(|k| (x[k] - again[k]).abs() < 0.01), "case {case}: {x:?} or {again:?}, by where the search began");
             for a in 0..3 {
                 for by in [-0.5, 0.5] {

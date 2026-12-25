@@ -62,6 +62,12 @@ impl Relations {
         self.starts[i] as usize
     }
 
+    /// The other body of an entry.
+    #[inline]
+    pub fn other(&self, entry: usize) -> u32 {
+        self.others[entry]
+    }
+
     /// Index of the entry for the same pair in the other body's list.
     #[inline]
     pub fn mirror(&self, entry: usize) -> usize {

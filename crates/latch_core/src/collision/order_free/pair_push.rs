@@ -1,10 +1,31 @@
 //! What one relation does to one of its two bodies in one pass.
+//!
+//! The passes visit each pair once for both bodies (`pair_pass`). The
+//! one-sided arithmetic here is what a light body works with
+//! (`light_body`), and, in tests, what the one visit is compared with.
 
+use super::body::Body;
 use super::fixed::{to_fixed, Fixed3};
 use crate::collision::fallback_normal::fallback_normal;
 use crate::collision::sphere_kernel::ContactModel;
+#[cfg(test)]
 use crate::collision::sweep_toi::first_touch;
-use crate::collision::vec3::{add, dot, scale, sub};
+use crate::collision::vec3::{dot, scale};
+#[cfg(test)]
+use crate::collision::vec3::{add, sub};
+
+/// How many relations are assumed to push a body in the first pass, when
+/// none has been counted yet, if its neighbors are as big as itself. 2 is
+/// exact for a queue and settles piles.
+const FIRST_GUESS: f32 = 2.0;
+
+/// Relations assumed to push `body` in the first pass, seen from its
+/// relation with `other`.
+pub(super) fn first_pushes(body: &Body, other: &Body) -> f32 {
+    // How many neighbors of the other's size fit around this body.
+    let around = (body.diameter as f32 + other.diameter as f32) / (2.0 * other.diameter as f32);
+    (FIRST_GUESS * around * around).max(FIRST_GUESS)
+}
 
 /// One of two related bodies as the previous pass left it.
 #[derive(Clone, Copy, Debug)]
@@ -20,6 +41,8 @@ pub(crate) struct Side {
     /// something that does not give way.
     pub stopped: bool,
     /// Relations pushing the body's end and its momentum.
+    /// (The first is read only by the one-sided arithmetic of the tests.)
+    #[cfg_attr(not(test), allow(dead_code))]
     pub end_pushes: f32,
     pub off_pushes: f32,
 }
@@ -34,8 +57,12 @@ pub(crate) struct PairState {
     /// This body's (shifted) start minus the other's.
     pub start: [f32; 3],
     /// How this body's place moves over the tick, minus the other's.
+    /// (Read only by the one-sided arithmetic of the tests.)
+    #[cfg_attr(not(test), allow(dead_code))]
     pub end: [f32; 3],
     /// This body's momentum, as a displacement, minus the other's.
+    /// (Read only by the one-sided arithmetic of the tests.)
+    #[cfg_attr(not(test), allow(dead_code))]
     pub off: [f32; 3],
 }
 
@@ -48,6 +75,7 @@ pub(crate) struct Wish {
     pub far: f32,
 }
 
+#[cfg(test)]
 /// What a relation asks of this body's place.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PlaceWishes {
@@ -63,6 +91,7 @@ pub(crate) struct PlaceWishes {
     pub touches: bool,
 }
 
+#[cfg(test)]
 /// The relation's push on this body's momentum, as a displacement. The other
 /// body, computing the same relation from its side, gets the complementary
 /// share, so the two changes of momentum are equal and opposite (except
@@ -80,6 +109,37 @@ pub(crate) struct MomentumPush {
 /// share. So each is divided by how many point its way, itself included.
 /// For a grain in the hollow of three others that is exact.
 pub(crate) fn together(wishes: &[Wish]) -> Fixed3 {
+    // For each wish, how many point its way. Two wishes point each other's
+    // way by the same amount, so it is worked out once for both. Added up as
+    // integers: the order must not matter.
+    let mut few = [0i64; 16];
+    let mut many = Vec::new();
+    let same_way: &mut [i64] = if wishes.len() <= few.len() {
+        &mut few[..wishes.len()]
+    } else {
+        many.resize(wishes.len(), 0);
+        &mut many
+    };
+    let agree = |a: &Wish, b: &Wish| (dot(a.normal, b.normal).max(0.0) * 65_536.0).round() as i64;
+    for (i, wish) in wishes.iter().enumerate() {
+        same_way[i] += agree(wish, wish);
+        for (j, other) in wishes[..i].iter().enumerate() {
+            let both = agree(wish, other);
+            same_way[i] += both;
+            same_way[j] += both;
+        }
+    }
+    let mut sum = Fixed3::default();
+    for (wish, &same_way) in wishes.iter().zip(same_way.iter()) {
+        let by = to_fixed(scale(wish.normal, wish.far / (same_way as f32 / 65_536.0).max(1.0)));
+        sum = [sum[0] + by[0], sum[1] + by[1], sum[2] + by[2]];
+    }
+    sum
+}
+
+/// [`together`] the plain way: every wish against every other.
+#[cfg(test)]
+fn together_plainly(wishes: &[Wish]) -> Fixed3 {
     let mut sum = Fixed3::default();
     for wish in wishes {
         // Added up as integers: the order must not matter.
@@ -98,8 +158,9 @@ const MOST_UNEQUAL: f32 = 2.0;
 
 /// Fraction of a swept contact's missing distance corrected in one pass.
 /// Lowering this also weakens the correction during impacts.
-const END_STEP: f32 = 0.6;
+pub(super) const END_STEP: f32 = 0.6;
 
+#[cfg(test)]
 /// How two bodies touch that move by a given motion.
 struct Touch {
     time: f32,
@@ -112,6 +173,7 @@ struct Touch {
     split: f32,
 }
 
+#[cfg(test)]
 impl PairState {
     /// Where the two bodies end up, and what momentum they keep
     /// (`momentum`), are solved side by side from the same relation. In calm
@@ -185,7 +247,9 @@ impl PairState {
         let error = self.target() - dot(add(self.start, motion), normal);
         Some(Touch { time, normal, error, mine, split })
     }
+}
 
+impl PairState {
     /// A pair overlapping at the start may not get closer; removing that
     /// overlap is the job of `PlaceWishes::start`.
     #[inline]
@@ -206,6 +270,7 @@ impl PairState {
     /// The two meet during the tick with a closing normal speed above
     /// `speed`. In particular, an overlapping pair can touch at time zero
     /// while sliding past or separating from each other.
+    #[cfg(test)]
     #[inline]
     pub fn strikes(&self, speed: f32) -> bool {
         let speed = speed.abs();
@@ -242,6 +307,7 @@ impl PairState {
     }
 }
 
+#[cfg(test)]
 impl Touch {
     /// What friction takes from a displacement `motion` along the contact.
     #[inline]
@@ -253,14 +319,14 @@ impl Touch {
 
 /// `mass`, but at most `MOST_UNEQUAL` times the other.
 #[inline]
-fn capped(mass: f32, other: f32) -> f32 {
+pub(super) fn capped(mass: f32, other: f32) -> f32 {
     mass.min(other * MOST_UNEQUAL)
 }
 
 /// How much this body is above the other along the normal `n`: 1 from 60°
 /// above the horizontal, -1 from 60° below.
 #[inline]
-fn height(model: &ContactModel, n: [f32; 3]) -> f32 {
+pub(super) fn height(model: &ContactModel, n: [f32; 3]) -> f32 {
     (2.0 * dot(n, model.up)).clamp(-1.0, 1.0)
 }
 
@@ -389,5 +455,29 @@ mod tests {
         let lifted = together(&hollow);
         assert!((lifted[1] - 25_600).abs() < 30 && lifted[0].abs() < 30 && lifted[2].abs() < 30, "{lifted:?}");
         assert_eq!(lifted, together(&[hollow[2], hollow[0], hollow[1]]));
+    }
+
+    /// `together` gives the bits of the plain sum: few and many wishes,
+    /// some the same.
+    #[test]
+    fn one_sum_per_pair_of_wishes() {
+        let mut h = 5u64;
+        let mut next = |span: f32| {
+            h = h.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            ((h >> 40) as f32 / 16_777_216.0 - 0.5) * span
+        };
+        for case in 0..4_000 {
+            let count = [0, 1, 1, 2, 3, 5, 8, 16, 17, 40][case % 10];
+            let mut wishes: Vec<Wish> = (0..count)
+                .map(|_| {
+                    let v = [next(2.0), next(2.0), next(2.0)];
+                    Wish { normal: scale(v, 1.0 / dot(v, v).sqrt().max(1e-3)), far: next(4_000.0) + 1_000.0 }
+                })
+                .collect();
+            if case % 4 == 1 && count > 1 {
+                wishes[0] = wishes[count - 1];
+            }
+            assert_eq!(together(&wishes), together_plainly(&wishes), "case {case}");
+        }
     }
 }
