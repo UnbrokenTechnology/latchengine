@@ -112,7 +112,7 @@ enum Visits {
 fn solve_by<'m>(scene: Scene, passes: usize, impact_reach: usize, visits: Visits, memory: &'m mut SolveMemory) -> Solved<'m> {
     let Scene { bodies, links, params, .. } = scene;
     let model = contact_model(params);
-    let SolveMemory { states: [before, after], impact, pass: PassMemory { pairs, found, presses } } = memory;
+    let SolveMemory { states: [before, after], impact, links: link_work, pass: PassMemory { pairs, found, presses } } = memory;
     // `after` is not set: every pass writes all of it before it is read.
     let (mut before, mut after) = (unset(before, bodies.len()), unset(after, bodies.len()));
     let start = |b: &Body| PassState { end: from_units(b.disp), off: b.off, ..PassState::default() };
@@ -189,7 +189,7 @@ fn solve_by<'m>(scene: Scene, passes: usize, impact_reach: usize, visits: Visits
         // Links come last, so contacts never leave a chain stretched. A
         // group is solved as if it were one body: its members' neighbours
         // were read before this pass, so nothing travels farther.
-        for (i, pull) in links.pulls(bodies, after) {
+        for (i, pull) in links.pulls(bodies, after, link_work) {
             let state = &mut after[i as usize];
             let moved = PassState {
                 shift: add(state.shift, pull.start),

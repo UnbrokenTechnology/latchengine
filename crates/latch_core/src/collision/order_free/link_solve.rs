@@ -7,6 +7,7 @@
 //! given by the links' keys: the same bits on every server.
 
 use super::link_groups::Joined;
+use super::memory::filled;
 
 pub(crate) type Vec3 = [f64; 3];
 
@@ -17,6 +18,7 @@ const NOTHING_LEFT: f64 = 1e-9;
 
 /// Which links of a group share a body: the shape of the equations, fixed
 /// for a tick.
+#[derive(Default)]
 pub(crate) struct LinkMatrix {
     /// Row `l` holds the columns `first[l]..=l`, starting at `row_start[l]`.
     first: Vec<usize>,
@@ -25,43 +27,81 @@ pub(crate) struct LinkMatrix {
     shared: Vec<(usize, usize, usize, f64)>,
 }
 
+/// What finding the shape works in: for every member the links at it, in
+/// the order they were added, as a list through `nodes`.
+#[derive(Default)]
+pub(crate) struct ShapeWork {
+    /// (first, last) node of every member, `NONE` if it has none.
+    at: Vec<(u32, u32)>,
+    /// (link, sign, next node).
+    nodes: Vec<(usize, f64, u32)>,
+}
+
+const NONE: u32 = u32::MAX;
+
+/// What solving the equations works in.
+#[derive(Default)]
+pub(crate) struct MatrixWork {
+    entries: Vec<f64>,
+    used: Vec<bool>,
+    /// How hard every link pulls: the answer of `LinkMatrix::pulls`.
+    pub pull: Vec<f64>,
+}
+
 impl LinkMatrix {
-    pub fn new(links: &[Joined], movable: &[bool]) -> Self {
-        let mut at: Vec<Vec<(usize, f64)>> = vec![Vec::new(); movable.len()];
-        let mut first: Vec<usize> = (0..links.len()).collect();
-        let mut shared = Vec::new();
+    /// Become the shape of these links.
+    pub fn set(&mut self, links: &[Joined], movable: &[bool], work: &mut ShapeWork) {
+        let ShapeWork { at, nodes } = work;
+        filled(at, movable.len(), (NONE, NONE));
+        nodes.clear();
+        let Self { first, row_start, shared } = self;
+        first.clear();
+        first.extend(0..links.len());
+        shared.clear();
         for (l, link) in links.iter().enumerate() {
             for (member, sign) in [(link.a, 1.0), (link.b, -1.0)] {
                 if !movable[member] {
                     continue;
                 }
-                at[member].push((l, sign));
-                for &(m, other) in &at[member] {
+                let node = nodes.len() as u32;
+                nodes.push((l, sign, NONE));
+                match &mut at[member] {
+                    list @ (NONE, _) => *list = (node, node),
+                    (_, last) => {
+                        nodes[*last as usize].2 = node;
+                        *last = node;
+                    }
+                }
+                let mut next = at[member].0;
+                while next != NONE {
+                    let (m, other, after) = nodes[next as usize];
                     first[l] = first[l].min(m);
                     shared.push((l, m, member, sign * other));
+                    next = after;
                 }
             }
         }
-        let mut row_start = vec![0];
+        row_start.clear();
+        row_start.push(0);
         for (l, f) in first.iter().enumerate() {
             row_start.push(row_start[l] + l - f + 1);
         }
-        Self { first, row_start, shared }
     }
 
     /// How hard every link must pull (in mass times units) to bring its ends
     /// together by its `errors` along its `normals` (from `b` to `a`), if
-    /// the members move as easily as `weight` says.
-    pub fn pulls(&self, normals: &[Vec3], errors: &[f64], weight: &[f64]) -> Vec<f64> {
+    /// the members move as easily as `weight` says. Leaves it in `work.pull`.
+    pub fn pulls(&self, normals: &[Vec3], errors: &[f64], weight: &[f64], work: &mut MatrixWork) {
         let n = errors.len();
         let at = |row: usize, col: usize| self.row_start[row] + col - self.first[row];
-        let mut a = vec![0.0f64; self.row_start[n]];
+        let MatrixWork { entries, used, pull } = work;
+        let a = filled(entries, self.row_start[n], 0.0);
         for &(l, m, member, sign) in &self.shared {
             let (p, q) = (normals[l], normals[m]);
             a[at(l, m)] += sign * weight[member] * (p[0] * q[0] + p[1] * q[1] + p[2] * q[2]);
         }
         // Factor into L·D·Lᵀ in place: D on the diagonal, L left of it.
-        let mut used = vec![true; n];
+        let used = filled(used, n, true);
         for row in 0..n {
             let own = a[at(row, row)];
             for col in self.first[row]..row {
@@ -81,7 +121,8 @@ impl LinkMatrix {
             used[row] = left > own * NOTHING_LEFT;
             a[at(row, row)] = left;
         }
-        let mut pull = errors.to_vec();
+        pull.clear();
+        pull.extend_from_slice(errors);
         for row in 0..n {
             for col in self.first[row]..row {
                 pull[row] -= a[at(row, col)] * pull[col];
@@ -95,22 +136,20 @@ impl LinkMatrix {
                 pull[col] -= a[at(row, col)] * pull[row];
             }
         }
-        pull
     }
 
     /// How far each member moves so that every link's ends come together by
     /// its `errors` along its `normals` (from `b` to `a`). `weight`: how
-    /// easily each member moves.
-    pub fn solve(&self, links: &[Joined], normals: &[Vec3], errors: &[f64], weight: &[f64]) -> Vec<Vec3> {
-        let pulls = self.pulls(normals, errors, weight);
-        let mut moved = vec![[0.0; 3]; weight.len()];
-        for ((link, normal), pull) in links.iter().zip(normals).zip(pulls) {
+    /// easily each member moves. Leaves it in `moved`.
+    pub fn solve(&self, links: &[Joined], normals: &[Vec3], errors: &[f64], weight: &[f64], work: &mut MatrixWork, moved: &mut Vec<Vec3>) {
+        self.pulls(normals, errors, weight, work);
+        let moved = filled(moved, weight.len(), [0.0; 3]);
+        for ((link, normal), pull) in links.iter().zip(normals).zip(&work.pull) {
             for (member, sign) in [(link.a, -1.0), (link.b, 1.0)] {
                 for k in 0..3 {
                     moved[member][k] += sign * pull * weight[member] * normal[k];
                 }
             }
         }
-        moved
     }
 }

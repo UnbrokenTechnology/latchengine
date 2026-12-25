@@ -131,3 +131,29 @@ fn a_chain_on_the_floor_sleeps_and_wakes_as_a_whole() {
     }
     assert_eq!(asleep(&sim), 21, "asleep again");
 }
+
+/// An immovable sphere passes nothing on: two chains that hang from the same
+/// one swing as each does without the other.
+#[test]
+fn chains_that_share_a_support_do_not_feel_each_other() {
+    let swing = |sides: &[i32]| {
+        let mut scene = MixedScene::of(vec![Ball::new(0, [0, 40 * DIAMETER, 0], DIAMETER, SphereBody::IMMOVABLE)]);
+        for &side in sides {
+            let first = if side < 0 { 1 } else { 11 };
+            for k in 0..5u64 {
+                let pos = [side * (k as i32 + 1) * DIAMETER, 40 * DIAMETER, 0];
+                scene.balls.push(Ball::new(first + k, pos, DIAMETER, 1 + 3 * k as u32));
+                scene.link(Key(if k == 0 { 0 } else { first + k - 1 }), Key(first + k), DIAMETER);
+            }
+        }
+        let mut run = MixedRun::new(scene, params(100 * DIAMETER), order_free(10));
+        // Before the two meet below the support.
+        run.ticks(10);
+        run.states()
+    };
+    let (left, right, both) = (swing(&[-1]), swing(&[1]), swing(&[-1, 1]));
+    assert!(left[&Key(5)].0.y < 40 * DIAMETER - 500, "the chain does not swing");
+    for (key, state) in both {
+        assert_eq!(Some(&state), left.get(&key).or(right.get(&key)), "sphere {key:?}");
+    }
+}

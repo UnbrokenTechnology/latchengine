@@ -10,6 +10,7 @@ use common::sand_scene::{lcg, params, Pos, Sand, Vel, DIAMETER};
 use latch_core::collision::{DistanceLink, RegionResolver, ResolverConfig, SphereBody, SphereParams};
 use latch_core::ecs::{EntityBuilder, World};
 use latch_core::scheduler::{History, Key, Schedule, Simulation, System, TickInputs};
+use latch_core::spawn as spawn_in;
 
 /// A heap of `count` spheres thrown at the floor of its box, of unequal
 /// masses or all alike, some of them in chains of four.
@@ -145,6 +146,42 @@ fn ticks_run_again_after_a_tick_of_another_size_give_the_same_bits() {
             change(&mut sim, tick);
             sim.tick(&TickInputs::new()).unwrap();
             assert_eq!(hashes[tick as usize].0, sim.state_hash(), "back to {back_to}, tick {tick}");
+        }
+    }
+}
+
+/// Three chains lie on the floor, far apart. `asleep`: which of them sleep;
+/// the others slide sideways, bending. A loose sphere leans on each: it feels
+/// where the solver has the chain, even one that sleeps on.
+fn chains(asleep: [bool; 3]) -> World {
+    let mut world = World::new();
+    for (chain, asleep) in (0..3u64).zip(asleep) {
+        for k in 0..4u64 {
+            let key = chain * 10 + k;
+            let pos = Pos::at([k as i32 * DIAMETER, DIAMETER / 2, chain as i32 * 8 * DIAMETER]);
+            let vel = if asleep { Vel { rest: model().sleep.ticks, ..Vel::ZERO } } else { Vel { z: 200 * k as i16, ..Vel::ZERO } };
+            spawn_in!(world, Key(key), pos, vel, SphereBody { diameter: DIAMETER, mass: 1 + k as u32 });
+            if k > 0 {
+                spawn_in!(world, Key(1_000 + key), DistanceLink::new(Key(key - 1), Key(key), DIAMETER as u32));
+            }
+        }
+        let beside = Pos::at([2 * DIAMETER, DIAMETER / 2, (chain as i32 * 8 + 1) * DIAMETER]);
+        spawn_in!(world, Key(100 + chain), beside, Vel { z: -20, ..Vel::ZERO }, SphereBody { diameter: DIAMETER, mass: 1 });
+    }
+    world
+}
+
+/// A sleeping chain works where a moving one worked the tick before.
+#[test]
+fn a_sleeping_chain_takes_nothing_from_a_moving_one() {
+    let mut resolver = RegionResolver::new(params(40 * DIAMETER), order_free(10));
+    for asleep in [[true, false, false], [false, true, false], [true, true, false], [true; 3]] {
+        tick_like_new(&mut chains([false; 3]), None, &mut resolver, "all move");
+        let mut world = chains(asleep);
+        let before = states_by_key(&world);
+        tick_like_new(&mut world, None, &mut resolver, &format!("asleep: {asleep:?}"));
+        for (key, state) in states_by_key(&world).into_iter().filter(|(key, _)| key.0 % 10 > 0 && key.0 < 100) {
+            assert_eq!(state.0 == before[&key].0, asleep[key.0 as usize / 10], "sphere {key:?}, asleep: {asleep:?}");
         }
     }
 }
