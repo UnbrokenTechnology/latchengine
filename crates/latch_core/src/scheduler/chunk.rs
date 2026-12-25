@@ -1,6 +1,6 @@
 //! The view a row system gets: one tile of owned rows of one archetype.
 
-use super::command::Command;
+use super::command::Commands;
 use super::compiled_system::CompiledSystem;
 use super::key_index::KeyedWorld;
 use super::{AccessError, Key, RandomStream, Rolls, TickInfo};
@@ -8,7 +8,7 @@ use crate::ecs::query::{QueryView, QueryViews};
 use crate::ecs::{ArchetypeStorage, ColumnError, Component, ComponentId, EntityBuilder};
 use std::cell::Cell;
 use std::ptr::NonNull;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::{mem, slice};
 
 /// One tile of rows (at most one page) of one archetype, all owned by this
@@ -26,7 +26,7 @@ pub struct Chunk<'a> {
     pub(crate) owned: KeyedWorld<'a>,
     pub(crate) ghosts: KeyedWorld<'a>,
     pub(crate) views: &'a QueryViews,
-    pub(crate) commands: &'a Mutex<Vec<Command>>,
+    pub(crate) commands: &'a Mutex<Commands>,
     /// Bit `i` set: the write view of `system.writes[i]` was taken.
     pub(crate) taken: Cell<u64>,
 }
@@ -151,25 +151,21 @@ impl<'a> Chunk<'a> {
             row,
             len: self.len,
         })?;
-        self.push(Command::Despawn(key));
+        self.commands().despawns.push(key);
         Ok(())
     }
 
     /// Spawn an entity with `key` at the end of the tick; it first runs in
     /// the next tick. Use [`Key::derive`] for keys that do not depend on
     /// which server spawns.
-    /// Errors in `builder` (an unregistered component) are reported by
-    /// `Simulation::tick` when the spawn is applied.
     pub fn spawn(&self, key: Key, builder: EntityBuilder) -> Result<(), AccessError> {
-        self.push(Command::Spawn(key, builder.with(key)));
+        let builder = builder.with(key);
+        self.commands().spawns.push(key, builder.components());
         Ok(())
     }
 
-    fn push(&self, command: Command) {
-        self.commands
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(command);
+    fn commands(&self) -> MutexGuard<'_, Commands> {
+        self.commands.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn current<T: Component>(&self, id: ComponentId) -> Result<&'a [T], AccessError> {

@@ -1,7 +1,7 @@
 //! A system: declared access plus the code that runs.
 
 use super::{
-    command::Command, AccessError, Chunk, DeclaredStream, Key, RandomStream, Rolls, TickInfo,
+    command::Commands, AccessError, Chunk, DeclaredStream, Key, RandomStream, Rolls, TickInfo,
 };
 use crate::ecs::query::{QueryView, QueryViews, ViewId};
 use crate::ecs::{Component, ComponentId, World};
@@ -26,7 +26,7 @@ pub struct WorldOutput<'a> {
     pub(crate) queries: &'a [ViewId],
     pub(crate) views: &'a QueryViews,
     pub(crate) streams: &'a [DeclaredStream],
-    pub(crate) commands: &'a mut Vec<Command>,
+    pub(crate) commands: &'a mut Commands,
     pub(crate) events: &'a mut Vec<Occurred>,
 }
 impl<'a> WorldOutput<'a> {
@@ -39,7 +39,7 @@ impl<'a> WorldOutput<'a> {
             .push(Occurred::new(self.info.tick, entity, self.system, event));
     }
     pub fn despawn(&mut self, key: Key) {
-        self.commands.push(Command::Despawn(key));
+        self.commands.despawns.push(key);
     }
     /// As [`Chunk::rolls`].
     pub fn rolls<S: RandomStream>(&self) -> Result<Rolls, AccessError> {

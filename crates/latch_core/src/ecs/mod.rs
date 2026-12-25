@@ -22,8 +22,10 @@ mod system_registration_error;
 mod system_registry;
 mod world;
 
+pub(crate) use archetype::archetype_id;
 pub use archetype::{ArchetypeId, ArchetypeLayout};
-pub use builder::{ComponentBytes, EntityBlueprint, EntityBuilder, EntityBuilderError};
+pub(crate) use builder::Part;
+pub use builder::{EntityBuilder, EntityBuilderError};
 pub(crate) use component::with_meta;
 pub use component::{
     __ComponentOnceCell, handle_of_name, meta_of, meta_of_name, register_component,

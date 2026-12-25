@@ -1,7 +1,8 @@
 use crate::ecs::{
+    archetype_id,
     storage::{plan_archetype, ArchetypeStorage, PageBudget, PlanError, StorageError},
-    ArchetypeId, ArchetypeLayout, ComponentId, Entity, EntityBuilder, EntityBuilderError, EntityId,
-    EntityLoc, Generation, LayoutError, SystemDescriptor, SystemHandle, SystemRegistrationError,
+    ArchetypeId, ArchetypeLayout, ComponentId, Entity, EntityBuilder, EntityId, EntityLoc,
+    Generation, LayoutError, SystemDescriptor, SystemHandle, SystemRegistrationError,
     SystemRegistry,
 };
 use std::{
@@ -53,8 +54,6 @@ impl EntitySlot {
 
 #[derive(Debug, Error)]
 pub enum WorldError {
-    #[error(transparent)]
-    Builder(#[from] EntityBuilderError),
     #[error(transparent)]
     Plan(#[from] PlanError),
     #[error(transparent)]
@@ -119,29 +118,33 @@ impl World {
     }
 
     pub fn spawn(&mut self, builder: EntityBuilder) -> Result<Entity, WorldError> {
-        let blueprint = builder.build()?;
-        let archetype_id = blueprint.layout().id();
-        self.ensure_archetype_exists(blueprint.layout())?;
+        self.spawn_parts(builder.components())
+    }
 
+    /// Spawn an entity from its components' values, which were checked, in
+    /// ascending component order.
+    pub(crate) fn spawn_parts<'a>(
+        &mut self,
+        parts: impl Iterator<Item = (ComponentId, &'a [u8])> + Clone,
+    ) -> Result<Entity, WorldError> {
+        let components = parts.clone().map(|(component, _)| component);
+        debug_assert!(components.clone().is_sorted_by(|a, b| a < b));
+        let archetype_id = archetype_id(components.clone());
+        if !self.storages.contains_key(&archetype_id) {
+            self.ensure_archetype_exists(&ArchetypeLayout::new(components.collect()))?;
+        }
         let (entity, entity_id) = self.allocate_entity()?;
-
         let row = {
             let entry = self
                 .storages
                 .get_mut(&archetype_id)
                 .ok_or(WorldError::MissingArchetype { archetype_id })?;
             let row = entry.storage.alloc_row(entity_id)?;
-            for component in blueprint.components() {
-                entry.storage.write_component(
-                    component.component_id(),
-                    row,
-                    component.bytes(),
-                    None,
-                )?;
+            for (component, bytes) in parts {
+                entry.storage.write_component(component, row, bytes, None)?;
             }
             row
         };
-
         self.record_location(
             entity_id,
             SlotLocation {
@@ -169,38 +172,13 @@ impl World {
         }
         // Check every value before the world changes: a refused entity
         // leaves no archetype, slot or row behind.
-        crate::ecs::check_values(
-            layout
-                .components()
-                .iter()
-                .copied()
-                .zip(components.iter().copied()),
-        )?;
-        let archetype_id = layout.id();
-        self.ensure_archetype_exists(layout)?;
-        let (entity, entity_id) = self.allocate_entity()?;
-        let row = {
-            let entry = self
-                .storages
-                .get_mut(&archetype_id)
-                .ok_or(WorldError::MissingArchetype { archetype_id })?;
-            let row = entry.storage.alloc_row(entity_id)?;
-            for (&component_id, bytes) in layout.components().iter().zip(components) {
-                entry
-                    .storage
-                    .write_component(component_id, row, bytes, None)?;
-            }
-            row
-        };
-        self.record_location(
-            entity_id,
-            SlotLocation {
-                archetype: archetype_id,
-                row,
-            },
-        )?;
-        self.live_count += 1;
-        Ok(entity)
+        let parts = layout
+            .components()
+            .iter()
+            .copied()
+            .zip(components.iter().copied());
+        crate::ecs::check_values(parts.clone())?;
+        self.spawn_parts(parts)
     }
 
     /// Spawn `rows` entities of `layout` at once from whole columns: one
@@ -246,6 +224,10 @@ impl World {
         u32::try_from(index).map_err(|_| WorldError::EntityIndexOverflow { index })?;
         self.ensure_archetype_exists(layout)?;
         let archetype = layout.id();
+        self.slots
+            .reserve(rows.saturating_sub(self.free_list.len()));
+        let more = self.slots.capacity() - self.free_list.len();
+        self.free_list.reserve(more);
         let Self {
             storages,
             slots,
@@ -389,6 +371,9 @@ impl World {
                 slot_mut(slots, id)?.leave();
                 free_list.push(id);
             }
+            // Fewer rows can move as many as leave, on another day.
+            moves.clear();
+            moves.reserve(gone.len());
             storage.free_bulk_swap_remove(gone, moves)?;
             gone.clear();
             for &(_, row) in moves.iter() {
@@ -543,6 +528,8 @@ impl World {
             let index = self.slots.len();
             let id = u32::try_from(index).map_err(|_| WorldError::EntityIndexOverflow { index })?;
             self.slots.push(EntitySlot::new());
+            // Room for the day every entity is gone.
+            self.free_list.reserve(self.slots.capacity());
             id
         };
 

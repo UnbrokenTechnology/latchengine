@@ -1,7 +1,7 @@
 //! A world of owned entities, border copies and a schedule: one server's
 //! share of the game, advanced one tick at a time.
 
-use super::command::Command;
+use super::command::Commands;
 use super::history::{ArchetypeFrame, Frame};
 use super::key_index::{KeyIndex, KeyedWorld};
 use super::snapshot::Snapshot;
@@ -20,7 +20,6 @@ use crate::ecs::{
 use crate::{game::Axis, Position, Velocity};
 use latch_env::memory::Memory;
 use rayon::prelude::*;
-use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 impl Axis {
@@ -82,14 +81,19 @@ pub struct Simulation {
     plane: Option<Axis>,
     seed: u64,
     tile_bytes: usize,
-    commands: Mutex<Vec<Command>>,
+    commands: Mutex<Commands>,
     pending: Mutex<Vec<crate::events::Occurred>>,
     events: Vec<crate::events::Occurred>,
     swaps: Vec<(ArchetypeId, ComponentId)>,
     // Memory for the next stage.
     copies: Vec<PageCopy>,
     items: Vec<WorkItem>,
+    moved: Moved,
 }
+
+/// Memory for `show`: who left a row, until they are in another one, and who
+/// is in which row now.
+type Moved = (Vec<(Key, Option<Entity>)>, Vec<(Key, ArchetypeId, usize)>);
 
 impl Simulation {
     pub fn new(schedule: Schedule, seed: u64) -> Self {
@@ -114,12 +118,13 @@ impl Simulation {
             seed,
             // A tile's working set: about one L1 data cache.
             tile_bytes: Memory::detect().l1.max(16 * 1024),
-            commands: Mutex::new(Vec::new()),
+            commands: Default::default(),
             pending: Default::default(),
             events: Vec::new(),
             swaps: Vec::new(),
             copies: Vec::new(),
             items: Vec::new(),
+            moved: Default::default(),
         }
     }
 
@@ -212,10 +217,20 @@ impl Simulation {
 
     /// Add an owned entity (between ticks).
     pub fn spawn(&mut self, key: Key, builder: EntityBuilder) -> Result<(), SimError> {
+        self.spawn_parts(key, builder.with(key).components())
+    }
+
+    /// As `spawn`, from the entity's components, its key among them, in
+    /// ascending order. Their values were checked.
+    pub(crate) fn spawn_parts<'a>(
+        &mut self,
+        key: Key,
+        parts: impl Iterator<Item = (ComponentId, &'a [u8])> + Clone,
+    ) -> Result<(), SimError> {
         if self.keys.contains_key(&key) {
             return Err(SimError::DuplicateKey { key });
         }
-        let entity = self.world.spawn(builder.with(key))?;
+        let entity = self.world.spawn_parts(parts)?;
         self.project_spawn(entity)?;
         self.keys.insert(key, entity);
         Ok(())
@@ -234,6 +249,11 @@ impl Simulation {
     pub fn tick(&mut self, inputs: &TickInputs) -> Result<(), SimError> {
         self.events.clear();
         self.pending.get_mut().unwrap().clear();
+        // Those of a tick that failed.
+        self.commands
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         self.apply_inputs(inputs)?;
         if let Some(axis) = self.plane {
             if !inputs.is_empty() {
@@ -257,7 +277,11 @@ impl Simulation {
         self.apply_commands()?;
         let mut events = std::mem::take(self.pending.get_mut().unwrap());
         crate::events::finish(&mut events, self);
-        *self.pending.get_mut().unwrap() = std::mem::replace(&mut self.events, events);
+        let mut next = std::mem::replace(&mut self.events, events);
+        // The two lists take turns: both get room for the most events.
+        next.clear();
+        next.reserve(self.events.capacity());
+        *self.pending.get_mut().unwrap() = next;
         self.tick += 1;
         Ok(())
     }
@@ -266,6 +290,11 @@ impl Simulation {
     /// Cleared on restore. Copy any needed values before the next tick.
     pub fn events(&self) -> &[crate::events::Occurred] {
         &self.events
+    }
+
+    /// So many events fit without asking for memory.
+    pub(super) fn events_room(&self) -> usize {
+        self.events.capacity()
     }
 
     /// Hash of every owned entity's state, independent of storage order;
@@ -351,8 +380,12 @@ impl Simulation {
         let before = |id| old.iter().find(|a| a.id == id);
 
         // Who left a row, and who is in one now.
-        let mut left: BTreeMap<Key, Entity> = BTreeMap::new();
-        let mut placed: Vec<(Key, ArchetypeId, usize)> = Vec::new();
+        let (mut left, mut placed) = std::mem::take(&mut self.moved);
+        left.clear();
+        placed.clear();
+        // At most every entity moves, whether it did before or not.
+        left.reserve(self.keys.len());
+        placed.reserve(frame.archetypes.iter().map(|a| a.rows).sum());
         let gone = old
             .iter()
             .filter(|a| !frame.archetypes.iter().any(|b| b.id == a.id))
@@ -375,7 +408,7 @@ impl Simulation {
                 if let Some(raw) = old_key {
                     let key = Key(u64::from_le_bytes(*raw));
                     if let Some(entity) = self.keys.remove(&key) {
-                        left.insert(key, entity);
+                        left.push((key, Some(entity)));
                     }
                 }
                 if let Some(raw) = new_key {
@@ -384,13 +417,17 @@ impl Simulation {
             }
             self.world.resize_archetype(either.layout(), b.len())?;
         }
-        for (key, archetype, row) in placed {
-            let entity = self.world.assign_row(left.remove(&key), archetype, row)?;
+        left.sort_unstable_by_key(|&(key, _)| key);
+        for &(key, archetype, row) in &placed {
+            let known = left.binary_search_by_key(&key, |&(key, _)| key).ok();
+            let entity = known.and_then(|at| left[at].1.take());
+            let entity = self.world.assign_row(entity, archetype, row)?;
             self.keys.insert(key, entity);
         }
-        for entity in left.into_values() {
+        for entity in left.iter().filter_map(|&(_, entity)| entity) {
             self.world.forget(entity)?;
         }
+        self.moved = (left, placed);
 
         for archetype in &frame.archetypes {
             let was = before(archetype.id);
@@ -672,39 +709,26 @@ impl Simulation {
         Ok(())
     }
 
-    /// Despawns, then spawns, each in key order: the order in which threads
-    /// recorded them cannot matter.
+    /// Despawns, then spawns, each in key order.
     fn apply_commands(&mut self) -> Result<(), SimError> {
-        let mut commands =
-            std::mem::take(self.commands.get_mut().unwrap_or_else(|e| e.into_inner()));
-        if commands.is_empty() {
-            return Ok(());
-        }
-        // Two commands of one kind for one entity do the same, or are refused.
-        commands.sort_unstable_by_key(Command::key);
+        let list = self.commands.get_mut().unwrap_or_else(|e| e.into_inner());
+        let mut commands = std::mem::take(list);
+        commands.sort();
         let mut despawned = false;
-        for command in &commands {
-            if let Command::Despawn(key) = command {
-                if let Some(entity) = self.keys.remove(key) {
-                    self.world.despawn(entity)?;
-                    despawned = true;
-                }
+        for key in &commands.despawns {
+            if let Some(entity) = self.keys.remove(key) {
+                self.world.despawn(entity)?;
+                despawned = true;
             }
         }
         if despawned {
             self.world.flush_despawns()?;
         }
-        for command in commands.drain(..) {
-            if let Command::Spawn(key, builder) = command {
-                if self.keys.contains_key(&key) {
-                    return Err(SimError::DuplicateKey { key });
-                }
-                let entity = self.world.spawn(builder)?;
-                self.project_spawn(entity)?;
-                self.keys.insert(key, entity);
-            }
+        for (key, parts) in commands.spawns.iter(0..commands.spawns.len()) {
+            self.spawn_parts(key, parts)?;
         }
-        // Give the (empty) buffer back to keep its capacity.
+        // Give the (empty) lists back to keep their memory.
+        commands.clear();
         *self.commands.get_mut().unwrap_or_else(|e| e.into_inner()) = commands;
         Ok(())
     }
@@ -792,23 +816,87 @@ fn append_keyed<'a>(
     Ok(twice)
 }
 
-fn spawn_record(world: &mut World, record: &EntityRecord) -> Result<crate::ecs::Entity, SimError> {
-    let key_bytes = record.key.0.to_le_bytes();
-    let mut parts: Vec<(ComponentId, &[u8])> = record
-        .components
-        .iter()
-        .map(|(id, bytes)| (*id, bytes.as_slice()))
-        .collect();
-    parts.push((Key::id(), &key_bytes));
-    parts.sort_unstable_by_key(|(id, _)| *id);
-    let layout = ArchetypeLayout::new(parts.iter().map(|(id, _)| *id).collect());
-    let slices: Vec<&[u8]> = parts.iter().map(|(_, bytes)| *bytes).collect();
-    Ok(world.spawn_raw(&layout, &slices)?)
+fn spawn_record(world: &mut World, record: &EntityRecord) -> Result<Entity, SimError> {
+    let mut entity = EntityBuilder::new().with(record.key);
+    let values = record.components.iter();
+    let values = values.map(|(id, bytes)| (*id, bytes.as_slice()));
+    let key = record.key.0.to_le_bytes();
+    // Before the world changes.
+    crate::ecs::check_values(values.clone().chain([(Key::id(), &key[..])])).map_err(WorldError::from)?;
+    values.for_each(|(id, bytes)| entity.put(id, bytes));
+    Ok(world.spawn_parts(entity.components())?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scheduler::System;
+
+    /// Threads record spawns in any order, so that order must not count.
+    #[test]
+    fn new_entities_are_in_key_order_not_in_the_order_they_were_asked_for() {
+        let spawn = System::new("spawn").reads::<Position>().each(|c| {
+            for n in 0..100 {
+                c.spawn(Key::derive(Key(1), 0, n), EntityBuilder::new())?;
+            }
+            Ok(())
+        });
+        let mut sim = Simulation::new(Schedule::build(vec![spawn]).unwrap(), 1);
+        let at = EntityBuilder::new().with(Position { x: 1, y: 2, z: 3 });
+        sim.spawn(Key(1), at).unwrap();
+        sim.tick(&TickInputs::new()).unwrap();
+        let new = ArchetypeLayout::new(vec![Key::id()]).id();
+        let column = sim.world().storage(new).unwrap().column(Key::id());
+        let keys = column.unwrap().slice_read_typed::<Key>(0..100).unwrap();
+        assert!(keys.is_sorted_by(|a, b| a < b));
+    }
+
+    /// The lists for events take turns: the one that did not see the busiest
+    /// tick must be ready for another one.
+    #[test]
+    fn both_event_lists_have_room_for_the_busiest_tick() {
+        #[derive(Clone, Copy)]
+        struct Bang;
+        impl crate::events::Event for Bang {
+            const KIND: &'static str = "simulation.Bang";
+        }
+        let bang = System::new("bang").reads::<Position>().each(|c| {
+            let count = if c.info().tick == 0 { 1_000 } else { 0 };
+            (0..count).try_for_each(|_| c.emit(0, Bang))
+        });
+        let mut sim = Simulation::new(Schedule::build(vec![bang]).unwrap(), 1);
+        let at = EntityBuilder::new().with(Position { x: 1, y: 2, z: 3 });
+        sim.spawn(Key(1), at).unwrap();
+        for _ in 0..3 {
+            sim.tick(&TickInputs::new()).unwrap();
+            assert!(sim.events.capacity() >= 1_000);
+            assert!(sim.pending.get_mut().unwrap().capacity() >= 1_000);
+        }
+    }
+
+    #[test]
+    fn a_failed_tick_leaves_no_spawns_for_the_next_one() {
+        let spawn = System::new("spawn").writes::<Position>().each(|c| {
+            c.despawn(0)?;
+            c.spawn(Key(9), EntityBuilder::new())
+        });
+        let mut failed = false;
+        let fail = System::new("fail").reads::<Position>();
+        let fail = fail.run_world(move |_, _| {
+            if std::mem::replace(&mut failed, true) {
+                return Ok(());
+            }
+            Err("the first time".into())
+        });
+        let mut sim = Simulation::new(Schedule::build(vec![spawn, fail]).unwrap(), 1);
+        let at = EntityBuilder::new().with(Position { x: 1, y: 2, z: 3 });
+        sim.spawn(Key(1), at).unwrap();
+        let start = sim.save();
+        assert!(sim.tick(&TickInputs::new()).is_err());
+        sim.restore(&start).unwrap();
+        sim.tick(&TickInputs::new()).unwrap();
+        assert_eq!(sim.keys(), vec![Key(9)]);
+    }
 
     #[test]
     fn columns_that_do_not_fit_are_refused_before_anything_changes() {

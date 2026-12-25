@@ -326,14 +326,12 @@ pub struct SavedLayout {
 /// Check one entity's components (in any order, one slice per id) for
 /// raw entry: each id once, each with a raw codec and the right size.
 pub fn check_values<'a>(
-    parts: impl IntoIterator<Item = (ComponentId, &'a [u8])>,
+    parts: impl Iterator<Item = (ComponentId, &'a [u8])> + Clone,
 ) -> Result<(), LayoutError> {
-    let mut seen: Vec<ComponentId> = Vec::new();
-    for (component, bytes) in parts {
-        if seen.contains(&component) {
+    for (i, (component, bytes)) in parts.clone().enumerate() {
+        if parts.clone().take(i).any(|(before, _)| before == component) {
             return Err(LayoutError::Duplicate { component });
         }
-        seen.push(component);
         // Border copies come through here every tick, and hashing the layout
         // would cost more than the copy. Only a refusal needs the full codec.
         let fits = with_meta(component, |meta| {
