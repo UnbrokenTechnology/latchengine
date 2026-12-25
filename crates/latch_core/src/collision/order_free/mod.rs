@@ -17,6 +17,7 @@
 
 mod active;
 mod body;
+mod cell_order;
 mod fixed;
 mod gather;
 mod impact;
@@ -24,6 +25,7 @@ mod light_body;
 mod link_groups;
 mod link_solve;
 mod memory;
+mod pair_grid;
 mod pair_pass;
 mod pair_push;
 #[cfg(feature = "tick_profile")]
