@@ -1,6 +1,6 @@
 # Physics cost: how to measure it
 
-What a physics tick costs, where the time goes, and what rollback adds. The numbers are in [RESULTS.md](RESULTS.md) (generated), what to do about them in [PLAN.md](PLAN.md), and the notes of whoever works on it in [NOTES.md](NOTES.md).
+What a physics tick costs, where the time goes, and what rollback adds. What to do about it: [PLAN.md](PLAN.md).
 
 ## Run it
 
@@ -11,15 +11,11 @@ cargo run --release -p latch_core --example physics_bench -- curve
 cargo run --release -p latch_core --example physics_bench --features tick_profile -- profile
 # what rollback adds, through Game (ROLLBACK lines)
 cargo run --release -p latch_core --example physics_bench -- rollback
-# the whole series as it was run for RESULTS.md, on the build machine
-docs/perf/run-series.sh
-# the tables
-python3 docs/perf/tools/summarize.py docs/perf/data > docs/perf/RESULTS.md
 ```
 
 Options, all modes: `--scenes pile,mixed,slide,logs,sparse,strewn`, `--sizes 100,1000,5000,20000,100000`, `--threads 1,0` (0 = every logical core), `--ticks 50`, `--repeats 3`, `--solvers order_free,default`, `--order shuffled|spatial`, `--iterations 10`, `--reach 16`.
 
-To compare a change: run the same line before and after and compare `quiet_ms` (see "Noise"). The `hash` column must not change unless the change is meant to change results; it is the same on every thread count (the run stops if it is not) and was the same on both machines measured.
+To compare a change: run the same line before and after and compare `quiet_ms` (see "Noise"). The `hash` column must not change unless the change is meant to change results; it is the same on every thread count (the run stops if it is not).
 
 ## Scenes
 
@@ -36,7 +32,7 @@ All are spheres: the engine has no other shape yet. Lengths are engine units (a 
 
 Every scene is warmed up once, with the order-free solver at its defaults on every core, and the state kept. Each measurement starts from that state: `3 + ticks` ticks, the first three thrown away, `repeats` times. The solver gives the same bits whatever the thread count, so every repeat and every thread count times the same ticks. The default solver is measured from the same state on the scenes it can run (equal spheres, no links).
 
-Rows are created in a shuffled order (`--order shuffled`), as after entities came and went: neighbours in space are far apart in memory. `--order spatial` creates them cell by cell instead and shows what memory order is worth without changing the solver.
+Rows are created in a shuffled order (`--order shuffled`), as after entities came and went: neighbors in space are far apart in memory. `--order spatial` creates them cell by cell instead and shows what memory order is worth without changing the solver.
 
 Sizes come from whole-number arithmetic only, so every machine builds the same scene.
 
@@ -50,19 +46,10 @@ Sizes come from whole-number arithmetic only, so every machine builds the same s
 
 ## Noise
 
-Kevin runs builds at below-normal priority next to whatever else it is doing. The Mac ran other jobs during its runs (load 14 to 25 for the curve, 85 for the profile). Counted over all cases of 1,000 bodies and more:
-
-| | Kevin, 1 thread | Kevin, 24 threads | Mac, 1 thread | Mac, 10 threads |
-|---|---:|---:|---:|---:|
-| Slowest repeat of a tick above the fastest (`noise_pct`), middle case / 9 in 10 cases under | 18% / 56% | 19% / 53% | 8% / 17% | 57% / 104% |
-| `median_ms` above `quiet_ms`, middle case / 9 in 10 under | 4% / 17% | 8% / 20% | 2% / 7% | 20% / 39% |
-| `worst_ms` as a multiple of `median_ms`, middle case / 9 in 10 under | 1.4 / 2.0 | 1.3 / 2.8 | 1.3 / 2.1 | 2.7 / 7.2 |
-
-- The same line run an hour later on Kevin gave a `quiet_ms` 3 to 16% away. A change under 10% is not shown by one run: run before and after in the same session, more than once.
-- Compare `quiet_ms` between runs; `median_ms` is what a tick took on a machine that is doing other things.
-- The Mac's numbers on all threads say little (the machine was full); its one-thread numbers are within 10% of Kevin's for the piles and `mixed`, and 20 to 40% slower for `slide`.
-- On every core, body counts under about 2,000 are slower than on one thread: read the one-thread column there.
+- Other programs on the machine easily move a number by 10 to 20%. To compare a change, build both versions, run them in turns at least five times, and compare the fastest and the middle runs.
+- `quiet_ms` is the best number to compare; `median_ms` is what a tick took on a machine that is doing other things.
 - `worst_ms` is the machine, not the solver, unless `worst_tick_ms` is high too.
+- On every core, body counts under about 2,000 can be slower than on one thread: read the one-thread column there.
 
 ## Profile by sampling (macOS)
 
@@ -73,9 +60,4 @@ sleep 9; sample $! 10 1 -mayDie -file mixed5000.sample.txt
 python3 docs/perf/tools/sample_by_function.py mixed5000.sample.txt
 ```
 
-`sample` works by symbol, and a release build inlines a whole pass into one symbol, so this cannot split a pass. It shows what the step timers cannot: the time inside the allocator and in memset/memmove (`data/mac-sample-*.txt`).
-
-## What has to be measured again
-
-- After the fixed-point solvers land (`karen/fixed-point-solvers`): everything. The arithmetic of every pair changes from `f32` to integers, `SphereParams` takes `Fraction` for damping and friction (the scenes take their model from `tests/common`, so they follow), and the pair search compares squared distances as `i64`. The scenes and the tools stay; `profile.rs` needs no change unless `solve`'s arguments change.
-- After impact records land (PR #93): the `mixed`, `slide` and `logs` scenes (the only ones with unequal masses, so the only ones that make an impact estimate). A stored grain grows from 20 to 56 bytes, which is in the gather, in every `Body`, in the write-back and in every kept tick of history: run `rollback` again too. `solve` takes the config there: change the four calls in `profile.rs` (`solve(scene, &ResolverConfig { iterations, impact_reach, ..*config })`).
+`sample` works by symbol, and a release build inlines a whole pass into one symbol, so this cannot split a pass. It shows what the step timers cannot: the time inside the allocator and in memset/memmove.

@@ -1,7 +1,7 @@
 //! Reproducible measurements. Run with --ignored --nocapture --test-threads 1.
 use latch_core::{
     glam::DVec3 as V,
-    level::{geometry::Solid, index::Index, motion::Scene, report},
+    level::{geometry::Solid, index::Index, motion::Scene},
     Body, LevelBox, Position, Velocity,
 };
 use rayon::prelude::*;
@@ -287,13 +287,12 @@ fn traces() {
                         let mut gap = f64::INFINITY;
                         for solid in &solids {
                             let high = V::new(center.x, 600000., center.z);
-                            let (from, down) = (report::place(high), report::place(-V::Y * 1e6));
-                            if let Some((t, _)) = solid.cast(from, down, report::steps(60000.), report::steps(30000.)) {
-                                clearance = clearance.max(high.y - report::share(t) * 1e6);
+                            if let Some((t, _)) = solid.cast(high, -V::Y * 1e6, 60000., 30000.) {
+                                clearance = clearance.max(high.y - t * 1e6);
                             }
                             penetration =
-                                penetration.max(-solid.gap(center, 60000., 30000.));
-                            gap = gap.min(solid.gap(center - 90000. * V::Y, 0., 0.).abs());
+                                penetration.max(-solid.contact(center, 60000., 30000.).gap);
+                            gap = gap.min(solid.contact(center - 90000. * V::Y, 0., 0.).gap.abs());
                         }
                         let supported = support(b);
                         let raw = b.ground().is_some();

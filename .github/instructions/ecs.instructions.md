@@ -34,9 +34,9 @@ Lightweight identifiers for rows in archetype storage.
 ### Properties
 - **Globally unique** `Entity` handle, 8 bytes (u64): server / generation / index split. The single-process layout is `generation << 32 | index`; the cluster layout below is a **proposal** (not yet decided).
 - **Proposal (Dec 11 2026), `Entity(u64)` bit layout:** `[63..52] server (12 bits) | [51..32] generation (20 bits) | [31..0] index (32 bits)`.
-  - `index()` stays the low 32 bits, as in the code today; `generation` shrinks from 32 to 20 bits and the top 12 bits name the server that minted the id.
+  - `index()` stays the low 32 bits; `generation` shrinks from 32 to 20 bits and the top 12 bits name the server that minted the id.
   - No collisions: two servers can never mint the same id, because the server field differs. Server ids are unique for the cluster's lifetime and handed out by the Raft leader.
-  - Migration keeps the id. The server field means "minted by", not "owned by"; ownership comes from the cell / hash ring. The receiving host indexes the foreign id in its entity map and gives it a local row; it does not renumber, so references held by other entities, clients and scripts stay valid.
+  - Migration keeps the id. The server field means "minted by", not "owned by"; ownership comes from the cell. The receiving host indexes the foreign id in its entity map and gives it a local row; it does not renumber, so references held by other entities, clients and scripts stay valid.
   - Limits: 4096 minting servers per cluster, 4,294,967,296 indices per server, 1,048,576 reuses of one slot before generation wraps (compare generations modulo 2^20).
   - Single-player and standalone use server 0, so the layout costs nothing there.
 - No per-entity heap or object allocation.
@@ -98,12 +98,12 @@ Small, hot, frequently accessed data; SoA column storage.
 ### Purpose
 Transform ECS data in deterministic parallel batches.
 
-Implemented in `latch_core::scheduler`; see `docs/system-scheduler.md`. *(Dec 2026: the code replaced the rules below that are struck through.)*
+Implemented in `latch_core::scheduler`; see `docs/system-scheduler.md`.
 
 ### Binding
-- Every system declares `reads`, `writes` and `looks_up` (components read on other entities by `Key`), Rust and script systems alike (`System::reads::<T>()` or `System::access(&ids, ..)`). ~~Inferred from `&T`/`&mut T` parameters~~: a tile closure gets typed views from its `Chunk` instead.
+- Every system declares `reads`, `writes` and `looks_up` (components read on other entities by `Key`), Rust and script systems alike (`System::reads::<T>()` or `System::access(&ids, ..)`). A tile closure gets typed views from its `Chunk`.
 - Scheduler checks, when the schedule is built:
-  - The result equals running the systems one after another in their order. ~~Single writer per component per tick~~: one writer per component **per stage**; a second writer goes to a later stage and sees the first one's result (this covers Post 3's "resolvers run after systems").
+  - The result equals running the systems one after another in their order. One writer per component **per stage**; a second writer goes to a later stage and sees the first one's result.
   - A component looked up on other entities must not be written earlier in the tick (border copies from other servers only hold the start of the tick).
   - Fail on any of these, and on unknown access at run time.
 
@@ -113,7 +113,7 @@ Implemented in `latch_core::scheduler`; see `docs/system-scheduler.md`. *(Dec 20
 - No shared mutable data across tiles. Spawns/despawns are recorded per tile and applied at the end of the tick in key order.
 
 ### Tick passes (Systems, Relations, Resolvers)
-Reddit Post 3 splits a tick into systems (previous → next), relations (previous → a structure of interacting entities) and resolvers (read and write next, one per component, after all systems). Whether this becomes the official model is **open** ([#12](https://github.com/UnbrokenTechnology/latchengine/issues/12)). Today the ordered stages above give a later writer the earlier result, and the collision resolver is a `run_world` system. What is built and what is not: [`docs/design-status.md`](../../docs/design-status.md#tick-passes-systems-relations-resolvers).
+Work in a tick is of three kinds: systems (previous → next), relations (previous → a structure of interacting entities) and resolvers (iterative solving, after all systems). The scheduler only knows systems: ordered stages give a later writer the earlier result, and the collision resolver is a `run_world` system that iterates in its own scratch buffers and writes `nxt` once. How resolvers in general read and write, and whether relations and resolvers become engine kinds, is **open** ([#12](https://github.com/UnbrokenTechnology/latchengine/issues/12)). The options, and what is built: [`docs/design-status.md`](../../docs/design-status.md#tick-passes-systems-relations-resolvers).
 
 ---
 
@@ -126,7 +126,7 @@ Deterministic updates under parallelism.
   - `cur` (read)
   - `nxt` (write)
 - Systems always read from `cur`, write to `nxt`.
-- ~~At end of tick: `swap(cur, nxt)` for all columns in all archetypes.~~ At the end of each stage the scheduler swaps only the (archetype, column) pairs written in it. Between ticks only `cur` holds state; `nxt` is scratch, so snapshots and hand-overs copy `cur` alone.
+- At the end of each stage the scheduler swaps only the (archetype, column) pairs written in it. Between ticks only `cur` holds state; `nxt` is scratch, so snapshots and hand-overs copy `cur` alone.
 
 ---
 
@@ -275,13 +275,13 @@ Used by ECS, audio, networking, etc.
 ---
 
 ## Despawning & Determinism
-- ~~Systems push despawn requests to **per-thread** queues.~~ Tiles record despawns (see Execution).
+- Tiles record despawns (see Execution).
 - At end-of-tick:
   - Merge them, sorted by `Key` for determinism.
   - Convert to global indices.
   - Bulk free with swap-remove per Column.
   - Fix indices for moved entities.
-- ~~After maintenance, `swap_buffers()` for all Columns.~~ Buffers are swapped per stage, only for the columns written in it (see Double Buffering).
+- Buffers are swapped per stage, only for the columns written in it (see Double Buffering).
 
 ---
 
@@ -308,4 +308,4 @@ Used by ECS, audio, networking, etc.
 - Ensure no aliasing mutable references across tiles.
 - Use `debug_assert!` inside hot loops; API methods return `Result`.
 - Use `OnceCell` to lazily register Rust components.
-- ~~Derive read/write sets automatically from Rust function signatures.~~ Systems declare them (`reads`, `writes`, `looks_up`); see Binding.
+- Systems declare their read and write sets (`reads`, `writes`, `looks_up`); see Binding.

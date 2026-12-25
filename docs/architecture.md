@@ -92,7 +92,7 @@ Temporary high-frequency simulation regions spawned during combat. Merge back af
 | `latch_script` | QuickJS/WASM runtime, FFI layer |
 | `latch_asset` | Asset pipeline, loaders |
 | `latch_audio` | Audio playback, mixing |
-| `latch_services` | Interfaces to external services, one API for every platform (achievements, saves, settings); placeholders today |
+| `latch_services` | Interfaces to external services, one API for every platform (achievements, saves, settings); placeholders only |
 | `latch_runtime` | Minimal game player binary |
 | `latch_editor` | Editor GUI application |
 

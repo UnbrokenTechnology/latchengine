@@ -4,7 +4,7 @@ use crate::{
     ecs::{ArchetypeId, Component, EntityBuilder, World},
     events::Event,
     level::{
-        geometry::{Bounds, Solid, UNIT_STEPS},
+        geometry::{Bounds, Solid},
         index::Index,
         LevelBox,
     },
@@ -12,6 +12,7 @@ use crate::{
     units::UNITS_PER_METRE,
     Key, Position,
 };
+use glam::DVec3;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Jumped;
@@ -196,12 +197,19 @@ pub fn pickups() -> System {
             if collectors.is_empty() {
                 return Ok(());
             }
-            let diameter = 2 * REACH;
+            let diameter = 2. * f64::from(REACH) / f64::from(UNITS_PER_METRE);
             let index = Index::new(collectors.iter().enumerate().map(|(slot, actor)| {
-                Solid::new(slot as u64, LevelBox::upright(actor.position, [diameter; 3]))
+                let position = actor.position;
+                let centre = [position.x, position.y, position.z]
+                    .map(|axis| f64::from(axis) / f64::from(UNITS_PER_METRE));
+                Solid::new(
+                    slot as u64,
+                    LevelBox::metres(centre, [diameter; 3])
+                        .expect("integer position and positive reach"),
+                )
             }));
             visit::<Pickup>(world, |_, _, item, position, pickup| {
-                let point = [position.x, position.y, position.z].map(|c| i64::from(c) * UNIT_STEPS);
+                let point = DVec3::new(position.x.into(), position.y.into(), position.z.into());
                 let mut nearest = None;
                 index.visit(
                     Bounds {

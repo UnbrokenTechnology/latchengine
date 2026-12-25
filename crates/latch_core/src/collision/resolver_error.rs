@@ -13,7 +13,7 @@ pub enum ResolverError {
     Column(#[from] ColumnError),
     #[error("world has {rows} matching rows; the resolver indexes rows with u32")]
     TooManyRows { rows: usize },
-    #[error("a diameter must be positive and, with the contact margin, at most {max}; got {0}", max = super::SphereParams::LARGEST)]
+    #[error("diameter must be positive, got {0}")]
     BadDiameter(i32),
     #[error("order_free needs a Key on every grain")]
     MissingKey,
@@ -21,7 +21,7 @@ pub enum ResolverError {
     CopiesNeedOrderFree,
     #[error("SphereBody and DistanceLink need ResolverConfig::order_free: the default solver knows only equal spheres")]
     BodiesNeedOrderFree,
-    #[error("a sphere needs a mass of at least 1 and a diameter from 1 to {max} (with the contact margin); {key:?} has {shape:?}", max = super::SphereParams::LARGEST)]
+    #[error("a sphere needs a diameter and a mass of at least 1; {key:?} has {shape:?}")]
     BadBody { key: Key, shape: SphereBody },
     #[error("a link needs two different spheres and a length of at least 1; {key:?} is {link:?}")]
     BadLink { key: Key, link: DistanceLink },

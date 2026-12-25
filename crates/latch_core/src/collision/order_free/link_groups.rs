@@ -9,30 +9,26 @@
 //! holds one body of it needs copies of all of it.
 
 use super::body::Body;
-use crate::fine::{along, direction, fine, length, to_fixed, product, quotient, wide_dot, Fine3, FINE, FINE_BITS};
-use super::link_solve::{LinkMatrix, EASE_BITS};
+use super::fixed::{from_units, sub, Fixed3};
+use super::link_solve::{LinkMatrix, Vec3};
 use super::solver::PassState;
-use crate::fixed::{add, from_units, round_div, round_shift, sqrt_wide, sub, Fixed3, UNIT, UNIT_BITS};
 use crate::collision::{DistanceLink, ResolverError, SphereParams};
 use crate::scheduler::Key;
 use rayon::prelude::*;
 use std::collections::HashMap;
 
 /// A tick is cut into steps in which no link turns by more than about this
-/// (in 2^24ths of a radian: 0.4), so a whip's end is followed around its bend, and a taut
+/// (in radians), so a whip's end is followed around its bend, and a taut
 /// chain swings sideways by no more than this much of a full turn.
-const MOST_TURN: i64 = FINE * 2 / 5;
+const MOST_TURN: f64 = 0.4;
 
 /// But into no more steps than this; beyond, the links are still held, but
 /// the motion loses energy.
-const MOST_STEPS: i64 = 64;
+const MOST_STEPS: f64 = 64.0;
 
 /// Most rounds in which a step is fitted to the links. Each makes the error
 /// many times smaller; 3 usually do.
 const FIT_ROUNDS: usize = 20;
-
-/// A link this near to its length fits: 1/100,000 of a unit.
-const FITS: i64 = FINE / 100_000;
 
 /// A link entity.
 #[derive(Clone, Copy, Debug)]
@@ -46,8 +42,7 @@ pub(crate) struct Link {
 pub(crate) struct Joined {
     pub a: usize,
     pub b: usize,
-    /// In 2^24ths of a unit (see `fine`).
-    pub length: i64,
+    pub length: f64,
 }
 
 /// Bodies connected by links. An immovable body passes nothing on, so it
@@ -91,7 +86,7 @@ impl LinkGroups {
                 return Err(ResolverError::BadLink { key: Key(key), link });
             }
             if let (Some(&a), Some(&b)) = (index.get(&link.a.0), index.get(&link.b.0)) {
-                ends.push((a, b, i64::from(link.length) << FINE_BITS));
+                ends.push((a, b, f64::from(link.length)));
             }
         }
         let mut pairs: Vec<(u32, u32)> = ends.iter().map(|&(a, b, _)| (a.min(b), a.max(b))).collect();
@@ -106,8 +101,8 @@ impl LinkGroups {
             for (&i, moved) in group.members.iter().zip(moves) {
                 let body = &mut bodies[i as usize];
                 if !body.immovable {
-                    body.disp = body.inside_walls(moved.place.map(|v| round_shift(v, FINE_BITS) as i32));
-                    body.off = to_fixed(moved.velocity);
+                    body.disp = body.inside_walls(moved.place.map(|v| v.round() as i32));
+                    body.off = fixed(moved.velocity);
                 }
             }
         }
@@ -134,7 +129,7 @@ impl LinkGroups {
 /// The links (indices into `ends`) of every group. Within a group they are
 /// listed walking outward from one end, so that links which share a body are
 /// near each other in the list and the matrix stays narrow.
-fn connected(ends: &[(u32, u32, i64)], bodies: &[Body]) -> Vec<Vec<usize>> {
+fn connected(ends: &[(u32, u32, f64)], bodies: &[Body]) -> Vec<Vec<usize>> {
     // Links at each movable body, in key order.
     let mut at: HashMap<u32, Vec<usize>> = HashMap::new();
     for (l, &(a, b, _)) in ends.iter().enumerate() {
@@ -172,7 +167,7 @@ fn connected(ends: &[(u32, u32, i64)], bodies: &[Body]) -> Vec<Vec<usize>> {
 }
 
 impl Group {
-    fn new(order: &[usize], ends: &[(u32, u32, i64)], bodies: &[Body]) -> Self {
+    fn new(order: &[usize], ends: &[(u32, u32, f64)], bodies: &[Body]) -> Self {
         let mut members = Vec::new();
         let mut local = HashMap::new();
         let mut member = |body: u32| {
@@ -210,19 +205,10 @@ impl Group {
         }
     }
 
-    /// How easily each member moves: one over its mass, counted in that of the
-    /// lightest member; 0 if it does not move.
-    fn weights(&self, bodies: &[Body], is_free: impl Fn(usize) -> bool) -> Vec<i64> {
-        let masses = || (0..self.members.len()).map(|m| (m, self.body(bodies, m)));
-        let lightest = masses().filter(|(_, b)| !b.immovable).map(|(_, b)| b.mass).min().unwrap_or(1);
-        let ease = |mass: i64| ((i128::from(lightest) << EASE_BITS) / i128::from(mass)) as i64;
-        masses().map(|(m, b)| if b.immovable || !is_free(m) { 0 } else { ease(b.mass) }).collect()
-    }
-
     /// Offset from member `b`'s start to member `a`'s.
-    fn start_offset(&self, bodies: &[Body], link: &Joined) -> Fine3 {
+    fn start_offset(&self, bodies: &[Body], link: &Joined) -> Vec3 {
         let (a, b) = (self.body(bodies, link.a).motion.pos, self.body(bodies, link.b).motion.pos);
-        [0, 1, 2].map(|k| (i64::from(a[k]) - i64::from(b[k])) << FINE_BITS)
+        [0, 1, 2].map(|k| f64::from(a[k]) - f64::from(b[k]))
     }
 
     /// Where every member goes, and how fast it is in the end, if nothing
@@ -237,27 +223,27 @@ impl Group {
         if members.clone().all(Body::is_still) {
             return vec![Motion::default(); self.members.len()];
         }
-        let weight = self.weights(bodies, |_| true);
+        let weight: Vec<f64> = members.clone().map(|b| weight(b, true)).collect();
         let mut moving: Vec<Motion> =
-            members.map(|b| Motion { place: [0; 3], velocity: b.motion.vel.map(|v| i64::from(v) << FINE_BITS) }).collect();
-        let stored: Vec<Fine3> = self.links.iter().map(|l| self.start_offset(bodies, l)).collect();
-        let lengths: Vec<i64> = stored.iter().copied().map(length).collect();
-        let apart = |of: &[Fine3]| -> Vec<Fine3> {
+            members.map(|b| Motion { place: [0.0; 3], velocity: b.motion.vel.map(f64::from) }).collect();
+        let stored: Vec<Vec3> = self.links.iter().map(|l| self.start_offset(bodies, l)).collect();
+        let lengths: Vec<f64> = stored.iter().copied().map(length).collect();
+        let apart = |of: &[Vec3]| -> Vec<Vec3> {
             self.links.iter().zip(&stored).map(|(l, s)| [0, 1, 2].map(|k| s[k] + of[l.a][k] - of[l.b][k])).collect()
         };
-        let wanted = (self.fastest_turn(&stored, &moving, &weight, params) + MOST_TURN - 1) / MOST_TURN;
-        let steps = wanted.clamp(1, MOST_STEPS);
-        let half_kick = params.gravity.map(|g| round_div(i64::from(g) << FINE_BITS, 2 * steps));
-        let kick = |m: &mut Motion, weight: i64| {
-            if weight > 0 {
-                m.velocity = add(m.velocity, half_kick);
+        let wanted = self.fastest_turn(&stored, &moving, &weight, params) / MOST_TURN;
+        let steps = wanted.ceil().clamp(1.0, MOST_STEPS);
+        let half_kick = params.gravity.map(|g| f64::from(g) / steps / 2.0);
+        let kick = |m: &mut Motion, weight: f64| {
+            if weight > 0.0 {
+                m.velocity = [0, 1, 2].map(|k| m.velocity[k] + half_kick[k]);
             }
         };
-        for _ in 0..steps {
+        for _ in 0..steps as usize {
             let before = apart(&moving.iter().map(|m| m.place).collect::<Vec<_>>());
             moving.iter_mut().zip(&weight).for_each(|(m, &w)| kick(m, w));
-            let free: Vec<Fine3> =
-                moving.iter().map(|m| [0, 1, 2].map(|k| m.place[k] + round_div(m.velocity[k], steps))).collect();
+            let free: Vec<Vec3> =
+                moving.iter().map(|m| [0, 1, 2].map(|k| m.place[k] + m.velocity[k] / steps)).collect();
             // If links turn too far for that, they pull along where they end
             // up, which always holds them together but drains energy.
             let fit = |by_end| self.fit(&free, &weight, &before, &lengths, by_end, &apart);
@@ -267,48 +253,52 @@ impl Group {
                 *m = Motion { place: *place, velocity: [0, 1, 2].map(|k| (place[k] - m.place[k]) * steps) };
             }
             moving.iter_mut().zip(&weight).for_each(|(m, &w)| kick(m, w));
-            let normals: Vec<Fixed3> = apart(&places).into_iter().map(direction).collect();
-            let speeds: Vec<i64> = self
+            let normals: Vec<Vec3> = apart(&places).into_iter().map(direction).collect();
+            let speeds: Vec<f64> = self
                 .links
                 .iter()
                 .zip(&normals)
-                .map(|(l, n)| along(*n, sub(moving[l.a].velocity, moving[l.b].velocity)))
+                .map(|(l, n)| (0..3).map(|k| n[k] * (moving[l.a].velocity[k] - moving[l.b].velocity[k])).sum())
                 .collect();
             for (m, push) in moving.iter_mut().zip(self.matrix.solve(&self.links, &normals, &speeds, &weight)) {
-                m.velocity = add(m.velocity, push);
+                m.velocity = [0, 1, 2].map(|k| m.velocity[k] + push[k]);
             }
         }
         moving
     }
 
-    /// How far the fastest link turns in this tick, in 2^24ths of a radian: by the
+    /// How far the fastest link turns in this tick, in radians: by the
     /// speed of its ends, or by swinging to and fro like a taut string (a
     /// light body between a heavy one and its support does so many times a
     /// tick).
-    fn fastest_turn(&self, stored: &[Fine3], moving: &[Motion], weight: &[i64], params: &SphereParams) -> i64 {
-        let normals: Vec<Fixed3> = stored.iter().copied().map(direction).collect();
-        let fall = |m: usize| if weight[m] > 0 { params.gravity.map(|g| i64::from(g) << FINE_BITS) } else { [0; 3] };
-        let long: Vec<i64> = stored.iter().map(|&s| length(s).max(FINE)).collect();
-        let drifts: Vec<Fine3> = self.links.iter().map(|l| sub(moving[l.a].velocity, moving[l.b].velocity)).collect();
+    fn fastest_turn(&self, stored: &[Vec3], moving: &[Motion], weight: &[f64], params: &SphereParams) -> f64 {
+        let normals: Vec<Vec3> = stored.iter().copied().map(direction).collect();
+        let fall = |m: usize| if weight[m] > 0.0 { params.gravity.map(f64::from) } else { [0.0; 3] };
+        let turns: Vec<f64> = self
+            .links
+            .iter()
+            .zip(stored)
+            .map(|(l, s)| {
+                let (v, w) = (moving[l.a].velocity, moving[l.b].velocity);
+                length([0, 1, 2].map(|k| v[k] - w[k])) / length(*s).max(1.0)
+            })
+            .collect();
         // What each link has to hold: the pull of gravity and the turning.
-        let holds: Vec<i64> = (0..stored.len())
+        let holds: Vec<f64> = (0..stored.len())
             .map(|i| {
-                let l = &self.links[i];
-                let turning = wide_dot(drifts[i], drifts[i]) / i128::from(long[i]);
-                along(normals[i], sub(fall(l.a), fall(l.b))) + turning as i64
+                let (l, n) = (&self.links[i], normals[i]);
+                let (a, b) = (fall(l.a), fall(l.b));
+                (0..3).map(|k| n[k] * (a[k] - b[k])).sum::<f64>() + turns[i] * turns[i] * length(stored[i])
             })
             .collect();
         let tensions = self.matrix.pulls(&normals, &holds, weight);
         (0..stored.len())
             .map(|i| {
-                let (l, long) = (&self.links[i], i128::from(long[i]));
-                let turn = (i128::from(length(drifts[i])) << FINE_BITS) / long;
-                let ease = i128::from(weight[l.a]) + i128::from(weight[l.b]);
-                let swing_sq = quotient(product(2 * tensions[i].saturating_abs().min(1 << 120), ease, EASE_BITS), long, 2 * FINE_BITS);
-                (turn as i64).max(sqrt_wide(swing_sq))
+                let l = &self.links[i];
+                let swing = 2.0 * tensions[i].abs() * (weight[l.a] + weight[l.b]) / length(stored[i]).max(1.0);
+                turns[i].max(swing.sqrt())
             })
-            .max()
-            .unwrap_or(0)
+            .fold(0.0, f64::max)
     }
 
     /// Move the members from their `free` places so that every link has its
@@ -316,25 +306,25 @@ impl Group {
     /// pull along their direction `before` the step, or the one at its end.
     fn fit(
         &self,
-        free: &[Fine3],
-        weight: &[i64],
-        before: &[Fine3],
-        lengths: &[i64],
+        free: &[Vec3],
+        weight: &[f64],
+        before: &[Vec3],
+        lengths: &[f64],
         by_end: bool,
-        apart: &dyn Fn(&[Fine3]) -> Vec<Fine3>,
-    ) -> Result<Vec<Fine3>, Vec<Fine3>> {
+        apart: &dyn Fn(&[Vec3]) -> Vec<Vec3>,
+    ) -> Result<Vec<Vec3>, Vec<Vec3>> {
         let mut places = free.to_vec();
         for _ in 0..FIT_ROUNDS {
-            let (normals, errors): (Vec<Fixed3>, Vec<i64>) = apart(&places)
+            let (normals, errors): (Vec<Vec3>, Vec<f64>) = apart(&places)
                 .into_iter()
                 .zip(before.iter().zip(lengths))
                 .map(|(end, (&start, &long))| pull(if by_end { end } else { start }, long, end))
                 .unzip();
-            if errors.iter().all(|e| e.abs() < FITS) {
+            if errors.iter().all(|e| e.abs() < 1e-5) {
                 return Ok(places);
             }
             for (place, push) in places.iter_mut().zip(self.matrix.solve(&self.links, &normals, &errors, weight)) {
-                *place = add(*place, push);
+                *place = [0, 1, 2].map(|k| place[k] + push[k]);
             }
         }
         Err(places)
@@ -349,54 +339,80 @@ impl Group {
         if !(0..states.len()).any(is_free) {
             return out;
         }
-        let weights = self.weights(bodies, is_free);
-        let solve = |weights: &[i64], pulls: &dyn Fn(&Joined) -> (Fixed3, i64)| {
-            let (normals, errors): (Vec<Fixed3>, Vec<i64>) = self.links.iter().map(pulls).unzip();
+        let weights: Vec<f64> = (0..states.len()).map(|m| weight(self.body(bodies, m), is_free(m))).collect();
+        let solve = |weights: &[f64], pulls: &dyn Fn(&Joined) -> (Vec3, f64)| {
+            let (normals, errors): (Vec<Vec3>, Vec<f64>) = self.links.iter().map(pulls).unzip();
             self.matrix.solve(&self.links, &normals, &errors, weights)
         };
         // Places are put right as if all weighed the same: to make up for one
         // rounded unit in the length of a straight chain, moving the heavy
         // ball at its end by that unit is better than bending the chain,
         // although the true masses would have it so.
-        let even: Vec<i64> = weights.iter().map(|&w| if w > 0 { 1 << EASE_BITS } else { 0 }).collect();
+        let even: Vec<f64> = weights.iter().map(|&w| if w > 0.0 { 1.0 } else { 0.0 }).collect();
         let start_of = |l: &Joined| {
-            add(self.start_offset(bodies, l), fine(sub(states[l.a].shift, states[l.b].shift)))
+            let (stored, shift) = (self.start_offset(bodies, l), units(sub(states[l.a].shift, states[l.b].shift)));
+            [0, 1, 2].map(|k| stored[k] + shift[k])
         };
         let starts = solve(&even, &|l| {
             let start = start_of(l);
             (direction(start), length(start) - l.length)
         });
         let ends = solve(&even, &|l| {
-            let (start, by) = (start_of(l), fine(sub(self.by(&states, l, |s| s.end), self.by(&states, l, |s| s.shift))));
-            let end = add(start, by);
+            let (start, by) = (start_of(l), units(sub(self.by(&states, l, |s| s.end), self.by(&states, l, |s| s.shift))));
+            let end = [0, 1, 2].map(|k| start[k] + by[k]);
             pull(end, length(start), end)
         });
         // The velocities fit the links (see `free_motion`) until contacts
         // change them; the links take back what changed along them.
         let offs = solve(&weights, &|l| {
             let path = sub(from_units(self.body(bodies, l.a).disp), from_units(self.body(bodies, l.b).disp));
-            let n = direction(add(self.start_offset(bodies, l), fine(path)));
+            let (stored, path) = (self.start_offset(bodies, l), units(path));
+            let n = direction([0, 1, 2].map(|k| stored[k] + path[k]));
             let free = sub(self.body(bodies, l.a).off, self.body(bodies, l.b).off);
-            (n, along(n, fine(sub(self.by(&states, l, |s| s.off), free))))
+            let changed = units(sub(self.by(&states, l, |s| s.off), free));
+            (n, n[0] * changed[0] + n[1] * changed[1] + n[2] * changed[2])
         });
         for (out, ((start, end), off)) in out.iter_mut().zip(starts.into_iter().zip(ends).zip(offs)) {
-            *out = LinkPush { start: to_fixed(start), end: to_fixed(end), off: to_fixed(off) };
+            *out = LinkPush { start: fixed(start), end: fixed(end), off: fixed(off) };
         }
         out
     }
 }
 
-/// Where a member goes and how fast it is, in 2^24ths of a unit (per tick).
+/// How easily a body moves: one over its mass.
+fn weight(body: &Body, free: bool) -> f64 {
+    if body.immovable || !free { 0.0 } else { 1.0 / f64::from(body.mass) }
+}
+
+fn length(v: Vec3) -> f64 {
+    (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
+}
+
+/// Where a member goes and how fast it is, in units (per tick).
 #[derive(Clone, Copy, Debug, Default)]
 struct Motion {
-    place: Fine3,
-    velocity: Fine3,
+    place: Vec3,
+    velocity: Vec3,
+}
+
+/// Two joined centres in one point have no direction: any will do.
+fn direction(v: Vec3) -> Vec3 {
+    let long = length(v);
+    if long > 0.0 { v.map(|c| c / long) } else { [0.0, 1.0, 0.0] }
 }
 
 /// The direction (`along`) a link pulls in, and how far its ends must come
 /// together in it for the link, now reaching to `end`, to be `long`.
-fn pull(along: Fine3, long: i64, end: Fine3) -> (Fixed3, i64) {
-    let n = direction(along);
-    let turned = crate::fixed::along(n, direction(end)).max(UNIT / 2);
-    (n, ((i128::from(length(end) - long) << UNIT_BITS) / i128::from(turned)) as i64)
+fn pull(along: Vec3, long: f64, end: Vec3) -> (Vec3, f64) {
+    let (n, now) = (direction(along), length(end));
+    let turned = (n[0] * end[0] + n[1] * end[1] + n[2] * end[2]) / now.max(1.0);
+    (n, (now - long) / turned.max(0.5))
+}
+
+fn units(v: Fixed3) -> Vec3 {
+    v.map(|c| c as f64 / 256.0)
+}
+
+fn fixed(v: Vec3) -> Fixed3 {
+    v.map(|c| (c * 256.0).round() as i64)
 }

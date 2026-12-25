@@ -2,8 +2,8 @@
 //! once, and each body is left its share.
 //!
 //! Seen from its two bodies a relation gives mirrored numbers: the same
-//! moment of touching, the same missing distance, opposite normals (every
-//! rounding in `fixed` is symmetric, `f(-v) == -f(v)`). So one visit can
+//! moment of touching, the same missing distance, opposite normals (floating
+//! point rounds `v` and `-v` alike, and so does `fixed`). So one visit can
 //! serve both, and the results are those of two visits to the last bit;
 //! `solver::relax_from_one_side` (tests) still works out every pair from
 //! both sides and must agree.
@@ -19,14 +19,15 @@
 //! passes of a pile asleep.
 
 use super::body::Body;
+use super::fixed::{add, sub, to_f32, to_fixed, Fixed3};
 use super::light_body::{is_light_for, Press};
-use super::pair_push::{capped, first_pushes, height, Wish, END_STEP, PUSH, PUSH_BITS, SPLIT_BITS};
+use super::pair_push::{capped, first_pushes, height, Wish, END_STEP};
 use super::relations::reach;
-use super::solver::{PassState, Scene};
+use super::solver::{start_offset, PassState, Scene};
 use crate::collision::fallback_normal::fallback_normal;
 use crate::collision::sphere_kernel::ContactModel;
 use crate::collision::sweep_toi::first_touch;
-use crate::fixed::{add, along, along_by, dot, length_and_unit, offset, part, ratio, scale, sub, unit, Fixed3, UNIT, UNIT_BITS};
+use crate::collision::vec3::{self, dot, scale};
 use rayon::prelude::*;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -59,21 +60,18 @@ struct Head {
 }
 
 /// The numbers of a relation that stay the same in every pass of the tick.
-///
-/// Range of the 32-bit fields: a share is a `ratio`, from 0 to `UNIT`
-/// (2^30); a first guess is `first_pushes`, at most 2^29 (see there).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Shape {
-    /// Centre distance at which the two touch.
-    reach: i64,
+    /// Center distance at which the two touch.
+    reach: f32,
     /// The first body's stored start minus the second's.
     apart: Fixed3,
     /// Each body's share of a correction of places if neither is above the
     /// other, by the capped masses, and of momentum, by the true ones.
-    placing: [i32; 2],
-    momentum: [i32; 2],
+    placing: [f32; 2],
+    momentum: [f32; 2],
     /// Relations assumed to push each body in the first pass.
-    first_pushes: [i32; 2],
+    first_pushes: [f32; 2],
 }
 
 // What one pass found (the flags of a pair in `Found`).
@@ -94,29 +92,18 @@ const TAKES_PRESS: u16 = 1 << 3;
 
 /// What one pass leaves of a relation that acts for its two bodies. Normals
 /// point from the second body to the first.
-///
-/// Range of the 32-bit fields: a moment is from 0 to `UNIT` (2^30), and no
-/// coordinate of a unit vector is beyond `UNIT` by more than its rounding
-/// (`fixed::tests::unit_vectors_have_length_one_at_every_size`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct PairOut {
     /// Moment up to which the bodies may travel in this pass (see `relax`).
-    until: i32,
+    until: f32,
     /// Moves the starts out of an overlap: the normal and each body's part.
-    start: [i32; 3],
+    start: [f32; 3],
     /// Moves the places where the bodies end the tick.
-    end: [i32; 3],
-    start_far: [i64; 2],
-    end_far: [i64; 2],
+    end: [f32; 3],
+    start_far: [f32; 2],
+    end_far: [f32; 2],
     /// The push on each body's momentum, with friction in the last pass.
     off: [Fixed3; 2],
-}
-
-/// A unit vector in 32 bits (see [`PairOut`]).
-#[inline]
-fn narrow(normal: Fixed3) -> [i32; 3] {
-    debug_assert!(normal.iter().all(|c| c.abs() <= UNIT + 4));
-    normal.map(|c| c as i32)
 }
 
 /// What one pass left of every relation.
@@ -150,7 +137,7 @@ pub(crate) type Rubs = [Fixed3; 2];
 pub(crate) struct PassMemory {
     pub pairs: PairTable,
     pub found: Found,
-    /// What light bodies leave their heavier neighbours, by entry of
+    /// What light bodies leave their heavier neighbors, by entry of
     /// `Relations`, before and after the pass.
     pub presses: [Vec<Press>; 2],
 }
@@ -181,8 +168,8 @@ impl PassMemory {
     /// Memory for `pairs` pairs and `entries` entries, full of what no tick
     /// could leave there.
     pub fn garbage(pairs: usize, entries: usize) -> Self {
-        let out = PairOut { until: -5, start: [i32::MAX; 3], end: [i32::MIN; 3], start_far: [i64::MAX / 4; 2], end_far: [-77_777_777; 2], off: [[1 << 50; 3]; 2] };
-        let shape = Shape { reach: -1, apart: [i64::MAX / 4; 3], placing: [i32::MAX; 2], momentum: [-1; 2], first_pushes: [0; 2] };
+        let out = PairOut { until: -5.0, start: [f32::MAX; 3], end: [f32::MIN; 3], start_far: [1e30; 2], end_far: [-77_777_777.0; 2], off: [[1 << 50; 3]; 2] };
+        let shape = Shape { reach: -1.0, apart: [i64::MAX / 4; 3], placing: [f32::MAX; 2], momentum: [-1.0; 2], first_pushes: [0.0; 2] };
         Self {
             pairs: PairTable {
                 owners: vec![u32::MAX; pairs],
@@ -231,9 +218,8 @@ impl Share<'_> {
     }
 
     #[inline]
-    fn toward(&self, normal: [i32; 3]) -> Fixed3 {
-        let sign = 1 - 2 * self.side as i64;
-        normal.map(|c| sign * i64::from(c))
+    fn toward(&self, normal: [f32; 3]) -> [f32; 3] {
+        if self.side == 0 { normal } else { normal.map(|c| -c) }
     }
 
     #[inline]
@@ -258,8 +244,8 @@ impl Share<'_> {
     }
 
     #[inline]
-    pub fn until(&self) -> i64 {
-        i64::from(self.out.until)
+    pub fn until(&self) -> f32 {
+        self.out.until
     }
 
     #[inline]
@@ -307,8 +293,8 @@ pub(crate) struct PassContext<'a> {
     pub bodies: &'a [Body],
     pub model: &'a ContactModel,
     /// A sleeper wakes when struck faster than this.
-    pub wake_speed: i64,
-    pub margin: i64,
+    pub wake_speed: f32,
+    pub margin: f32,
     pub first: bool,
     pub last: bool,
     /// Some body is struck. While none is, two sleepers do nothing to each
@@ -470,10 +456,10 @@ impl Shape {
         let [first, second] = ends.map(|i| &bodies[i as usize]);
         Self {
             reach: reach(first, second),
-            apart: offset(first.motion.pos, second.motion.pos),
+            apart: start_offset(first, second),
             placing: own_shares([capped(second.mass, first.mass), capped(first.mass, second.mass)]),
             momentum: own_shares([second.mass, first.mass]),
-            first_pushes: [first_pushes(first, second) as i32, first_pushes(second, first) as i32],
+            first_pushes: [first_pushes(first, second), first_pushes(second, first)],
         }
     }
 }
@@ -491,19 +477,11 @@ fn when(on: bool, flag: u16) -> u16 {
 /// One task's part of what a pass finds: flags, pushes and rubs.
 type Part<'a> = ((&'a mut [u16], &'a mut [PairOut]), &'a mut [Rubs]);
 
-/// Each body's share by its weight: the quotients `PairState::shares` took
-/// in every pass.
-///
-/// Two equal weights below 2^30 give exactly half each without a division:
-/// `ratio(w, 2w)` shifts nothing away below 2^31 and is `(w << 30) / 2w`
-/// (`equal_weights_share_in_halves`).
+/// Each body's share by its weight, as in `PairState::shares`.
 #[inline]
-fn own_shares(weights: [i64; 2]) -> [i32; 2] {
-    if weights[0] == weights[1] && (1..1 << 30).contains(&weights[0]) {
-        return [(UNIT / 2) as i32; 2];
-    }
+fn own_shares(weights: [f32; 2]) -> [f32; 2] {
     let both = weights[0] + weights[1];
-    weights.map(|weight| if both > 0 { ratio(weight, both) as i32 } else { 0 })
+    weights.map(|weight| weight / both)
 }
 
 impl Head {
@@ -530,7 +508,7 @@ impl Head {
     /// body does with it is in `solver::relax`.
     #[inline]
     fn visit(&self, shape: &Shape, a: &PassState, b: &PassState, cx: &PassContext) -> (u16, PairOut, Rubs) {
-        let mut out = PairOut { until: UNIT as i32, ..PairOut::default() };
+        let mut out = PairOut { until: 1.0, ..PairOut::default() };
         let mut rubs = Rubs::default();
         let mut flags = 0;
         // Two sleepers of which none is struck: nothing, without a look at
@@ -553,8 +531,8 @@ impl Head {
         } else {
             shape
         };
-        let start = sub(add(shape.apart, a.shift), b.shift);
-        let off = sub(a.off, b.off);
+        let start = to_f32(sub(add(shape.apart, a.shift), b.shift));
+        let off = to_f32(sub(a.off, b.off));
         let mut fixed = [0, 1].map(|s| self.has(s, IMMOVABLE) || sleeps[s]);
         // A sleeping body does not yield to what merely leans on it, but a
         // hit moves it at once: otherwise a pebble would stop a truck.
@@ -578,41 +556,34 @@ impl Head {
         }
         let model = cx.model;
         let sides = Sides { fixed, held: [a.held || self.has(0, HELD), b.held || self.has(1, HELD)], stopped: [a.stopped, b.stopped] };
-        let pushes = |counted: [u32; 2]| {
-            [0, 1].map(|s| if cx.first { i64::from(shape.first_pushes[s]) } else { i64::from(counted[s].max(1)) * PUSH })
-        };
-        let (placing, momentum) = (shape.placing.map(i64::from), shape.momentum.map(i64::from));
+        let pushes = |counted: [u32; 2]| if cx.first { shape.first_pushes } else { counted.map(|n| (n as f32).max(1.0)) };
         let reach = shape.reach;
+        // A pair overlapping at the start may not get closer; removing that
+        // overlap is the job of the start wishes.
+        let dist_sq = dot(start, start);
+        let distance = dist_sq.sqrt();
+        let target = reach.min(distance);
         // Overlapping at the start they touch at once, along the line of
-        // their centres, whatever the motion. A pair overlapping at the
-        // start may not get closer; removing that overlap is the job of the
-        // start wishes.
-        let overlap = reach * reach - dot(start, start);
-        let (target, at_start) = if overlap >= 0 {
-            let (length, normal) = length_and_unit(start).unwrap_or_else(|| (0, self.fallback(cx)));
-            (length, Some(Touch { time: 0, normal, up: height(model, normal) }))
-        } else {
-            (reach, None)
-        };
-        if overlap > 0 {
-            let Touch { normal, up, .. } = at_start.unwrap_or_default();
-            let mine = sides.shares(placing, up);
+        // their centers, whatever the motion.
+        let at_start = (dist_sq < reach * reach).then(|| self.touching(0.0, start, cx));
+        if let Some(Touch { normal, up, .. }) = at_start {
+            let mine = sides.shares(shape.placing, up);
             flags |= START;
-            out.start = narrow(normal);
-            out.start_far = mine.map(|mine| part(reach - target, mine));
+            out.start = normal;
+            out.start_far = mine.map(|mine| (reach - distance) * mine);
         }
         // Where the two bodies end up, and what momentum they keep, are
         // solved side by side from the same relation (see `PairState`).
-        let end = sub(sub(a.end, a.shift), sub(b.end, b.shift));
+        let end = to_f32(sub(sub(a.end, a.shift), sub(b.end, b.shift)));
         let end_touch = self.touch(start, end, reach, at_start, cx);
         // How much closer than touching they would end along the normal,
         // and the height of the first above the second if one rests on the
         // other.
-        let mut end_contact = (0, 0);
+        let mut end_contact = (0.0, 0.0);
         if let Some(Touch { time, normal, up }) = end_touch {
             let resting = sides.resting_height(end, up, model);
-            let mine = sides.shares(placing, resting);
-            let error = target - along(add(start, end), normal);
+            let mine = sides.shares(shape.placing, resting);
+            let error = target - dot(vec3::add(start, end), normal);
             end_contact = (error, resting);
             flags |= END_TOUCH;
             // A correction across the free path can run out of room in
@@ -620,16 +591,16 @@ impl Head {
             // error fits well inside the margin. Later passes can then
             // finish the correction. Reserve the final pass for friction.
             if !cx.last && error > cx.margin {
-                let remaining = ratio(cx.margin, 2 * error);
-                out.until = (time + part(UNIT - time, remaining)) as i32;
+                let remaining = 0.5 * cx.margin / error;
+                out.until = time + (1.0 - time) * remaining;
             }
-            if error > 0 {
+            if error > 0.0 {
                 flags |= END_PUSH;
-                out.end = narrow(normal);
-                out.end_far = mine.map(|mine| part(error, part(mine, END_STEP)));
+                out.end = normal;
+                out.end_far = mine.map(|mine| error * mine * END_STEP);
             }
             if cx.last {
-                rubs = rub(end, normal, mine, split(mine, pushes([a.end_pushes, b.end_pushes])), model);
+                rubs = rub(end, normal, mine, split(mine, pushes([a.end_pushes, b.end_pushes])), model).map(to_fixed);
             }
         }
         // The momentum of a pair with a much lighter body is worked out by
@@ -643,72 +614,86 @@ impl Head {
         let same = off == end;
         let off_touch = if same { end_touch } else { self.touch(start, off, reach, at_start, cx) };
         if let Some(Touch { normal, up, .. }) = off_touch {
-            let (error, resting) = if same { end_contact } else { (target - along(add(start, off), normal), sides.resting_height(off, up, model)) };
-            let mine = sides.shares(momentum, resting);
+            let (error, resting) = if same {
+                end_contact
+            } else {
+                (target - dot(vec3::add(start, off), normal), sides.resting_height(off, up, model))
+            };
+            let mine = sides.shares(shape.momentum, resting);
             let split = split(mine, pushes([a.off_pushes, b.off_pushes]));
-            flags |= OFF_TOUCH | when(error > 0, OFF_PUSH);
+            flags |= OFF_TOUCH | when(error > 0.0, OFF_PUSH);
             // A body pushed by `n` relations at once would overshoot if each
             // acted alone, so each relation corrects `1 / (w·n + w'·n')` of
             // its error, `w` and `w'` being the two bodies' shares (mass
             // splitting, Tonge et al. 2012). Both bodies use the same
             // number, so a push and its counter-push stay equal.
-            if error > 0 {
-                if pushed[0] {
-                    out.off[0] = along_by(normal, error, (mine[0] << SPLIT_BITS) / split);
-                }
-                if pushed[1] {
-                    out.off[1] = along_by(normal, error, (mine[1] << SPLIT_BITS) / split).map(|c| -c);
+            let mut push = [[0.0; 3]; 2];
+            if error > 0.0 {
+                for s in 0..2 {
+                    if pushed[s] {
+                        let far = error * mine[s] / split;
+                        push[s] = scale(normal, if s == 0 { far } else { -far });
+                    }
                 }
             }
             if cx.last {
+                // Rounded once, together with the push.
                 let rubbed = rub(off, normal, mine, split, model);
-                out.off = [add(out.off[0], rubbed[0]), add(out.off[1], rubbed[1])];
+                push = [vec3::add(push[0], rubbed[0]), vec3::add(push[1], rubbed[1])];
             }
+            out.off = push.map(to_fixed);
         }
         (flags, out, rubs)
+    }
+
+    /// The two touching at `time`, their centers `at` apart.
+    #[inline]
+    fn touching(&self, time: f32, at: [f32; 3], cx: &PassContext) -> Touch {
+        let normal = self.unit(at, cx);
+        Touch { time, normal, up: height(cx.model, normal) }
     }
 
     /// How the two touch while the first moves by `motion` more than the
     /// second. `at_start`: they touch from the start.
     #[inline(always)]
-    fn touch(&self, start: Fixed3, motion: Fixed3, reach: i64, at_start: Option<Touch>, cx: &PassContext) -> Option<Touch> {
+    fn touch(&self, start: [f32; 3], motion: [f32; 3], reach: f32, at_start: Option<Touch>, cx: &PassContext) -> Option<Touch> {
         if at_start.is_some() {
             return at_start;
         }
         let (time, at) = first_touch(start, motion, reach)?;
-        let normal = self.unit(at, cx);
-        Some(Touch { time, normal, up: height(cx.model, normal) })
+        Some(self.touching(time, at, cx))
     }
 
     /// The two meet during the tick with a closing normal speed above the
     /// waking speed. In particular, an overlapping pair can touch at time
     /// zero while sliding past or separating from each other.
     #[inline]
-    fn strikes(&self, start: Fixed3, off: Fixed3, reach: i64, cx: &PassContext) -> bool {
+    fn strikes(&self, start: [f32; 3], off: [f32; 3], reach: f32, cx: &PassContext) -> bool {
         let speed = cx.wake_speed.abs();
-        dot(off, off) > speed * speed && first_touch(start, off, reach).is_some_and(|(_, at)| along(off, self.unit(at, cx)) < -speed)
+        dot(off, off) > speed * speed && first_touch(start, off, reach).is_some_and(|(_, at)| dot(off, self.unit(at, cx)) < -speed)
     }
 
     #[inline]
-    fn unit(&self, v: Fixed3, cx: &PassContext) -> Fixed3 {
-        unit(v).unwrap_or_else(|| self.fallback(cx))
+    fn unit(&self, v: [f32; 3], cx: &PassContext) -> [f32; 3] {
+        let len = dot(v, v).sqrt();
+        if len > 1e-3 { scale(v, 1.0 / len) } else { self.fallback(cx) }
     }
 
     #[cold]
-    fn fallback(&self, cx: &PassContext) -> Fixed3 {
+    fn fallback(&self, cx: &PassContext) -> [f32; 3] {
         let [a, b] = self.bodies.map(|i| cx.bodies[i as usize].key);
         fallback_normal(a, b)
     }
 }
 
 /// When two bodies first touch, and how.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy)]
 struct Touch {
-    time: i64,
+    time: f32,
     /// From the second body to the first.
-    normal: Fixed3,
+    normal: [f32; 3],
     /// How much the first is above the second along the normal (`height`).
-    up: i64,
+    up: f32,
 }
 
 /// What a pass needs to know of the two bodies besides their motion.
@@ -724,111 +709,51 @@ impl Sides {
     /// Height `up` of the first body above the second (see `shares`) if one
     /// of them rests on the other, else 0.
     #[inline]
-    fn resting_height(&self, motion: Fixed3, up: i64, model: &ContactModel) -> i64 {
-        let (below, above) = if up > 0 { (1, 0) } else { (0, 1) };
+    fn resting_height(&self, motion: [f32; 3], up: f32, model: &ContactModel) -> f32 {
+        let (below, above) = if up > 0.0 { (1, 0) } else { (0, 1) };
         let resting = self.held[below] && (self.stopped[above] || dot(motion, motion) <= model.resting_sq);
-        if resting { up } else { 0 }
+        if resting { up } else { 0.0 }
     }
 
     /// Each body's share of a correction. `own`: the shares if neither is
-    /// above the other. `height` (of the first above the second, -1 to 1 in
-    /// 2^30ths) shifts the correction to the upper of two bodies resting on
-    /// each other, whatever they weigh.
+    /// above the other. `height` (of the first above the second, -1 to 1)
+    /// shifts the correction to the upper of two bodies resting on each
+    /// other, whatever they weigh.
     #[inline]
-    fn shares(&self, own: [i64; 2], height: i64) -> [i64; 2] {
-        let share = |own: i64, height: i64| if height < 0 { part(own, UNIT + height) } else { own + part(UNIT - own, height) };
+    fn shares(&self, own: [f32; 2], height: f32) -> [f32; 2] {
+        let share = |own: f32, height: f32| if height < 0.0 { own * (1.0 + height) } else { own + (1.0 - own) * height };
         match self.fixed {
             [false, false] => [share(own[0], height), share(own[1], -height)],
-            [false, true] => [UNIT, 0],
-            [true, false] => [0, UNIT],
+            [false, true] => [1.0, 0.0],
+            [true, false] => [0.0, 1.0],
             // Neither takes part.
-            [true, true] => [0, 0],
+            [true, true] => [0.0, 0.0],
         }
     }
 }
 
-/// The number of relations a correction is split over, in [`SPLIT_BITS`].
+/// The number of relations a correction is split over.
 #[inline]
-fn split(mine: [i64; 2], pushes: [i64; 2]) -> i64 {
-    (mine[0] * pushes[0] + mine[1] * pushes[1]) >> (UNIT_BITS + PUSH_BITS - SPLIT_BITS)
+fn split(mine: [f32; 2], pushes: [f32; 2]) -> f32 {
+    mine[0] * pushes[0] + mine[1] * pushes[1]
 }
 
 /// What friction takes from each body's displacement, `motion` being the
 /// first's minus the second's.
 #[inline]
-fn rub(motion: Fixed3, normal: Fixed3, mine: [i64; 2], split: i64, model: &ContactModel) -> Rubs {
-    let tangent = sub(motion, scale(normal, along(motion, normal)));
-    let most = (UNIT << SPLIT_BITS) / split.max(1);
-    let friction = model.friction.min(most);
-    [scale(tangent, -part(mine[0], friction)), scale(tangent, part(mine[1], friction))]
+fn rub(motion: [f32; 3], normal: [f32; 3], mine: [f32; 2], split: f32, model: &ContactModel) -> [[f32; 3]; 2] {
+    let tangent = vec3::sub(motion, scale(normal, dot(motion, normal)));
+    let friction = model.friction.min(1.0 / split);
+    [scale(tangent, -mine[0] * friction), scale(tangent, mine[1] * friction)]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::collision::{BoxWalls, GrainMotion, SleepParams, SphereBody, SphereParams};
 
-    /// The short way for equal weights gives what the division gives, up to
-    /// its bound; beyond it, and for unequal weights, the division is taken.
+    /// A pass reads and writes these once per pair: keep them small.
     #[test]
-    fn equal_weights_share_in_halves() {
-        for weight in [1, 2, 3, 999, 1 << 20, (1 << 30) - 2, (1 << 30) - 1] {
-            assert_eq!(ratio(weight, 2 * weight), UNIT / 2, "{weight}");
-            assert_eq!(own_shares([weight; 2]), [(UNIT / 2) as i32; 2]);
-        }
-        for weight in [1 << 30, (1 << 30) + 1, i64::from(u32::MAX) - 1, i64::from(u32::MAX), 2 * i64::from(u32::MAX)] {
-            assert_eq!(own_shares([weight; 2]), [ratio(weight, 2 * weight) as i32; 2], "{weight}");
-        }
-        assert_eq!(own_shares([1, 3]), [ratio(1, 4) as i32, ratio(3, 4) as i32]);
-        assert_eq!(own_shares([0, 0]), [0, 0]);
-    }
-
-    /// What is stored in 32 bits fits them for the smallest and the biggest
-    /// spheres and the least and greatest masses, and the records keep
-    /// their sizes.
-    #[test]
-    fn narrow_fields_hold_the_extremes() {
-        assert_eq!((size_of::<Head>(), size_of::<Shape>(), size_of::<PairOut>()), (12, 56, 112));
-        let params = SphereParams {
-            diameter: 2_000,
-            walls: BoxWalls::OPEN,
-            gravity: [0, -50, 0],
-            contact_margin: 0,
-            linear_damping: crate::Fraction::new(0.9),
-            tangent_friction: crate::Fraction::new(0.2),
-            sleep: SleepParams::OFF,
-        };
-        let sizes = [1, 2, 1_999, SphereParams::LARGEST];
-        let masses = [1, 2, 1_000_000, u32::MAX - 1, SphereBody::IMMOVABLE];
-        let mut bodies = Vec::new();
-        for (d, &diameter) in sizes.iter().enumerate() {
-            for (m, &mass) in masses.iter().enumerate() {
-                let motion = GrainMotion { pos: [i32::MIN + d as i32, 0, i32::MAX - m as i32], vel: [0; 3], rest: 0 };
-                bodies.push(Body::new(bodies.len() as u64, motion, SphereBody { diameter, mass }, false, &params));
-            }
-        }
-        for a in 0..bodies.len() as u32 {
-            for b in 0..bodies.len() as u32 {
-                let shape = Shape::new([a, b], &bodies);
-                let [first, second] = [a, b].map(|i| &bodies[i as usize]);
-                // The wide numbers the narrow ones were cut from.
-                let pushes = [first_pushes(first, second), first_pushes(second, first)];
-                assert!(pushes.iter().all(|&p| (PUSH..=1 << 29).contains(&p)), "{pushes:?}");
-                assert_eq!(shape.first_pushes.map(i64::from), pushes);
-                let weights = [capped(second.mass, first.mass), capped(first.mass, second.mass)];
-                let both = weights[0] + weights[1];
-                assert_eq!(shape.placing.map(i64::from), weights.map(|w| ratio(w, both)));
-                let both = first.mass + second.mass;
-                assert_eq!(shape.momentum.map(i64::from), [ratio(second.mass, both), ratio(first.mass, both)]);
-                assert!(shape.placing.iter().chain(&shape.momentum).all(|&share| (0..=UNIT).contains(&i64::from(share))));
-            }
-        }
-        // A unit vector along any direction, also from the fallback.
-        for v in [[1, 0, 0], [-1, 0, 0], [1, 1, 1], [-3, 4, 0], [(1 << 30) - 1; 3], [1, -(1 << 30) + 1, 1 << 29]] {
-            let n = unit(v).unwrap();
-            assert_eq!(narrow(n).map(i64::from), n);
-        }
-        let n = fallback_normal(3, u64::MAX);
-        assert_eq!(narrow(n).map(i64::from), n);
+    fn the_records_of_a_pair_stay_small() {
+        assert_eq!((size_of::<Head>(), size_of::<Shape>(), size_of::<PairOut>()), (12, 56, 96));
     }
 }

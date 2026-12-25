@@ -50,8 +50,6 @@ On startup:
 | Reflections | Static cubemap | Screen-quad fake |
 | Visibility | Frustum (always) + occlusion queries | Frustum + PVS for static geometry |
 
-*(The last five rows are restored from the first project plan, [f380b2c](https://github.com/UnbrokenTechnology/latchengine/blob/f380b2c/.github/copilot-instructions.md), section 4.4.)*
-
 It's not important that the fallback matches the GPU output pixel-for-pixel, just that it looks visually similar.
 
 All strategies → visually similar results, only performance varies.
@@ -126,8 +124,8 @@ Logarithmic reallocations, amortized O(1) like Vec.
 - Features such as reflections, water surfaces and light rays are easy to implement in a way that does not harm performance.
 - If the engine has solved shadows, a developer turns them on without worrying about how they work.
 - No per-feature design yet; no promise of which tier gets which technique.
-- Built today (wgpu 3D scene): sun, sky, ambient, shadows and distance fog on by default; frustum culling. Not built: transparency.
-- Ideas not decided (Reddit Post 2): a library of checkbox effects (alpha fog, volumetric clouds, water, smoke, fur and grass), pre-compiled shaders for sub-second loading, viewports (render to a virtual screen shown anywhere). Whether "no custom shaders" means no shader language at all or an engine-owned one is open. See [`docs/design-status.md`](../../docs/design-status.md#rendering-effects).
+- Built (wgpu 3D scene): sun, sky, ambient, shadows and distance fog on by default; frustum culling. Not built: transparency.
+- Ideas not decided: a library of checkbox effects (alpha fog, volumetric clouds, water, smoke, fur and grass), pre-compiled shaders for sub-second loading, viewports (render to a virtual screen shown anywhere). Whether "no custom shaders" means no shader language at all or an engine-owned one is open. See [`docs/design-status.md`](../../docs/design-status.md#rendering-effects).
 
 ## Effect IR (Future)
 

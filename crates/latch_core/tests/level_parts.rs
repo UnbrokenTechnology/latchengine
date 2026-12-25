@@ -1,25 +1,20 @@
 //! Use the level tools without a schedule, then check the default assembly.
 use latch_core::{
-    level::{
-        geometry::{Solid, UNIT_STEPS, WHOLE},
-        index::Index,
-        motion::Scene,
-        NORMAL,
-    },
+    glam::DVec3,
+    level::{geometry::Solid, index::Index, motion::Scene, NORMAL},
     Body, Game, Key, LevelBox, Position, Velocity,
 };
 
 #[test]
 fn geometry_index_and_sweep_agree() {
     let wall = Solid::new(0, LevelBox::metres([1.05, 0., 0.], [0.1, 4., 4.]).unwrap());
-    let start = [60_000 * UNIT_STEPS, 0, 0];
-    let travel = [20_000 * UNIT_STEPS, 0, 0];
-    let (segment, radius) = (60_000 * UNIT_STEPS, 30_000 * UNIT_STEPS);
-    let contact = wall.contact(start, segment, radius);
-    assert_eq!(contact.gap, 10_000 * UNIT_STEPS);
-    assert_eq!(contact.normal, [-WHOLE, 0, 0]);
-    let (t, hit) = wall.cast(start, travel, segment, radius).unwrap();
-    assert_eq!(t, WHOLE / 2);
+    let start = DVec3::new(60_000., 0., 0.);
+    let travel = DVec3::new(20_000., 0., 0.);
+    let contact = wall.contact(start, 60_000., 30_000.);
+    assert_eq!(contact.gap, 10_000.);
+    assert_eq!(contact.normal, -DVec3::X);
+    let (t, hit) = wall.cast(start, travel, 60_000., 30_000.).unwrap();
+    assert_eq!(t, 0.5);
     let area = wall.bounds();
     let index = Index::new([wall]);
     let mut ids = Vec::new();

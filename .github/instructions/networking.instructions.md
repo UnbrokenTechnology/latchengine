@@ -25,7 +25,7 @@ applyTo: "crates/latch_net/**"
 ```rust
 // ✅ ALLOWED
 let pos = entity.position + velocity * FIXED_DT;
-let mut rng = info.rng(key); // seed, tick and entity; see docs/same-bits.md
+let mut rng = chunk.rolls::<CriticalHit>()?.of(key); // a declared random stream; see docs/same-bits.md
 
 // ❌ FORBIDDEN
 let time = std::time::SystemTime::now();  // Non-deterministic
@@ -58,7 +58,7 @@ Average input-to-action latency: ~8 ms (half a tick).
 
 ### State history
 
-- Target: keep the states of the last 16 ticks next to the current one (Reddit Post 2: extra "previous" states, "1-tick ago", "2-ticks ago", ...). A tick-stamped input that arrives late restores its tick and re-simulates to now. Replay gives the same bits on any number of servers.
+- Target: keep the states of the last 16 ticks next to the current one. A tick-stamped input that arrives late restores its tick and re-simulates to now. Replay gives the same bits on any number of servers.
 - Built: `Simulation::save`/`restore` copy one whole tick boundary (`Snapshot`); restore and re-run give the same bits (`tests/schedule_replay.rs`, `tests/schedule_two_servers.rs`).
 - Built: the 16-tick history and tick-stamped late inputs ([`docs/rollback.md`](../../docs/rollback.md)); the embedded server, its client and the transport traits ([`docs/embedded-server.md`](../../docs/embedded-server.md)).
 - Not built: a transport over a network (QUIC, deltas, CRC), [#25](https://github.com/UnbrokenTechnology/latchengine/issues/25).
@@ -68,12 +68,12 @@ Average input-to-action latency: ~8 ms (half a tick).
 
 ### Cells
 
-- Fixed spatial regions (~192 m grid, tunable)
+- Fixed spatial regions (192 m unless the game sets another size; 48 m is the planned default)
 - One cell = one authoritative server instance
 - Handoff via snapshot → transfer → resume (no dual authority)
-- Built for servers in one process: the exchange, hand-over and border copies ([`docs/border-exchange.md`](../../docs/border-exchange.md)). Which server owns a cell is one function, `latch_net::authority::AuthorityMap`; the hash ring is not built.
+- Built for servers in one process: the exchange, hand-over and border copies ([`docs/border-exchange.md`](../../docs/border-exchange.md)). Which server owns a cell is one function, `latch_net::authority::AuthorityMap`; Hilbert ranges are not built.
 
-> **Idea to try (not decided, not implemented):** assign servers contiguous ranges of cells along a Hilbert curve, sized by entity count, and rebalance by moving range boundaries. See `docs/hilbert-curve-sharding.md`. The fixed cells and consistent hash ring described here remain the current design.
+> **Decided, not built:** each server owns one contiguous range of cells along a Hilbert curve, and the ends of the ranges move to keep the load even. See `docs/hilbert-curve-sharding.md`.
 
 ### Combat Bubbles
 
@@ -100,7 +100,7 @@ Single executable can be leader, worker, or relay (roles are logical).
 - **WAN**: --join seed.host:7946
 - **Membership**: Gossip protocol (SWIM-style)
 - **Leader election**: Embedded Raft (no external etcd)
-- **Scheduling**: Consistent hash ring
+- **Scheduling**: Contiguous ranges of cells along a Hilbert curve
 
 ### Lifecycle
 
@@ -149,14 +149,14 @@ Server maintains rewind buffer:
 const TICK_MS: u32 = 16; // 62.5 Hz
 const INPUT_BUFFER_TICKS: u32 = 2;
 const ROLLBACK_WINDOW_TICKS: u32 = 16;
-const CELL_SIZE_METERS: f32 = 192.0;
+const CELL_SIZE_METERS: i32 = 48;
 const BUBBLE_SIZE_PLAYERS: usize = 16;
 const TARGET_RTT_MS: u32 = 40;
 ```
 
 ## MMO Scaling
 
-- Cell size: 128-256 m with 2-cell hysteresis
+- Cell size: 48 m, or what the game sets
 - Bubble size: 2-16 players
 - Target RTT: ≤40 ms (~2.5 ticks)
-- Workers auto-balance load via consistent hashing
+- Workers balance load by moving the ends of their ranges

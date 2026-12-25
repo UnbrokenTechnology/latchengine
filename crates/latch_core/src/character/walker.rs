@@ -52,14 +52,8 @@ pub enum WalkerError {
     #[error("room width and depth must be positive")]
     Bounds,
 }
-/// The corner of a room around the origin.
-fn corner(width: f64, depth: f64) -> Result<Position, UnitError> {
-    Position::metres(width * 0.5, 0., depth * 0.5)
-}
 pub fn flat_motor(width: f64, depth: f64) -> Result<System, WalkerError> {
-    keep_inside(corner(width, depth)?)
-}
-fn keep_inside(half: Position) -> Result<System, WalkerError> {
+    let half = Position::metres(width * 0.5, 0., depth * 0.5)?;
     if half.x <= 0 || half.z <= 0 {
         return Err(WalkerError::Bounds);
     }

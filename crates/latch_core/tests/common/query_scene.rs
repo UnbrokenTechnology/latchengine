@@ -170,7 +170,11 @@ const STEPS: i128 = Ray::STEPS as i128;
 
 /// First step of the ray from `a` to `b` whose point is in the thing. The
 /// distance falls, then rises: find its lowest step, then the first inside.
+/// A thing without a size is never hit.
 pub fn first_step(thing: &Thing, a: Position, b: Position) -> Option<u32> {
+    if thing.radius == 0 {
+        return None;
+    }
     let (a, b) = (parts(a), parts(b));
     let away = |step: i128| {
         let p = [0, 1, 2].map(|i| a[i] * STEPS + (b[i] - a[i]) * step);
