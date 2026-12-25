@@ -26,9 +26,9 @@ pub struct Proposal {
 /// Every server makes the same calls in the same order, so an
 /// implementation may wait in each for what the others send.
 pub trait Neighbours: Send {
-    /// Tell every server `mine` and return all proposals, `mine` included,
-    /// in an order that is the same on every server.
-    fn agree(&mut self, mine: Proposal) -> Result<Vec<Proposal>, SimError>;
+    /// Tell every server `mine` and put all proposals, `mine` included, into
+    /// the empty `all`, in an order that is the same on every server.
+    fn agree(&mut self, mine: Proposal, all: &mut Vec<Proposal>) -> Result<(), SimError>;
 
     /// At the boundary before `sim`'s next tick: hand over what another
     /// server owns now, take what comes in, and replace the border copies.

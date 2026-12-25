@@ -43,6 +43,12 @@ impl EntitySlot {
             location: None,
         }
     }
+
+    /// The next entity here is another one: old handles go stale.
+    fn leave(&mut self) {
+        debug_assert!(self.location.is_none());
+        self.generation = self.generation.wrapping_add(1);
+    }
 }
 
 #[derive(Debug, Error)]
@@ -81,6 +87,8 @@ pub struct World {
     systems: SystemRegistry,
     slots: Vec<EntitySlot>,
     free_list: Vec<EntityId>,
+    /// Memory for `flush_despawns`.
+    moves: Vec<(usize, usize)>,
     live_count: usize,
 }
 
@@ -97,6 +105,7 @@ impl World {
             systems: SystemRegistry::new(),
             slots: Vec::new(),
             free_list: Vec::new(),
+            moves: Vec::new(),
             live_count: 0,
         }
     }
@@ -331,7 +340,9 @@ impl World {
             .get_mut(entity_id as usize)
             .ok_or(WorldError::UnknownEntityIndex { entity_id })?;
         slot.location = None;
-        self.finish_despawn(entity_id)
+        slot_mut(&mut self.slots, entity_id)?.leave();
+        self.free_list.push(entity_id);
+        Ok(())
     }
 
     pub fn despawn(&mut self, entity: Entity) -> Result<(), WorldError> {
@@ -359,54 +370,32 @@ impl World {
     }
 
     pub fn flush_despawns(&mut self) -> Result<(), WorldError> {
-        let archetype_ids: Vec<ArchetypeId> = self
-            .storages
-            .iter()
-            .filter(|(_, entry)| !entry.pending_despawns.is_empty())
-            .map(|(id, _)| *id)
-            .collect();
-
-        for archetype_id in archetype_ids {
-            let mut victims = Vec::new();
-            let mut move_updates = Vec::new();
-            {
-                let entry = self
-                    .storages
-                    .get_mut(&archetype_id)
-                    .ok_or(WorldError::MissingArchetype { archetype_id })?;
-                if entry.pending_despawns.is_empty() {
-                    continue;
-                }
-                entry.pending_despawns.sort_unstable();
-                entry.pending_despawns.dedup();
-
-                for &row in &entry.pending_despawns {
-                    victims.push(entry.storage.entity_id_at(row)?);
-                }
-
-                let mut move_rows = Vec::new();
-                entry.storage.free_bulk_swap_remove(
-                    entry.pending_despawns.clone(),
-                    |from, to| {
-                        move_rows.push((from, to));
-                    },
-                )?;
-                entry.pending_despawns.clear();
-
-                for (_from, to) in move_rows {
-                    let entity_id = entry.storage.entity_id_at(to)?;
-                    move_updates.push((entity_id, to));
-                }
+        let Self {
+            storages,
+            slots,
+            free_list,
+            moves,
+            ..
+        } = self;
+        for (&archetype, entry) in storages.iter_mut() {
+            let (storage, gone) = (&mut entry.storage, &mut entry.pending_despawns);
+            if gone.is_empty() {
+                continue;
             }
-
-            for entity_id in victims {
-                self.finish_despawn(entity_id)?;
+            gone.sort_unstable();
+            gone.dedup();
+            for &row in gone.iter() {
+                let id = storage.entity_id_at(row)?;
+                slot_mut(slots, id)?.leave();
+                free_list.push(id);
             }
-            for (entity_id, row) in move_updates {
-                self.update_entity_location(entity_id, archetype_id, row)?;
+            storage.free_bulk_swap_remove(gone, moves)?;
+            gone.clear();
+            for &(_, row) in moves.iter() {
+                let id = storage.entity_id_at(row)?;
+                slot_mut(slots, id)?.location = Some(SlotLocation { archetype, row });
             }
         }
-
         Ok(())
     }
 
@@ -579,39 +568,11 @@ impl World {
         slot.location = Some(loc);
         Ok(())
     }
+}
 
-    fn finish_despawn(&mut self, entity_id: EntityId) -> Result<(), WorldError> {
-        let slot = self
-            .slots
-            .get_mut(entity_id as usize)
-            .ok_or(WorldError::UnknownEntityIndex { entity_id })?;
-        debug_assert!(slot.location.is_none());
-        slot.generation = slot.generation.wrapping_add(1);
-        self.free_list.push(entity_id);
-        Ok(())
-    }
-
-    fn update_entity_location(
-        &mut self,
-        entity_id: EntityId,
-        archetype: ArchetypeId,
-        row: usize,
-    ) -> Result<(), WorldError> {
-        let slot = self
-            .slots
-            .get_mut(entity_id as usize)
-            .ok_or(WorldError::UnknownEntityIndex { entity_id })?;
-        match &mut slot.location {
-            Some(loc) => {
-                debug_assert_eq!(loc.archetype, archetype);
-                loc.row = row;
-            }
-            None => {
-                slot.location = Some(SlotLocation { archetype, row });
-            }
-        }
-        Ok(())
-    }
+fn slot_mut(slots: &mut [EntitySlot], id: EntityId) -> Result<&mut EntitySlot, WorldError> {
+    let slot = slots.get_mut(id as usize);
+    slot.ok_or(WorldError::UnknownEntityIndex { entity_id: id })
 }
 
 impl Default for World {

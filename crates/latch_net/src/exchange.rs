@@ -1,6 +1,6 @@
 //! The exchange between the servers of one world (`docs/border-exchange.md`).
 
-use crate::territory::{ExchangeError, Territory};
+use crate::territory::{ExchangeError, Sorted, Territory};
 use crate::transport::{PeerEnd, PeerPacket};
 use crate::NodeId;
 use latch_core::scheduler::{EntityBatch, Neighbours, Proposal, SimError, Simulation, TickInputs};
@@ -29,6 +29,18 @@ pub struct BorderExchange {
     patience: Duration,
     waited: Duration,
     traffic: TrafficMeter,
+    // Memory for the next tick.
+    sorted: Sorted,
+    /// Per server in the order of `nodes`. What a server sent takes the
+    /// place of what was sent to it, so that the memory goes back and forth.
+    packets: Vec<Packet>,
+    shares: Vec<TickInputs>,
+}
+
+#[derive(Default)]
+struct Packet {
+    handed: EntityBatch,
+    copies: EntityBatch,
 }
 
 struct Peer {
@@ -93,6 +105,9 @@ impl BorderExchange {
         Self {
             peers: peers.collect(),
             me: index(me),
+            sorted: Sorted::default(),
+            packets: nodes.iter().map(|_| Packet::default()).collect(),
+            shares: vec![TickInputs::new(); nodes.len()],
             nodes,
             territory,
             patience: PATIENCE,
@@ -142,7 +157,7 @@ impl BorderExchange {
 }
 
 impl Neighbours for BorderExchange {
-    fn agree(&mut self, mine: Proposal) -> Result<Vec<Proposal>, SimError> {
+    fn agree(&mut self, mine: Proposal, all: &mut Vec<Proposal>) -> Result<(), SimError> {
         let (tick, ours) = (mine.tick, self.territory.terms());
         for peer in 0..self.peers.len() {
             let proposal = mine.clone();
@@ -154,7 +169,7 @@ impl Neighbours for BorderExchange {
                 },
             )?;
         }
-        let mut all = vec![mine];
+        all.push(mine);
         for peer in 0..self.peers.len() {
             let PeerPacket::Proposal { terms, proposal } = self.next(peer, tick)? else {
                 return Err(self.out_of_turn(peer, tick));
@@ -171,38 +186,47 @@ impl Neighbours for BorderExchange {
         }
         // `peers` is in node order; this server's own goes to its place.
         all[..=self.me].rotate_left(1);
-        Ok(all)
+        Ok(())
     }
 
     fn exchange(&mut self, sim: &mut Simulation) -> Result<(), SimError> {
         let tick = sim.tick_number();
         let start = Instant::now();
-        let sorted = self.territory.sort(sim.world(), &self.nodes, self.me)?;
+        let Self {
+            territory,
+            sorted,
+            packets,
+            ..
+        } = self;
+        territory.sort(sim.world(), &self.nodes, self.me, sorted)?;
         // Everything is read before anything leaves: a hand-over moves rows.
-        let mut copies = gather(sim, &sorted.copied)?;
-        let handed = gather(sim, &sorted.handed)?;
-        for batch in handed.iter().filter(|batch| !batch.is_empty()) {
-            sim.release(batch)?;
+        for (node, packet) in packets.iter_mut().enumerate() {
+            sim.gather(&sorted.copied[node], &mut packet.copies)?;
+            sim.gather(&sorted.handed[node], &mut packet.handed)?;
         }
-        // What left and is still near enough to matter here.
-        let mut held = vec![std::mem::take(&mut copies[self.me])];
-        let count = |batches: &[EntityBatch]| batches.iter().map(|b| b.len() as u64).sum::<u64>();
-        let bytes = copies.iter().chain(&handed).map(|b| b.byte_len() as u64);
         let mut sent = Traffic {
             exchanges: 1,
-            handed_out: count(&handed),
-            copies_out: count(&copies),
-            bytes_out: bytes.sum(),
             ..Traffic::default()
         };
-        let mut packets: Vec<_> = handed.into_iter().zip(copies).map(Some).collect();
+        // What left and is still near enough to matter stays, as the copies
+        // of this server's own packet.
+        sent.copies_held = packets[self.me].copies.len() as u64;
+        for (node, packet) in packets.iter().enumerate() {
+            if !packet.handed.is_empty() {
+                sim.release(&packet.handed)?;
+            }
+            if node != self.me {
+                sent.handed_out += packet.handed.len() as u64;
+                sent.copies_out += packet.copies.len() as u64;
+                sent.bytes_out += (packet.handed.byte_len() + packet.copies.byte_len()) as u64;
+            }
+        }
         for peer in 0..self.peers.len() {
-            let packet = packets[self.peers[peer].node].take();
-            let (handed, copies) = packet.expect("one packet per server");
+            let packet = std::mem::take(&mut self.packets[self.peers[peer].node]);
             let packet = PeerPacket::Border {
                 tick,
-                handed,
-                copies,
+                handed: packet.handed,
+                copies: packet.copies,
             };
             self.send(peer, packet)?;
         }
@@ -219,17 +243,20 @@ impl Neighbours for BorderExchange {
                 } if at == tick => {
                     sim.insert_batch(&handed)?;
                     sent.handed_in += handed.len() as u64;
-                    held.push(copies);
+                    sent.copies_held += copies.len() as u64;
+                    self.packets[self.peers[peer].node] = Packet { handed, copies };
                 }
                 _ => return Err(self.out_of_turn(peer, tick)),
             }
             sent.receiving += start.elapsed();
         }
         let start = Instant::now();
-        sim.set_ghost_batches(&held)?;
+        // This server's own first, then in the order of the servers.
+        let own = std::iter::once(self.me);
+        let nodes = own.chain(self.peers.iter().map(|peer| peer.node));
+        sim.set_ghost_batches(nodes.map(|node| &self.packets[node].copies))?;
         sim.set_copy_margin(Some(self.territory.margin()));
         sent.receiving += start.elapsed();
-        sent.copies_held = count(&held);
         self.traffic.count(|t| {
             t.exchanges += sent.exchanges;
             t.handed_out += sent.handed_out;
@@ -245,16 +272,15 @@ impl Neighbours for BorderExchange {
 
     fn share_inputs(&mut self, sim: &Simulation, inputs: &mut TickInputs) -> Result<(), SimError> {
         let tick = sim.tick_number();
-        let mut shares = vec![TickInputs::new(); self.nodes.len()];
         for key in inputs.keys().filter(|&key| sim.contains(key)) {
             self.territory.copy_holders(sim, key, |node| {
                 if let Ok(index) = self.nodes.binary_search(&node) {
-                    shares[index].merge_entity(inputs, key);
+                    self.shares[index].merge_entity(inputs, key);
                 }
             });
         }
         for peer in 0..self.peers.len() {
-            let inputs = std::mem::take(&mut shares[self.peers[peer].node]);
+            let inputs = std::mem::take(&mut self.shares[self.peers[peer].node]);
             self.send(peer, PeerPacket::Inputs { tick, inputs })?;
         }
         for peer in 0..self.peers.len() {
@@ -273,8 +299,4 @@ impl Neighbours for BorderExchange {
     fn take_waited(&mut self) -> Duration {
         std::mem::take(&mut self.waited)
     }
-}
-
-fn gather(sim: &Simulation, rows: &[crate::territory::Rows]) -> Result<Vec<EntityBatch>, SimError> {
-    rows.iter().map(|rows| sim.gather(rows)).collect()
 }
