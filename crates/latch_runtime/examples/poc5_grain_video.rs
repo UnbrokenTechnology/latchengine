@@ -170,14 +170,14 @@ impl Sim {
         let sleep_ticks = self.resolver.params().sleep.ticks;
         for &arch in self.world.archetypes_with(Pos::id()) {
             let storage = self.world.storage(arch).unwrap();
-            let ids = storage.entity_id_pages().unwrap();
+            let ids: Vec<_> = storage.entity_id_pages().collect();
             let pos = storage.column(Pos::id()).unwrap().pages_read_typed::<Pos>().unwrap();
             let vel = storage.column(Vel::id()).unwrap().pages_read_typed::<Vel>().unwrap();
             for page in 0..pos.pages().len() {
                 for i in 0..pos.pages()[page].len() {
                     let (p, v) = (pos.pages()[page][i], vel.pages()[page][i]);
                     let asleep = sleep_ticks > 0 && v.rest >= sleep_ticks && v.rest != REST_WOKEN;
-                    let code = if self.fired.contains(&ids.pages()[page][i]) {
+                    let code = if self.fired.contains(&ids[page][i]) {
                         255
                     } else if asleep {
                         0

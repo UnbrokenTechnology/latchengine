@@ -2,12 +2,9 @@
 
 use crate::intents::{Intent, InvalidPacket, Remote, Source};
 use latch_core::{scheduler::Simulation, Key};
-use std::{
-    collections::BTreeSet,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex, PoisonError,
-    },
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex, PoisonError,
 };
 
 /// The goal of a device: a keyboard layout, a pad, one shortcut key.
@@ -73,11 +70,9 @@ impl<T: Intent> Source<T> for Seat<T> {
     fn live(&self) -> bool {
         !self.served()
     }
-    fn revised(&self) -> BTreeSet<u64> {
+    fn revised(&self, tell: &mut dyn FnMut(u64)) {
         if self.served() {
-            self.0.received.revised()
-        } else {
-            BTreeSet::new()
+            self.0.received.revised(tell);
         }
     }
 }

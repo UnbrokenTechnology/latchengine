@@ -14,15 +14,11 @@ use std::sync::Arc;
 #[derive(Clone)]
 pub struct StateFrame {
     pub(super) frame: Arc<Frame>,
-    events: Arc<[Occurred]>,
 }
 
 impl StateFrame {
-    pub(super) fn new(frame: Arc<Frame>, events: Vec<Occurred>) -> Self {
-        Self {
-            frame,
-            events: events.into(),
-        }
+    pub(super) fn new(frame: Arc<Frame>) -> Self {
+        Self { frame }
     }
 
     /// The next tick to run from this state: it holds the result of every
@@ -33,7 +29,7 @@ impl StateFrame {
 
     /// Events of the last tick run, in their fixed order.
     pub fn events(&self) -> &[Occurred] {
-        &self.events
+        &self.frame.events
     }
 
     pub fn entity_count(&self) -> usize {

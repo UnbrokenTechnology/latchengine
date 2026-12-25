@@ -171,6 +171,7 @@ fn visit<T: Component + Copy>(
 /// The exact decision uses integer squared distance, then stable key.
 pub fn pickups() -> System {
     let mut collectors = Vec::new();
+    let mut index = Index::default();
     System::new("pickups")
         .reads::<Pickup>()
         .reads::<Position>()
@@ -198,7 +199,7 @@ pub fn pickups() -> System {
                 return Ok(());
             }
             let diameter = 2. * f64::from(REACH) / f64::from(UNITS_PER_METRE);
-            let index = Index::new(collectors.iter().enumerate().map(|(slot, actor)| {
+            index.rebuild(collectors.iter().enumerate().map(|(slot, actor)| {
                 let position = actor.position;
                 let centre = [position.x, position.y, position.z]
                     .map(|axis| f64::from(axis) / f64::from(UNITS_PER_METRE));

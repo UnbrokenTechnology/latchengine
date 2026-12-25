@@ -8,12 +8,12 @@
 use latch_core::{
     character::Locomotion,
     ecs::{Component, ComponentId, Entity},
-    scheduler::{SimError, Simulation, TickInputs, ROLLBACK_TICKS},
+    scheduler::{ByTick, SimError, Simulation, TickInputs, ROLLBACK_TICKS},
     Game, Key,
 };
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, BTreeSet, VecDeque},
+    collections::{BTreeMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
@@ -46,12 +46,10 @@ pub trait Source<T: Intent>: Send + Sync + 'static {
     fn live(&self) -> bool;
 
     /// Every tick this source now answers differently for than when it was
-    /// last asked (packets that came late). Asking clears them. All of them,
-    /// not only the earliest: that one may be too old to run again while the
-    /// others still count.
-    fn revised(&self) -> BTreeSet<u64> {
-        BTreeSet::new()
-    }
+    /// last asked (packets that came late) goes to `tell`. Asking clears
+    /// them. All of them, not only the earliest: that one may be too old to
+    /// run again while the others still count.
+    fn revised(&self, _tell: &mut dyn FnMut(u64)) {}
 }
 
 /// A closure is a rule: a pure function of the actor and the state.
@@ -130,17 +128,17 @@ impl WireIntent for Locomotion {
 #[derive(Clone)]
 pub struct Remote<T>(Arc<Mutex<Received<T>>>);
 struct Received<T> {
-    goals: BTreeMap<u64, T>,
+    goals: ByTick<T>,
     /// The ticks that changed since `Source::revised` was asked.
-    revised: BTreeSet<u64>,
+    revised: ByTick<()>,
     /// The highest tick asked for: older than the window before it is dropped.
     asked: u64,
 }
 impl<T> Default for Remote<T> {
     fn default() -> Self {
         Self(Arc::new(Mutex::new(Received {
-            goals: BTreeMap::new(),
-            revised: BTreeSet::new(),
+            goals: ByTick::default(),
+            revised: ByTick::default(),
             asked: 0,
         })))
     }
@@ -166,7 +164,7 @@ impl<T: Intent> Remote<T> {
         let old = received.goals.insert(tick, goal).unwrap_or_default();
         let changed = !same_bytes(&old, &goal);
         if changed {
-            received.revised.insert(tick);
+            received.revised.insert(tick, ());
         }
         changed
     }
@@ -191,20 +189,16 @@ impl<T: Intent> Source<T> for Remote<T> {
         let tick = state.tick_number();
         received.asked = received.asked.max(tick);
         let keep_from = received.asked.saturating_sub(ROLLBACK_TICKS);
-        while received
-            .goals
-            .first_key_value()
-            .is_some_and(|(&id, _)| id < keep_from)
-        {
-            received.goals.pop_first();
-        }
-        received.goals.get(&tick).copied().unwrap_or_default()
+        while received.goals.pop_before(keep_from).is_some() {}
+        received.goals.get(tick).copied().unwrap_or_default()
     }
     fn live(&self) -> bool {
         false
     }
-    fn revised(&self) -> BTreeSet<u64> {
-        std::mem::take(&mut lock(&self.0).revised)
+    fn revised(&self, tell: &mut dyn FnMut(u64)) {
+        let revised = &mut lock(&self.0).revised;
+        revised.iter().for_each(|(tick, _)| tell(tick));
+        revised.clear();
     }
 }
 
@@ -219,17 +213,17 @@ enum Edit<T> {
 
 /// A slot starts waiting. Once it sees an owned actor, the generation is
 /// part of its identity, even if a replacement gets the same key this tick.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Slot<T> {
     owner: Option<Entity>,
     current: Option<Arc<dyn Source<T>>>,
-    scheduled: BTreeMap<u64, Arc<dyn Source<T>>>,
+    scheduled: ByTick<Arc<dyn Source<T>>>,
     tape: Option<Recording<T>>,
     sampled: Option<T>,
     edits: Vec<Edit<T>>,
     /// What live sources answered, by tick. Shared by every copy of the
     /// slot: it is a log of the outside world, not state to roll back.
-    kept: Arc<Mutex<BTreeMap<u64, T>>>,
+    kept: Arc<Mutex<ByTick<T>>>,
     /// Did anything a copy must carry change since the last copy?
     touched: bool,
 }
@@ -259,15 +253,50 @@ impl<T: Intent> Slot<T> {
 // its callbacks so removing one entry drops even distant future changes.
 trait Route: std::any::Any + Send + Sync {
     fn copy_route(&self) -> Box<dyn Route>;
+    /// Become a copy of `other`, a slot of the same intent type, in the
+    /// memory of this one.
+    fn copy_from(&mut self, other: &dyn Route);
+    /// Let go of every callback and keep the memory.
+    fn empty(&mut self);
     fn reconcile(&mut self, key: Key, state: &Simulation, changed_world: bool) -> bool;
     fn sample(&mut self, key: Key, state: &Simulation, inputs: &mut TickInputs, again: bool);
     fn finish(&mut self, key: Key, tick: u64, state: &Simulation) -> bool;
-    fn revised(&self) -> BTreeSet<u64>;
+    fn revised(&self, tell: &mut dyn FnMut(u64));
     fn take_touched(&mut self) -> bool;
 }
 impl<T: Intent> Route for Slot<T> {
     fn copy_route(&self) -> Box<dyn Route> {
-        Box::new(self.clone())
+        let mut copy = Self::default();
+        copy.copy_from(self);
+        Box::new(copy)
+    }
+    fn copy_from(&mut self, other: &dyn Route) {
+        let Self {
+            owner,
+            current,
+            scheduled,
+            tape,
+            sampled,
+            edits,
+            kept,
+            touched,
+        } = (other as &dyn std::any::Any)
+            .downcast_ref()
+            .expect("component ID must identify one intent type");
+        self.owner = *owner;
+        self.current.clone_from(current);
+        self.scheduled.clone_from(scheduled);
+        self.tape.clone_from(tape);
+        self.sampled = *sampled;
+        self.edits.clone_from(edits);
+        self.kept.clone_from(kept);
+        self.touched = *touched;
+    }
+    fn empty(&mut self) {
+        self.current = None;
+        self.scheduled.clear();
+        self.tape = None;
+        self.edits.clear();
     }
     fn reconcile(&mut self, key: Key, state: &Simulation, changed_world: bool) -> bool {
         let entity = state.local_entity(key);
@@ -288,9 +317,11 @@ impl<T: Intent> Route for Slot<T> {
         }
         self.touched |= self.owner != entity;
         self.owner = entity;
-        for edit in std::mem::take(&mut self.edits) {
+        let mut edits = std::mem::take(&mut self.edits);
+        for edit in edits.drain(..) {
             self.apply(edit);
         }
+        self.edits = edits;
         true
     }
     fn sample(&mut self, key: Key, state: &Simulation, inputs: &mut TickInputs, again: bool) {
@@ -299,12 +330,8 @@ impl<T: Intent> Route for Slot<T> {
         }
         let tick = state.tick_number();
         // A change that came due before the first spawn applies on arrival.
-        while self
-            .scheduled
-            .first_key_value()
-            .is_some_and(|(&at, _)| at <= tick)
-        {
-            self.current = self.scheduled.pop_first().map(|(_, source)| source);
+        while let Some(source) = self.scheduled.pop_before(tick.saturating_add(1)) {
+            self.current = Some(source);
             self.touched = true;
         }
         self.sampled = None;
@@ -314,16 +341,12 @@ impl<T: Intent> Route for Slot<T> {
                 Some(source) if source.live() => {
                     let mut kept = lock(&self.kept);
                     if again {
-                        kept.get(&tick).copied().unwrap_or_default()
+                        kept.get(tick).copied().unwrap_or_default()
                     } else {
                         let goal = source.intent(key, state);
                         kept.insert(tick, goal);
-                        while kept
-                            .first_key_value()
-                            .is_some_and(|(&t, _)| t + ROLLBACK_TICKS < tick)
-                        {
-                            kept.pop_first();
-                        }
+                        let oldest = tick.saturating_sub(ROLLBACK_TICKS);
+                        while kept.pop_before(oldest).is_some() {}
                         goal
                     }
                 }
@@ -357,10 +380,10 @@ impl<T: Intent> Route for Slot<T> {
         }
         alive
     }
-    fn revised(&self) -> BTreeSet<u64> {
-        self.current
-            .as_ref()
-            .map_or_else(BTreeSet::new, |source| source.revised())
+    fn revised(&self, tell: &mut dyn FnMut(u64)) {
+        if let Some(source) = &self.current {
+            source.revised(tell);
+        }
     }
     fn take_touched(&mut self) -> bool {
         std::mem::take(&mut self.touched)
@@ -381,6 +404,17 @@ fn copy_routes(routes: &Routes) -> Routes {
         .map(|(&id, slot)| (id, slot.copy_route()))
         .collect()
 }
+/// Make `to` a copy of `from`. Nothing is allocated if both have the same
+/// slots, that is, unless one came or went.
+fn copy_routes_into(from: &Routes, to: &mut Routes) {
+    if !from.keys().eq(to.keys()) {
+        *to = copy_routes(from);
+        return;
+    }
+    for (to, from) in to.values_mut().zip(from.values()) {
+        to.copy_from(from.as_ref());
+    }
+}
 
 /// One live or waiting slot per actor and intent type. Scheduled changes
 /// win over immediate assignments at the same boundary.
@@ -398,6 +432,8 @@ pub struct Sources {
     /// The slots at the start of each recent tick, oldest first. Ticks
     /// between which nothing changed share one copy.
     past: VecDeque<(u64, Arc<Routes>)>,
+    /// Copies no longer in `past`, emptied, for their memory.
+    spare: Vec<Arc<Routes>>,
     changed: bool,
     /// What was set between ticks, by the tick it was set before.
     set: BTreeMap<u64, Vec<Change>>,
@@ -461,7 +497,9 @@ impl Sources {
     /// A new timeline from `tick`: nothing before it can be run again.
     fn start_over(&mut self, tick: u64) {
         self.front = tick;
-        self.past.clear();
+        while let Some((_, routes)) = self.past.pop_front() {
+            self.take_back(routes);
+        }
         self.set.clear();
         self.again_from = None;
         self.changed = true;
@@ -499,10 +537,12 @@ impl Sources {
     /// the game is about to run past ticks again, take the slots back to
     /// the first of them.
     fn prepare(&mut self, game: &mut Game) -> Result<(), SimError> {
-        for tick in self.routes.values().flat_map(|slot| slot.revised()) {
-            // An error says the tick has left the window: that packet alone
-            // is refused, and `Game::rollbacks` counts it.
-            let _ = game.rerun_from(tick);
+        for slot in self.routes.values() {
+            slot.revised(&mut |tick| {
+                // An error says the tick has left the window: that packet
+                // alone is refused, and `Game::rollbacks` counts it.
+                let _ = game.rerun_from(tick);
+            });
         }
         // Other servers may have to go back further.
         game.agree()?;
@@ -514,7 +554,7 @@ impl Sources {
             return Ok(());
         };
         if let Some((_, routes)) = self.past.iter().find(|(tick, _)| *tick == from) {
-            self.routes = copy_routes(routes);
+            copy_routes_into(routes, &mut self.routes);
             self.world = None;
             self.changed = true;
         }
@@ -529,10 +569,22 @@ impl Sources {
         }
     }
     fn set_again(&mut self, tick: u64) {
-        for change in self.set.get(&tick).cloned().unwrap_or_default() {
+        // A change works on the slots and never on this list.
+        let Some(changes) = self.set.get_mut(&tick).map(std::mem::take) else {
+            return;
+        };
+        for change in &changes {
             change(self);
         }
+        self.set.insert(tick, changes);
         self.changed = true;
+    }
+    /// Keep the memory of a copy that nobody else holds.
+    fn take_back(&mut self, mut routes: Arc<Routes>) {
+        if let Some(slots) = Arc::get_mut(&mut routes) {
+            slots.values_mut().for_each(|slot| slot.empty());
+            self.spare.push(routes);
+        }
     }
     fn is_present(&self, state: &Simulation) -> bool {
         state.tick_number() >= self.front
@@ -569,7 +621,8 @@ impl Sources {
     /// Keep the slots as they are at the start of `tick`.
     fn keep(&mut self, tick: u64) {
         while self.past.back().is_some_and(|(t, _)| *t >= tick) {
-            self.past.pop_back();
+            let (_, routes) = self.past.pop_back().expect("just seen");
+            self.take_back(routes);
         }
         let mut touched = false;
         for slot in self.routes.values_mut() {
@@ -577,12 +630,18 @@ impl Sources {
         }
         let routes = match self.past.back() {
             Some((_, last)) if !self.changed && !touched => last.clone(),
-            _ => Arc::new(copy_routes(&self.routes)),
+            _ => {
+                let mut copy = self.spare.pop().unwrap_or_default();
+                let slots = Arc::get_mut(&mut copy).expect("held by nobody else");
+                copy_routes_into(&self.routes, slots);
+                copy
+            }
         };
         self.changed = false;
         self.past.push_back((tick, routes));
         while self.past.len() > ROLLBACK_TICKS as usize {
-            self.past.pop_front();
+            let (_, routes) = self.past.pop_front().expect("length checked");
+            self.take_back(routes);
         }
         let oldest = self.past.front().map_or(tick, |(t, _)| *t);
         while self.set.first_key_value().is_some_and(|(&t, _)| t < oldest) {

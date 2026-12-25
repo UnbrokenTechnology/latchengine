@@ -20,7 +20,7 @@ let end = server.stop()?; // joins the thread, returns the game
 | Part | Crate | Job |
 |---|---|---|
 | `Authority` | `latch_net::server` | The `Game`, its `Sources` and the connection. One `step`: take the inputs that arrived, run the tick, send the state. No clock, no thread |
-| `Server` | `latch_net::server` | Steps an `Authority` on its own thread: the tick due is `time::tick_at(ms since start)` |
+| `Server` | `latch_net::server` | Steps an `Authority` on its own thread, with its own worker threads: the tick due is `time::tick_at(ms since start)` |
 | `ServerEnd`, `ClientEnd` | `latch_net::transport` | The connection, two small traits. `in_process::pair()` is the only implementation |
 | `Player` | `latch_runtime` | Devices, scene, sound and a `View`. It holds no `Game` |
 | `StateFrame`, `View` | `latch_core::scheduler` | The state of one tick boundary, immutable; and a client's copy of it, which has no systems and never ticks |
@@ -33,6 +33,8 @@ let end = server.stop()?; // joins the thread, returns the game
 - **Older than 16 ticks is refused**, as are goals more than 64 ticks ahead, for a seat the server does not know or in a wrong format (`Authority::refused`). A client names a seat, never an actor; the server's sources say which actor a seat drives.
 - **A tick without an input is idle.** The last goal is not repeated. This is the rule of [timelines and missing packets](architecture-layers.md#the-boundary).
 - **The client shows, it does not predict.** What it shows is the state the server published, bit for bit, also when a later correction changes that tick. Sounds follow the [cue rules](rollback.md#what-a-game-sees): corrected ticks bring their events along, and an event heard once is not played again.
+- **A warm server asks for no memory.** Once every list has been as long as it gets, a tick allocates nothing, with inputs on time or late (`crates/latch_net/tests/server_allocations.rs` counts it). Memory grows again when the game is larger than ever before. Still allocating, each time it happens: creating an entity, a player joining or taking over another actor, and an event larger than 32 bytes. Still allocating every tick: colliding physics (hard impacts and finding touching objects), and the client, for the goals it sends.
+- **The server has its own worker threads.** A tick that waits for a neighboring server takes no thread from the window. Rayon also hands work over without allocating only when it comes from one of its own threads, so the server runs on one of its workers. A game that steps itself outside a pool still allocates about once per 63 pieces of work handed over.
 - **Stopping joins.** `Server::stop` and dropping a `Server` return after its thread has ended. An error or a panic of the game comes out of `stop`.
 
 `Source`s move to the server's thread with the game, so they are `Send + Sync`: an AI closure may capture an `Arc`, not an `Rc`.
@@ -74,6 +76,7 @@ Known ways to make it cheaper, not built: the picture could read a `StateFrame` 
 ## Proof
 
 - `crates/latch_net/tests/server.rs`: inputs 0 to 16 ticks late (six seeds) give the hash of inputs on time at every tick; 17 late is refused and changes nothing; over a running server the client's state equals the server's at every tick it acknowledges; quick, stalled and slow clients side by side leave the tick rate alone; stop, drop, error and panic.
+- `crates/latch_net/tests/server_allocations.rs`: no allocations in a warm tick, with inputs 0, 1, 5 and 12 ticks late, and none in the whole program while a `Server` moves 50,000 bodies on all its threads.
 - `crates/latch_runtime/tests/embedded_server.rs`: keys go in at a `Player`, through a transport that delays each packet; same game, no sound twice; same game as `Client::advance`; a window at 8 Hz.
 - `crates/latch_core/tests/view.rs`: a `View` against a game that spawns and despawns every tick, with frames lost and ticks run again.
 - `latch --verify`: a real window on the server thread shows the 1,000 tick hashes of the headless run.

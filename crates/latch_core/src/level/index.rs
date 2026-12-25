@@ -14,12 +14,23 @@ pub struct Index {
 impl Index {
     /// Build once from solids with unique, stable IDs. An empty index is valid.
     pub fn new(solids: impl IntoIterator<Item = Solid>) -> Self {
-        let mut boxes: Vec<_> = solids.into_iter().collect();
-        let mut nodes = Vec::new();
-        if !boxes.is_empty() {
-            build(&mut nodes, &mut boxes, 0);
+        let mut index = Self::default();
+        index.rebuild(solids);
+        index
+    }
+    /// As `new`, in the memory of this one.
+    pub fn rebuild(&mut self, solids: impl IntoIterator<Item = Solid>) {
+        self.nodes.clear();
+        self.boxes.clear();
+        self.boxes.extend(solids);
+        if !self.boxes.is_empty() {
+            build(&mut self.nodes, &mut self.boxes, 0);
         }
-        Self { nodes, boxes }
+    }
+    /// Around everything in it.
+    #[cfg(test)]
+    pub(crate) fn bounds(&self) -> Bounds {
+        self.nodes[0].bounds
     }
     pub fn visit(&self, area: Bounds, mut f: impl FnMut(&Solid)) {
         let mut i = 0;

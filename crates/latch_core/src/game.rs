@@ -12,8 +12,8 @@
 
 use crate::ecs::{Component, EntityBuilder};
 use crate::scheduler::{
-    EntityRecord, History, Key, Neighbours, Proposal, Schedule, SimError, Simulation, Snapshot,
-    StateFrame, System, TickInputs,
+    EntityRecord, History, InputLog, Key, Neighbours, Proposal, Schedule, SimError, Simulation,
+    Snapshot, StateFrame, System, TickInputs,
 };
 use crate::time::FrameClock;
 use std::collections::{BTreeMap, VecDeque};
@@ -115,7 +115,9 @@ pub struct Game {
     simulation: Simulation,
     clock: FrameClock,
     /// Given inputs: the queue for coming ticks and the log of the window.
-    inputs: BTreeMap<u64, TickInputs>,
+    inputs: InputLog,
+    /// The inputs of the tick that runs, for their memory.
+    commands: TickInputs,
     /// Entities added between ticks, by the tick they were added before.
     spawns: BTreeMap<u64, Vec<EntityRecord>>,
     history: History,
@@ -126,10 +128,10 @@ pub struct Game {
     rollbacks: Rollbacks,
     neighbours: Option<Box<dyn Neighbours>>,
     /// With neighbours: inputs given here that the others do not know yet.
-    given: BTreeMap<u64, TickInputs>,
+    given: InputLog,
     /// With neighbours: inputs given here that the others know. For an
     /// entity owned here they count before what other servers gave.
-    own: BTreeMap<u64, TickInputs>,
+    own: InputLog,
     /// What the servers said last, for its memory.
     proposals: Vec<Proposal>,
     /// Have the servers agreed on what comes before the next tick?
@@ -163,15 +165,16 @@ impl Game {
         Self {
             simulation,
             clock: FrameClock::default(),
-            inputs: BTreeMap::new(),
+            inputs: InputLog::default(),
+            commands: TickInputs::new(),
             spawns: BTreeMap::new(),
             history: History::new(),
             rerun_from: None,
             rerun_later: None,
             rollbacks: Rollbacks::default(),
             neighbours: None,
-            given: BTreeMap::new(),
-            own: BTreeMap::new(),
+            given: InputLog::default(),
+            own: InputLog::default(),
             proposals: Vec::new(),
             agreed: false,
             spent: Duration::ZERO,
@@ -197,9 +200,9 @@ impl Game {
     /// step; the entities owned here stay here.
     pub fn leave(&mut self) -> Result<(), SimError> {
         if self.neighbours.take().is_some() {
-            let own = std::mem::take(&mut self.own);
-            for (tick, inputs) in own.into_iter().chain(std::mem::take(&mut self.given)) {
-                self.inputs.entry(tick).or_default().merge(&inputs);
+            for log in [&mut self.own, &mut self.given] {
+                self.inputs.merge(log);
+                log.clear();
             }
             let later = self.rerun_later.take();
             self.rerun_from = self.rerun_from.into_iter().chain(later).min();
@@ -222,25 +225,24 @@ impl Game {
         }
         let tick = self.simulation.tick_number();
         let oldest = self.history.oldest().unwrap_or(tick);
-        let mut inputs = std::mem::take(&mut self.given);
         // An input given between `agree` and `step` can be too old by now.
-        let open = inputs.split_off(&oldest);
-        self.rollbacks.refused += inputs.values().map(|i| i.len() as u64).sum::<u64>();
-        for (at, inputs) in &open {
-            self.own.entry(*at).or_default().merge(inputs);
-        }
-        let late = open.keys().next().copied().filter(|&t| t < tick);
+        self.rollbacks.refused += self.given.drop_before(oldest) as u64;
+        self.own.merge(&self.given);
+        let late = self.given.first_tick().filter(|&t| t < tick);
+        let mut proposals = std::mem::take(&mut self.proposals);
+        // The inputs of the last time leave their memory for the next ones.
+        let mut inputs = proposals.pop().unwrap_or_default().inputs;
+        inputs.clear();
+        std::mem::swap(&mut inputs, &mut self.given);
         let later = self.rerun_later.take().filter(|&t| t >= oldest);
         let mine = Proposal {
             tick,
             seed: self.simulation.seed(),
             oldest,
             rerun_from: self.rerun_from.into_iter().chain(late).chain(later).min(),
-            inputs: open,
+            inputs,
         };
         let start = Instant::now();
-        let mut proposals = std::mem::take(&mut self.proposals);
-        proposals.clear();
         neighbours.agree(mine, &mut proposals)?;
         self.spent += start.elapsed();
         for proposal in &proposals {
@@ -256,9 +258,7 @@ impl Game {
             // The same order everywhere: of two values for one component
             // at one tick, every server keeps the same one. The entity's
             // owner puts its own first when the tick runs.
-            for (at, inputs) in &proposal.inputs {
-                self.inputs.entry(*at).or_default().merge(inputs);
-            }
+            self.inputs.merge(&proposal.inputs);
             if let Some(from) = proposal.rerun_from {
                 self.rerun_from = Some(self.rerun_from.map_or(from, |t| t.min(from)));
             }
@@ -275,7 +275,7 @@ impl Game {
             Some(_) => &mut self.given,
             None => &mut self.inputs,
         };
-        log.entry(tick).or_default()
+        log.at(tick)
     }
 
     pub fn simulation(&self) -> &Simulation {
@@ -486,8 +486,12 @@ impl Game {
             neighbours.exchange(&mut self.simulation)?;
         }
         self.history.record(&self.simulation);
-        let mut commands = self.inputs.get(&tick).cloned().unwrap_or_default();
-        if let Some(own) = self.own.get(&tick) {
+        let mut commands = std::mem::take(&mut self.commands);
+        commands.clear();
+        if let Some(log) = self.inputs.get(tick) {
+            commands.merge(log);
+        }
+        if let Some(own) = self.own.get(tick) {
             for key in own.keys().filter(|&key| self.simulation.contains(key)) {
                 commands.merge_entity(own, key);
             }
@@ -497,18 +501,17 @@ impl Game {
             // Only an entity's owner may sample for it: the others would see
             // a copy that differs from it.
             commands.keep_only(|key| self.simulation.contains(key));
-            if let Some(log) = self.inputs.get(&tick) {
+            if let Some(log) = self.inputs.get(tick) {
                 commands.merge_missing(log);
             }
             neighbours.share_inputs(&self.simulation, &mut commands)?;
         }
         self.simulation.tick(&commands)?;
+        self.commands = commands;
         // What can no longer be run again needs no log.
         let oldest = self.history.oldest().unwrap_or(tick);
         for log in [&mut self.inputs, &mut self.own] {
-            while log.first_key_value().is_some_and(|(&t, _)| t < oldest) {
-                log.pop_first();
-            }
+            log.drop_before(oldest);
         }
         while self
             .spawns

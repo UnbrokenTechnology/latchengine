@@ -1,10 +1,10 @@
-//! What two servers send each other uses the same memory every tick: once
-//! warm, the exchange asks for none, though entities change server and the
-//! number of copies goes up and down.
+//! Two servers use the same memory every tick: once warm, they ask for
+//! none, though entities change server, the number of copies goes up and
+//! down and inputs come late.
 
 use latch_core::ecs::EntityBuilder;
-use latch_core::scheduler::{Neighbours, Proposal, Schedule, Simulation, System, TickInputs};
-use latch_core::{Key, Position};
+use latch_core::scheduler::{Schedule, Simulation, System};
+use latch_core::{Game, Key, Position, Velocity};
 use latch_net::authority::AuthorityMap;
 use latch_net::exchange::{BorderExchange, Traffic};
 use latch_net::in_process::{peers, PeerSide};
@@ -78,35 +78,40 @@ fn world(east: bool) -> Simulation {
             .with(Position { x, y: 0, z: 1_000 })
             .with(Pace { step, at: 0 });
         if i % 4 == 0 {
-            body = body.with(latch_core::Velocity::new(i, 0, 0));
+            body = body.with(Velocity::new(i, 0, 0));
         }
         sim.spawn(Key(i as u64), body).unwrap();
     }
     sim
 }
 
-/// Allocations of the exchange, and what it sent, in the ticks after the
-/// warm-up.
+/// Allocations of whole ticks, and what was exchanged in them, after the
+/// warm-up. Every tick has an input, and some of them come late.
 fn serve(me: u64, link: PeerSide) -> (usize, Traffic) {
-    let mut sim = world(me == 1);
+    let mut game = Game::from_simulation(world(me == 1));
     let map = AuthorityMap::two_cells(NodeId(0), NodeId(1));
     let links = [(NodeId(1 - me), link)];
-    let mut border = BorderExchange::new(NodeId(me), Territory::new(map, 3_000), links);
+    let border = BorderExchange::new(NodeId(me), Territory::new(map, 3_000), links);
     let meter = border.traffic();
-    let (mut proposals, mut inputs) = (Vec::new(), TickInputs::new());
+    game.join(border);
     let (mut allocations, mut warm) = (0, Traffic::default());
-    for tick in 0..8 * ROUND {
-        if tick == 4 * ROUND {
+    for tick in 0..16 * ROUND {
+        if tick == 8 * ROUND {
             (allocations, warm) = (0, meter.read());
         }
         let before = COUNT.get();
-        proposals.clear();
-        border.agree(Proposal::default(), &mut proposals).unwrap();
-        border.exchange(&mut sim).unwrap();
-        border.share_inputs(&sim, &mut inputs).unwrap();
+        // Near the border, given to whichever server.
+        let (walker, now) = (Key(980 + 4 * me), tick as u64);
+        game.input(walker, Velocity::new(tick, 0, 0));
+        if tick % 3 == 0 && tick > 20 {
+            let late = now - 3 - now % 7;
+            game.input_at(late, walker, Velocity::new(-tick, 0, 0))
+                .unwrap();
+        }
+        game.step().unwrap();
         allocations += COUNT.get() - before;
-        sim.tick(&inputs).unwrap();
     }
+    assert!(game.rollbacks().count > 20);
     let mut sent = meter.read();
     sent.handed_out -= warm.handed_out;
     sent.copies_out -= warm.copies_out;
@@ -114,7 +119,7 @@ fn serve(me: u64, link: PeerSide) -> (usize, Traffic) {
 }
 
 #[test]
-fn a_warm_exchange_asks_for_no_memory() {
+fn warm_servers_that_share_a_world_ask_for_no_memory() {
     let (a, b) = peers();
     let servers = std::thread::scope(|scope| {
         // Each on the one thread of its own pool: all it does is counted,

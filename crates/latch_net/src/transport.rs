@@ -11,7 +11,7 @@
 
 use latch_core::events::Occurred;
 use latch_core::scheduler::{EntityBatch, Proposal, StateFrame, TickInputs};
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 /// What the local players of one client want at one tick.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,14 +37,44 @@ pub struct SeatGoal {
 pub struct StatePacket {
     pub state: StateFrame,
     /// Events of older ticks that the server ran again before this one,
-    /// because an input came late. Oldest first.
-    pub corrected: Vec<TickEvents>,
+    /// because an input came late. Shared, so that the server can use its
+    /// memory again once nobody reads it.
+    pub corrected: Arc<TickEvents>,
 }
 
-#[derive(Clone)]
+/// The events of several ticks, oldest first.
+#[derive(Clone, Default)]
 pub struct TickEvents {
-    pub tick: u64,
-    pub events: Vec<Occurred>,
+    /// Each tick, and where its events end.
+    ticks: Vec<(u64, usize)>,
+    events: Vec<Occurred>,
+}
+
+impl TickEvents {
+    /// Add a tick later than those before.
+    pub fn push(&mut self, tick: u64, events: &[Occurred]) {
+        self.events.extend_from_slice(events);
+        self.ticks.push((tick, self.events.len()));
+    }
+
+    /// Hold nothing, and keep the memory.
+    pub fn clear(&mut self) {
+        self.ticks.clear();
+        self.events.clear();
+    }
+
+    pub fn first_tick(&self) -> Option<u64> {
+        self.ticks.first().map(|&(tick, _)| tick)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (u64, &[Occurred])> {
+        let mut start = 0;
+        self.ticks.iter().map(move |&(tick, end)| {
+            let events = &self.events[start..end];
+            start = end;
+            (tick, events)
+        })
+    }
 }
 
 /// The other end is gone, and everything it sent has been received.

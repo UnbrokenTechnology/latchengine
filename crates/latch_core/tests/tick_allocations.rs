@@ -206,7 +206,6 @@ fn a_warm_tick_stays_below_its_limit_and_going_back_asks_for_nothing() {
             (0, 0),
             "allocations of keeping states and of going back"
         );
-        // The list of events.
-        assert_eq!(publishing(), 1, "allocations of publishing a state");
+        assert_eq!(publishing(), 0, "allocations of publishing a state");
     });
 }

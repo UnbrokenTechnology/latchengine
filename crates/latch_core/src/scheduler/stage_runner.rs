@@ -22,9 +22,9 @@ use std::sync::Mutex;
 
 /// One tile: rows `start..start + len` of one page of one archetype, for
 /// one row system.
-pub(crate) struct WorkItem<'w> {
+pub(crate) struct WorkItem {
     system: usize,
-    storage: &'w ArchetypeStorage,
+    archetype: ArchetypeId,
     page: usize,
     start: usize,
     len: usize,
@@ -43,7 +43,7 @@ pub(crate) struct StageShared<'a> {
 
 /// A page copy from current to next buffer, as addresses (raw pointers are
 /// not `Send`).
-struct PageCopy {
+pub(crate) struct PageCopy {
     cur: usize,
     nxt: usize,
     bytes: usize,
@@ -55,8 +55,9 @@ pub(crate) fn prepare_world_system(
     world: &World,
     system: &CompiledSystem,
     swaps: &mut Vec<(ArchetypeId, ComponentId)>,
+    copies: &mut Vec<PageCopy>,
 ) {
-    let mut copies = Vec::new();
+    copies.clear();
     for &component in &system.writes {
         for &archetype in world.archetypes_with(component) {
             let Some(storage) = world.storage(archetype) else {
@@ -86,15 +87,16 @@ pub(crate) fn prepare_world_system(
 }
 
 /// Tiles of every row system of `stage`, in (system, archetype, page,
-/// row) order. Notes the written pairs in `swaps`.
-pub(crate) fn plan_tiles<'w>(
-    world: &'w World,
+/// row) order, into `items`. Notes the written pairs in `swaps`.
+pub(crate) fn plan_tiles(
+    world: &World,
     systems: &[CompiledSystem],
     stage: &Stage,
     tile_bytes: usize,
     swaps: &mut Vec<(ArchetypeId, ComponentId)>,
-) -> Vec<WorkItem<'w>> {
-    let mut items = Vec::new();
+    items: &mut Vec<WorkItem>,
+) {
+    items.clear();
     for &index in &stage.row_systems {
         let system = &systems[index];
         for (archetype, storage) in world.archetypes() {
@@ -120,7 +122,7 @@ pub(crate) fn plan_tiles<'w>(
                     let len = tile.min(page_rows - start);
                     items.push(WorkItem {
                         system: index,
-                        storage,
+                        archetype,
                         page,
                         start,
                         len,
@@ -132,7 +134,6 @@ pub(crate) fn plan_tiles<'w>(
             }
         }
     }
-    items
 }
 
 /// Rows per tile: what fits `tile_bytes` of the columns the system touches
@@ -147,16 +148,18 @@ fn tile_rows(storage: &ArchetypeStorage, system: &CompiledSystem, tile_bytes: us
     rows.min(storage.rows_per_page())
 }
 
+thread_local! {
+    /// The empty list for the events of the next tile on this thread.
+    static EVENTS: Cell<Vec<crate::events::Occurred>> = const { Cell::new(Vec::new()) };
+}
+
 /// Below this many rows in a stage, waking other threads costs more than
 /// it saves; run the tiles on the calling thread.
 const SERIAL_ROWS: usize = 4_096;
 
 /// Run every tile; tiles are independent, so any order and any thread
 /// gives the same result. On errors, the one of the first tile is returned.
-pub(crate) fn run_tiles(
-    shared: &StageShared<'_>,
-    items: &[WorkItem<'_>],
-) -> Result<(), AccessError> {
+pub(crate) fn run_tiles(shared: &StageShared<'_>, items: &[WorkItem]) -> Result<(), AccessError> {
     let rows: usize = items.iter().map(|item| item.len).sum();
     if rayon::current_num_threads() <= 1 || items.len() <= 1 || rows < SERIAL_ROWS {
         for item in items {
@@ -175,14 +178,15 @@ pub(crate) fn run_tiles(
     }
 }
 
-fn run_tile(shared: &StageShared<'_>, item: &WorkItem<'_>) -> Result<(), AccessError> {
+fn run_tile(shared: &StageShared<'_>, item: &WorkItem) -> Result<(), AccessError> {
+    let storage = shared.owned.world.storage(item.archetype);
+    let storage = storage.expect("planned from this world");
     let system = &shared.systems[item.system];
     let SystemCode::Rows(f) = &system.code else {
         return Ok(());
     };
     for &component in &system.writes {
-        let column = item
-            .storage
+        let column = storage
             .column(component)
             .map_err(|_| AccessError::UndeclaredWrite {
                 system: system.name.clone(),
@@ -217,10 +221,10 @@ fn run_tile(shared: &StageShared<'_>, item: &WorkItem<'_>) -> Result<(), AccessE
     }
     let chunk = Chunk {
         system_index: item.system,
-        events: Default::default(),
+        events: EVENTS.take().into(),
         system,
         info: shared.info,
-        storage: item.storage,
+        storage,
         page: item.page,
         start: item.start,
         len: item.len,
@@ -235,6 +239,7 @@ fn run_tile(shared: &StageShared<'_>, item: &WorkItem<'_>) -> Result<(), AccessE
     if !events.is_empty() {
         shared.events.lock().unwrap().append(&mut events);
     }
+    EVENTS.set(events);
     Ok(())
 }
 

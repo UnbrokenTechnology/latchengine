@@ -40,7 +40,7 @@ pub(crate) fn gather_bodies<G: GrainComponents>(
         archetypes.push((archetype, out.len()));
         if let Some(shapes) = &shapes {
             let bad = |shape: &SphereBody| shape.diameter <= 0 || shape.mass == 0;
-            if let Some((row, &shape)) = shapes.pages().iter().copied().flatten().enumerate().find(|(_, s)| bad(s)) {
+            if let Some((row, &shape)) = shapes.pages().iter().flatten().enumerate().find(|(_, s)| bad(s)) {
                 return Err(ResolverError::BadBody { key: *keys.get(row).expect(ROW), shape });
             }
         }
@@ -65,8 +65,8 @@ pub(crate) fn gather_links(world: &World, out: &mut Vec<Link>) -> Result<(), Res
         let key = storage.column(Key::id()).map_err(|_| ResolverError::MissingKey)?;
         let keys = key.pages_read_typed::<Key>()?;
         let links = storage.column(DistanceLink::id())?.pages_read_typed::<DistanceLink>()?;
-        for (keys, links) in keys.pages().iter().zip(links.pages()) {
-            out.extend(keys.iter().zip(*links).map(|(key, &link)| Link { key: key.0, link }));
+        for (keys, links) in keys.pages().iter().zip(links.pages().iter()) {
+            out.extend(keys.iter().zip(links).map(|(key, &link)| Link { key: key.0, link }));
         }
     }
     Ok(())

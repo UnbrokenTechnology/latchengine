@@ -160,7 +160,9 @@ impl Neighbours for BorderExchange {
     fn agree(&mut self, mine: Proposal, all: &mut Vec<Proposal>) -> Result<(), SimError> {
         let (tick, ours) = (mine.tick, self.territory.terms());
         for peer in 0..self.peers.len() {
-            let proposal = mine.clone();
+            // In the memory of a proposal of the last time.
+            let mut proposal = all.pop().unwrap_or_default();
+            proposal.copy_from(&mine);
             self.send(
                 peer,
                 PeerPacket::Proposal {
@@ -169,6 +171,7 @@ impl Neighbours for BorderExchange {
                 },
             )?;
         }
+        all.clear();
         all.push(mine);
         for peer in 0..self.peers.len() {
             let PeerPacket::Proposal { terms, proposal } = self.next(peer, tick)? else {
@@ -288,8 +291,12 @@ impl Neighbours for BorderExchange {
                 // An entity has one owner, so no two packets name the same.
                 PeerPacket::Inputs {
                     tick: at,
-                    inputs: theirs,
-                } if at == tick => inputs.merge(&theirs),
+                    inputs: mut theirs,
+                } if at == tick => {
+                    inputs.merge(&theirs);
+                    theirs.clear();
+                    self.shares[self.peers[peer].node] = theirs;
+                }
                 _ => return Err(self.out_of_turn(peer, tick)),
             }
         }

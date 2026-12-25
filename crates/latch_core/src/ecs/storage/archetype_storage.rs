@@ -98,7 +98,7 @@ pub fn plan_archetype(
     })
 }
 
-struct BytePage {
+pub(super) struct BytePage {
     ptr: NonNull<u8>,
     len: usize,
     capacity_rows: usize,
@@ -131,7 +131,7 @@ impl BytePage {
     }
 
     #[inline]
-    fn len(&self) -> usize {
+    pub(super) fn len(&self) -> usize {
         self.len
     }
 
@@ -152,7 +152,7 @@ impl BytePage {
         self.len += count;
     }
 
-    fn slice_bytes(&self, row_start: usize, rows: usize) -> &[u8] {
+    pub(super) fn slice_bytes(&self, row_start: usize, rows: usize) -> &[u8] {
         let offset = row_start * self.stride;
         let len_bytes = rows * self.stride;
         unsafe {
@@ -161,7 +161,7 @@ impl BytePage {
         }
     }
 
-    fn slice_bytes_mut(&mut self, row_start: usize, rows: usize) -> &mut [u8] {
+    pub(super) fn slice_bytes_mut(&mut self, row_start: usize, rows: usize) -> &mut [u8] {
         let offset = row_start * self.stride;
         let len_bytes = rows * self.stride;
         unsafe {
@@ -575,26 +575,13 @@ impl ComponentColumn {
     /// Every page of the current (read) buffer as its own typed slice.
     pub fn pages_read_typed<T>(&self) -> Result<PagedSlices<'_, T>, ColumnError> {
         self.validate_typed::<T>()?;
-        let pages = self
-            .cur_pages
-            .iter()
-            .map(|page| Self::cast_bytes::<T>(page.slice_bytes(0, page.len()), page.len()))
-            .collect();
-        Ok(PagedSlices::new(pages, self.rows_per_page))
+        Ok(PagedSlices::new(&self.cur_pages, self.rows_per_page))
     }
 
     /// Every page of the next (write) buffer as its own typed mutable slice.
     pub fn pages_write_typed<T>(&mut self) -> Result<PagedSlicesMut<'_, T>, ColumnError> {
         self.validate_typed::<T>()?;
-        let pages = self
-            .nxt_pages
-            .iter_mut()
-            .map(|page| {
-                let rows = page.len();
-                Self::cast_bytes_mut::<T>(page.slice_bytes_mut(0, rows), rows)
-            })
-            .collect();
-        Ok(PagedSlicesMut::new(pages, self.rows_per_page))
+        Ok(PagedSlicesMut::new(&mut self.nxt_pages, self.rows_per_page))
     }
 
     pub fn swap_buffers(&mut self) {
@@ -688,7 +675,7 @@ impl ComponentColumn {
         Ok(())
     }
 
-    fn cast_bytes<T>(bytes: &[u8], rows: usize) -> &[T] {
+    pub(super) fn cast_bytes<T>(bytes: &[u8], rows: usize) -> &[T] {
         debug_assert_eq!(bytes.len(), rows * mem::size_of::<T>());
         unsafe {
             // SAFETY: caller validated the stride and alignment match `T` and there are `rows`
@@ -697,7 +684,7 @@ impl ComponentColumn {
         }
     }
 
-    fn cast_bytes_mut<T>(bytes: &mut [u8], rows: usize) -> &mut [T] {
+    pub(super) fn cast_bytes_mut<T>(bytes: &mut [u8], rows: usize) -> &mut [T] {
         debug_assert_eq!(bytes.len(), rows * mem::size_of::<T>());
         unsafe {
             // SAFETY: caller validated the stride and alignment match `T` and there are `rows`
@@ -877,16 +864,12 @@ impl ArchetypeStorage {
     }
 
     /// Every page of the `entity_ids` sidecar as its own slice.
-    pub fn entity_id_pages(&self) -> Result<PagedSlices<'_, EntityId>, StorageError> {
+    pub fn entity_id_pages(&self) -> impl Iterator<Item = &[EntityId]> {
         let rows_per_page = self.rows_per_page();
-        let pages = (0..self.len)
-            .step_by(rows_per_page)
-            .map(|start| {
-                let end = (start + rows_per_page).min(self.len);
-                self.entity_ids_slice(start..end)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(PagedSlices::new(pages, rows_per_page))
+        (0..self.len).step_by(rows_per_page).map(move |start| {
+            let end = (start + rows_per_page).min(self.len);
+            self.entity_ids_slice(start..end).expect("a page of rows")
+        })
     }
 
     pub fn set_entity_id(&mut self, gidx: usize, entity_id: EntityId) -> Result<(), StorageError> {

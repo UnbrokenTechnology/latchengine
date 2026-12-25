@@ -5,7 +5,9 @@ use super::command::Command;
 use super::history::{ArchetypeFrame, Frame};
 use super::key_index::{KeyIndex, KeyedWorld};
 use super::snapshot::Snapshot;
-use super::stage_runner::{apply_swaps, plan_tiles, prepare_world_system, run_tiles, StageShared};
+use super::stage_runner::{
+    apply_swaps, plan_tiles, prepare_world_system, run_tiles, PageCopy, StageShared, WorkItem,
+};
 use super::state_hash::world_hash;
 use super::system::SystemCode;
 use super::{EntityBatch, EntityRecord, Key, Schedule, SimError, TickInfo, TickInputs};
@@ -84,6 +86,9 @@ pub struct Simulation {
     pending: Mutex<Vec<crate::events::Occurred>>,
     events: Vec<crate::events::Occurred>,
     swaps: Vec<(ArchetypeId, ComponentId)>,
+    // Memory for the next stage.
+    copies: Vec<PageCopy>,
+    items: Vec<WorkItem>,
 }
 
 impl Simulation {
@@ -113,6 +118,8 @@ impl Simulation {
             pending: Default::default(),
             events: Vec::new(),
             swaps: Vec::new(),
+            copies: Vec::new(),
+            items: Vec::new(),
         }
     }
 
@@ -334,7 +341,6 @@ impl Simulation {
         &mut self,
         frame: &Frame,
         shown: Option<&Frame>,
-        events: Vec<crate::events::Occurred>,
     ) -> Result<(), SimError> {
         // Nothing changes before every column is known to fit.
         for archetype in &frame.archetypes {
@@ -406,7 +412,7 @@ impl Simulation {
         }
         self.tick = frame.tick;
         self.seed = frame.seed;
-        self.events = events;
+        self.events.clone_from(&frame.events);
         Ok(())
     }
 
@@ -617,13 +623,15 @@ impl Simulation {
             commands,
             pending,
             swaps,
+            copies,
+            items,
             ..
         } = self;
         let stage = &schedule.stages[stage];
 
         for &index in &stage.world_systems {
             let system = &mut schedule.systems[index];
-            prepare_world_system(world, system, swaps);
+            prepare_world_system(world, system, swaps, copies);
             if let SystemCode::World(f) = &mut system.code {
                 let mut output = super::WorldOutput {
                     info,
@@ -643,7 +651,8 @@ impl Simulation {
         }
 
         if !stage.row_systems.is_empty() {
-            let items = plan_tiles(world, &schedule.systems, stage, *tile_bytes, swaps);
+            let systems = &schedule.systems;
+            plan_tiles(world, systems, stage, *tile_bytes, swaps, items);
             let shared = StageShared {
                 systems: &schedule.systems,
                 info,
@@ -656,7 +665,7 @@ impl Simulation {
                 commands,
                 events: pending,
             };
-            run_tiles(&shared, &items)?;
+            run_tiles(&shared, items)?;
         }
 
         apply_swaps(world, swaps);
@@ -671,7 +680,8 @@ impl Simulation {
         if commands.is_empty() {
             return Ok(());
         }
-        commands.sort_by_key(Command::key);
+        // Two commands of one kind for one entity do the same, or are refused.
+        commands.sort_unstable_by_key(Command::key);
         let mut despawned = false;
         for command in &commands {
             if let Command::Despawn(key) = command {

@@ -1,7 +1,6 @@
 //! The seam between a game and the servers next to it.
 
-use super::{SimError, Simulation, TickInputs};
-use std::collections::BTreeMap;
+use super::{InputLog, SimError, Simulation, TickInputs};
 use std::time::Duration;
 
 /// What one server has to say before a new tick.
@@ -15,7 +14,23 @@ pub struct Proposal {
     /// Go back to this tick first, because an input came late here.
     pub rerun_from: Option<u64>,
     /// Inputs given to this server since the last proposal, by tick.
-    pub inputs: BTreeMap<u64, TickInputs>,
+    pub inputs: InputLog,
+}
+
+impl Proposal {
+    /// Say the same as `other`, in the memory of this one.
+    pub fn copy_from(&mut self, other: &Proposal) {
+        let mut inputs = std::mem::take(&mut self.inputs);
+        inputs.clear();
+        inputs.merge(&other.inputs);
+        *self = Self {
+            tick: other.tick,
+            seed: other.seed,
+            oldest: other.oldest,
+            rerun_from: other.rerun_from,
+            inputs,
+        };
+    }
 }
 
 /// The other servers of one world, as a [`Game`](crate::Game) sees them.
@@ -27,7 +42,8 @@ pub struct Proposal {
 /// implementation may wait in each for what the others send.
 pub trait Neighbours: Send {
     /// Tell every server `mine` and put all proposals, `mine` included, into
-    /// the empty `all`, in an order that is the same on every server.
+    /// `all`, in an order that is the same on every server. What `all` held
+    /// is of the last time, there for its memory.
     fn agree(&mut self, mine: Proposal, all: &mut Vec<Proposal>) -> Result<(), SimError>;
 
     /// At the boundary before `sim`'s next tick: hand over what another
@@ -43,5 +59,28 @@ pub trait Neighbours: Send {
     /// a cost of this server's tick.
     fn take_waited(&mut self) -> Duration {
         Duration::ZERO
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Key, Velocity};
+
+    #[test]
+    fn a_copy_keeps_nothing_of_what_was_there() {
+        let mut mine = Proposal {
+            tick: 9,
+            seed: 1,
+            oldest: 2,
+            rerun_from: Some(4),
+            ..Proposal::default()
+        };
+        mine.inputs.at(4).set(Key(1), Velocity::new(1, 0, 0));
+        let mut old = Proposal::default();
+        old.inputs.at(3).set(Key(7), Velocity::new(2, 0, 0));
+        old.inputs.at(4).set(Key(7), Velocity::new(3, 0, 0));
+        old.copy_from(&mine);
+        assert_eq!(old, mine);
     }
 }

@@ -34,7 +34,8 @@ pub fn movement() -> System {
                 copies.refresh(ghosts)?;
             }
             let scene = Scene::new(&owned.index).with_copies(&copies.index);
-            for id in world.archetypes_with(Position::id()).to_vec() {
+            for at in 0..world.archetypes_with(Position::id()).len() {
+                let id = world.archetypes_with(Position::id())[at];
                 let storage = world.storage_mut(id).unwrap();
                 if storage.is_empty() || storage.column(Velocity::id()).is_err() {
                     continue;
@@ -102,6 +103,7 @@ fn free_motion(s: &mut ArchetypeStorage) -> Result<(), SystemError> {
 #[derive(Default)]
 struct CachedIndex {
     revisions: Vec<(Revision, Revision)>,
+    solids: Vec<Solid>,
     index: Index,
 }
 impl CachedIndex {
@@ -116,22 +118,23 @@ impl CachedIndex {
         {
             return Ok(());
         }
-        let mut next = Self::default();
-        let mut solids = Vec::new();
+        // Fewer than there are until the end: an error leaves it out of date.
+        self.revisions.clear();
+        self.solids.clear();
         for &id in ids {
             let storage = world.storage(id).unwrap();
             let column = storage.column(LevelBox::id())?;
             let key_column = storage.column(Key::id())?;
             let keys = key_column.pages_read_typed::<Key>()?;
             let boxes = column.pages_read_typed::<LevelBox>()?;
-            for (keys, boxes) in keys.pages().iter().zip(boxes.pages()) {
-                solids.extend(keys.iter().zip(*boxes).map(|(&k, &b)| Solid::new(k.0, b)));
+            for (keys, boxes) in keys.pages().iter().zip(boxes.pages().iter()) {
+                let solids = &mut self.solids;
+                solids.extend(keys.iter().zip(boxes).map(|(&k, &b)| Solid::new(k.0, b)));
             }
-            next.revisions
+            self.revisions
                 .push((column.revision(), key_column.revision()));
         }
-        next.index = Index::new(solids);
-        *self = next;
+        self.index.rebuild(self.solids.drain(..));
         Ok(())
     }
 }
@@ -177,9 +180,13 @@ mod tests {
         }
         let mut tree = CachedIndex::default();
         tree.refresh(&w).unwrap();
-        let nodes = tree.revisions.as_ptr();
+        // Nothing changed, so an emptied tree is not filled again.
+        let full = std::mem::take(&mut tree.index);
         tree.refresh(&w).unwrap();
-        assert_eq!(tree.revisions.as_ptr(), nodes);
+        let mut found = 0;
+        tree.index.visit(full.bounds(), |_| found += 1);
+        assert_eq!(found, 0);
+        tree.index = full;
         let mut hits = Vec::new();
         let area = |x| Bounds {
             lo: DVec3::new(x * UNITS_PER_METRE as f64, 0., 0.),
