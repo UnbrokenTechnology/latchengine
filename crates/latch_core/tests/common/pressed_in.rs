@@ -22,7 +22,7 @@ pub struct Watch {
     pub worst_at_end: f64,
     pub mean_at_end: f64,
     pub awake_at_end: usize,
-    /// Times the centre of a small sphere was inside a bigger one, or it got
+    /// Times the center of a small sphere was inside a bigger one, or it got
     /// from one side to the other between two bigger ones that were closer
     /// to each other than half its diameter, at any moment of a tick.
     pub passed_through: usize,

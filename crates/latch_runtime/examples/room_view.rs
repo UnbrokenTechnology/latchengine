@@ -124,15 +124,15 @@ fn crowd() -> Result<latch_runtime::Client> {
     r.scene.camera.orbit(22., 18.);
     r.scene.lighting.fog_density = 0.018;
     r.place((0., -0.4, 0.), Shape::cuboid((82., 0.8, 82.), 0x48717d))?;
-    let colours = [0xff665a, 0xffc340, 0xffefcd, 0x41dacc, 0x338dca, 0x8c68c8];
+    let colors = [0xff665a, 0xffc340, 0xffefcd, 0x41dacc, 0x338dca, 0x8c68c8];
     for i in 0..10_000 {
         let k = Key(i);
         let (x, z) = ((i % 100) as f64 - 49.5, (i / 100) as f64 - 49.5);
         let h = (x * 0.21 + z * 0.15).sin() * 0.48 + 0.52;
-        let p = Position::metres(x * 0.8, 0.43 + h, z * 0.8)?;
-        let v = Velocity::metres_per_second(0.13, 0.03, -0.18)?;
+        let p = Position::meters(x * 0.8, 0.43 + h, z * 0.8)?;
+        let v = Velocity::meters_per_second(0.13, 0.03, -0.18)?;
         r.game.spawn(k, EntityBuilder::new().with(p).with(v))?;
-        let c = colours[((i / 500 + i % 100 / 8) % 6) as usize];
+        let c = colors[((i / 500 + i % 100 / 8) % 6) as usize];
         let shape = match (i * 13 + i / 100) % 4 {
             0 => Shape::cuboid((0.5, 0.68, 0.5), c).rotated(0., 18., 0.),
             1 => Shape::sphere(0.32, c),

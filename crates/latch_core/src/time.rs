@@ -353,7 +353,7 @@ mod tests {
             elapsed_ticks(12) + clock.paused + clock.lag,
             Duration::from_millis(1_005)
         );
-        // Afterwards the clock keeps exact time again.
+        // Afterward the clock keeps exact time again.
         assert_eq!(run(&mut clock, Duration::from_millis(15)), 0);
         assert_eq!(run(&mut clock, Duration::from_millis(1)), 1);
         assert_eq!(clock.lag, Duration::ZERO);

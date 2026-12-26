@@ -4,7 +4,7 @@ use latch_render::scene::Scene;
 use std::time::Instant;
 
 fn door(offset: f64) -> LevelBox {
-    LevelBox::metres([-5., 1., offset], [0.2, 2., 1.]).unwrap()
+    LevelBox::meters([-5., 1., offset], [0.2, 2., 1.]).unwrap()
 }
 fn main() {
     println!("characters,cold_ms,stable_us,moving_door_us");
@@ -21,7 +21,7 @@ fn main() {
             };
             game.spawn_box(
                 Key(index + 1),
-                LevelBox::metres(
+                LevelBox::meters(
                     [
                         x + (flight % 30) as f64 * 9.,
                         height - 0.05,
@@ -39,7 +39,7 @@ fn main() {
             let flight = index % 833;
             game.spawn_body(
                 key,
-                Position::metres(
+                Position::meters(
                     (flight % 30) as f64 * 9. - 1.,
                     0.9,
                     (flight / 30) as f64 * 9. + (index / 833) as f64 * 0.1,
@@ -49,7 +49,7 @@ fn main() {
             )
             .unwrap();
             scene.walker(key, 0.91, 0).unwrap();
-            game.input(key, Velocity::metres_per_second(1.2, 0., 0.).unwrap());
+            game.input(key, Velocity::meters_per_second(1.2, 0., 0.).unwrap());
         }
         scene.follow(Key(10001));
         let mut capture = |edit: Option<f64>| {

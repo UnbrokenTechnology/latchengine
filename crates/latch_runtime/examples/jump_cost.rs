@@ -36,13 +36,13 @@ fn main() -> anyhow::Result<()> {
     let mut game = if direct { baseline()? } else { Game::new() };
     game.spawn_box(
         Key(10000),
-        LevelBox::metres([0., -0.1, 0.], [140., 0.2, 140.])?,
+        LevelBox::meters([0., -0.1, 0.], [140., 0.2, 140.])?,
     )?;
     let mut sources = Sources::default();
     let body = Body::capsule(0.32, 1.8)?.with_gravity(-18.046875)?;
     for i in 0..10000 {
         let k = Key(i);
-        let p = Position::metres((i % 100) as f64 - 50., 0.9, (i / 100) as f64 - 50.)?;
+        let p = Position::meters((i % 100) as f64 - 50., 0.9, (i / 100) as f64 - 50.)?;
         if direct {
             game.spawn(
                 k,

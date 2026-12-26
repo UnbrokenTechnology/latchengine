@@ -8,7 +8,7 @@ const HERO: Key = Key(1);
 fn floor(g: &mut Game, id: u64, left: f64, right: f64, top: f64) {
     g.spawn_box(
         Key(id),
-        LevelBox::metres(
+        LevelBox::meters(
             [(left + right) / 2., top - 0.1, 0.],
             [right - left, 0.2, 4.],
         )
@@ -40,7 +40,7 @@ fn state(g: &Game) -> JumpState {
 fn start(y: f64) -> Game {
     let mut g = Game::new();
     floor(&mut g, 0, -10., 1., 0.);
-    g.spawn_character(HERO, Position::metres(0., y, 0.).unwrap())
+    g.spawn_character(HERO, Position::meters(0., y, 0.).unwrap())
         .unwrap();
     g
 }
@@ -149,9 +149,9 @@ fn ceiling_stops_ascent_and_terminal_speed_cannot_skip_a_thin_floor() -> Result 
     let mut g = Game::new();
     g.spawn_box(
         Key(0),
-        LevelBox::metres([0., -0.001, 0.], [10., 0.002, 4.])?,
+        LevelBox::meters([0., -0.001, 0.], [10., 0.002, 4.])?,
     )?;
-    g.spawn_character(HERO, Position::metres(0., 30., 0.)?)?;
+    g.spawn_character(HERO, Position::meters(0., 30., 0.)?)?;
     let mut fastest = 0;
     for _ in 0..160 {
         tick(&mut g, 0, Jump::NONE);
@@ -176,7 +176,7 @@ fn ramps_and_steps_keep_support_in_both_directions() -> Result {
             let a = 0.25f64.atan();
             g.spawn_box(
                 Key(3),
-                LevelBox::metres(
+                LevelBox::meters(
                     [2. + a.sin() * 0.1, 0.5 - a.cos() * 0.1, 0.],
                     [4. / a.cos(), 0.2, 4.],
                 )?
@@ -184,7 +184,7 @@ fn ramps_and_steps_keep_support_in_both_directions() -> Result {
             )?;
         }
         floor(&mut g, 2, 4., 14., 1.);
-        g.spawn_character(HERO, Position::metres(-1., 0.9, 0.)?)?;
+        g.spawn_character(HERO, Position::meters(-1., 0.9, 0.)?)?;
         tick(&mut g, 0, Jump::NONE);
         for dir in [127, -127] {
             for t in 0..if dir > 0 { 120 } else { 145 } {
@@ -221,7 +221,7 @@ fn replace_controller_with_a_double_jump() -> Result {
     let schedule = Schedule::build(vec![double_jump, latch_core::level::movement()])?;
     let mut g = Game::from_simulation(Simulation::new(schedule, 0));
     floor(&mut g, 0, -5., 5., 0.);
-    g.spawn_character(HERO, Position::metres(0., 0.9, 0.)?)?;
+    g.spawn_character(HERO, Position::meters(0., 0.9, 0.)?)?;
     tick(&mut g, 0, Jump::NONE);
     for n in 0..3 {
         tick(&mut g, 0, Jump::TAKE_OFF_AND_SUSTAIN);
@@ -235,7 +235,7 @@ fn replace_controller_with_a_double_jump() -> Result {
 fn a_missed_platform_returns_the_actor_without_a_pending_jump() -> Result {
     let mut g = Game::new();
     floor(&mut g, 0, -2., 1., 0.);
-    let spawn = Position::metres(0., 0.9, 0.)?;
+    let spawn = Position::meters(0., 0.9, 0.)?;
     let settings = CharacterSettings {
         return_below: Some(-2.),
         ..Default::default()
@@ -269,7 +269,7 @@ fn authored_arc_and_air_control_are_per_actor() -> Result {
         air_braking: 0.,
         ..Default::default()
     };
-    g.spawn(HERO, settings.at(Position::metres(0., 0.9, 0.)?)?)?;
+    g.spawn(HERO, settings.at(Position::meters(0., 0.9, 0.)?)?)?;
     tick(&mut g, 0, Jump::NONE);
     tick(&mut g, 127, Jump::NONE);
     let initial = velocity(&g).x;
@@ -320,7 +320,7 @@ fn jump_from_every_tick_on_each_flight() -> Result {
                     let top = (i + 1) as f64 * rise;
                     g.spawn_box(
                         Key(2 + i),
-                        LevelBox::metres([x + tread / 2., top / 2., 0.], [tread, top, 4.])?,
+                        LevelBox::meters([x + tread / 2., top / 2., 0.], [tread, top, 4.])?,
                     )?;
                 }
                 floor(&mut g, 12, length, length + 6., 10. * rise);
@@ -336,7 +336,7 @@ fn jump_from_every_tick_on_each_flight() -> Result {
                     jump_buffer: 0.,
                     ..Default::default()
                 };
-                g.spawn(HERO, settings.at(Position::metres(x, y, 0.)?)?)?;
+                g.spawn(HERO, settings.at(Position::meters(x, y, 0.)?)?)?;
                 tick(&mut g, 0, Jump::NONE);
                 let mut edges = 0;
                 let mut presses = 0;
@@ -491,7 +491,7 @@ fn a_buffered_tap_is_a_short_hop() -> Result {
 #[test]
 fn deliberate_dive_still_respects_the_fall_limit() {
     let mut g = start(10.);
-    g.input(HERO, Velocity::metres_per_second(0., -50., 0.).unwrap());
+    g.input(HERO, Velocity::meters_per_second(0., -50., 0.).unwrap());
     tick(&mut g, 0, Jump::NONE);
     assert_eq!(velocity(&g).y, -38400);
 }

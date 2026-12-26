@@ -15,7 +15,7 @@ pub enum Target {
     Grain,
     /// A slab of touching grains, 3 thick (x = 0..2D) and 5 × 5 across.
     GrainWall,
-    /// The box wall at x = 6D (grain centres stop at 6D - D/2).
+    /// The box wall at x = 6D (grain centers stop at 6D - D/2).
     BoxWall,
 }
 

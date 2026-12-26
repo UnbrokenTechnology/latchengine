@@ -21,7 +21,7 @@ fn queue_differs_at(reach: Reach, ticks: u64) -> Option<u64> {
 }
 
 /// The exact boundary. In a row of touching spheres the copies must reach
-/// the centre of the tenth past the border (10 passes), wherever the sizes
+/// the center of the tenth past the border (10 passes), wherever the sizes
 /// put it: one unit (10 µm) less, and that sphere is missing.
 #[test]
 fn an_unequal_queue_needs_copies_up_to_the_tenth_sphere() {
@@ -46,7 +46,7 @@ fn an_unequal_queue_fails_with_nine_spheres() {
 
 /// Heavy and light spheres in turn, 1,000 : 1, so every push goes through
 /// light ones. Those solve both their contacts at once, but still tell their
-/// neighbours a pass later: ten spheres are enough, and nine are not.
+/// neighbors a pass later: ten spheres are enough, and nine are not.
 #[test]
 fn heavy_and_light_in_turn_need_ten_spheres_too() {
     let scene = in_turn(IN_TURN);

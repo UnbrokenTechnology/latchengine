@@ -182,7 +182,7 @@ fn solve_by<'m>(scene: Scene, passes: usize, impact_reach: usize, visits: Visits
         std::mem::swap(&mut presses_before, &mut presses);
         any_struck = struck_now.into_inner();
         // Links come last, so contacts never leave a chain stretched. A
-        // group is solved as if it were one body: its members' neighbours
+        // group is solved as if it were one body: its members' neighbors
         // were read before this pass, so nothing travels farther.
         for (i, pull) in links.pulls(bodies, after, link_work) {
             let state = &mut after[i as usize];
@@ -262,7 +262,7 @@ struct Pass {
 
 /// Body `i` after this pass: every push on it, as the visits to its pairs
 /// left them, summed as integers, then kept near its path and in the walls.
-/// `press`: what it leaves for its heavier neighbours.
+/// `press`: what it leaves for its heavier neighbors.
 fn relax(i: usize, scene: Scene, before: Before, model: &ContactModel, pass: Pass, press: &mut [Press], wishes: &mut Wishes) -> PassState {
     let Scene { bodies, relations, .. } = scene;
     let (body, me) = (&bodies[i], before.states[i]);
@@ -695,7 +695,7 @@ mod tests {
         let relations = Relations::of_bodies(&bodies, &links, 500);
         let scene = Scene { bodies: &bodies, links: &links, relations: &relations, params: &params };
         let mut last = [PassState::default(); 2];
-        // Three units to spare. Both see a stationary neighbour in the
+        // Three units to spare. Both see a stationary neighbor in the
         // previous pass. Rounding 1.5 units inward twice costs four.
         for (step, sleeps) in [(1.5, false), (1.0, true)] {
             for (i, direction) in [1.0, -1.0].into_iter().enumerate() {
@@ -859,7 +859,7 @@ mod tests {
         let mut speeds = Vec::new();
         for _ in 0..8 {
             // Each tick the passes leave its whole velocity plus 5/16 and
-            // the estimate set 1/16 aside, towards -z as towards +x.
+            // the estimate set 1/16 aside, toward -z as toward +x.
             let off = [f32::from(motion.vel[0]) + 0.3125, 0.0, f32::from(motion.vel[2]) - 0.3125];
             motion = alone(motion, &params, off, [0.0625, 0.0, -0.0625]);
             speeds.push(motion.vel[0]);

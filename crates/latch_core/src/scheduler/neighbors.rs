@@ -40,7 +40,7 @@ impl Proposal {
 /// each tick run again before it, `exchange`, `share_inputs` and the tick.
 /// Every server makes the same calls in the same order, so an
 /// implementation may wait in each for what the others send.
-pub trait Neighbours: Send {
+pub trait Neighbors: Send {
     /// Tell every server `mine` and put all proposals, `mine` included, into
     /// `all`, in an order that is the same on every server. What `all` held
     /// is of the last time, there for its memory.

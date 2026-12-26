@@ -1,6 +1,6 @@
-//! The box grains are kept in: hard limits on centre positions.
+//! The box grains are kept in: hard limits on center positions.
 
-/// Smallest and largest allowed grain centre per axis (x, y, z), in units.
+/// Smallest and largest allowed grain center per axis (x, y, z), in units.
 /// `min[1]` is the floor; a side with no wall uses `i32::MIN` / `i32::MAX`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BoxWalls {

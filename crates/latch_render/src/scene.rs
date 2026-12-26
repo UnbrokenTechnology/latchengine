@@ -9,12 +9,12 @@ use latch_core::{
     ecs::{Component, ComponentId, Entity},
     game::Axis,
     scheduler::Simulation,
-    units::UNITS_PER_METRE,
+    units::UNITS_PER_METER,
     Key, Position,
 };
 
 #[derive(Debug, thiserror::Error)]
-#[error("dimensions must be positive finite metres within world range and rotation must be finite")]
+#[error("dimensions must be positive finite meters within world range and rotation must be finite")]
 pub struct InvalidSize;
 
 #[derive(Clone, Copy, Debug)]
@@ -30,7 +30,7 @@ pub struct Shape {
     kind: Primitive,
     size: Vec3,
     rotation: Quat,
-    colour: u32,
+    color: u32,
     visible: Option<fn(&Simulation, Key) -> bool>,
     swing: Option<(f32, f32)>,
 }
@@ -50,39 +50,39 @@ impl Shape {
         }
         Ok(())
     }
-    fn new(kind: Primitive, size: Vec3, colour: u32) -> Self {
+    fn new(kind: Primitive, size: Vec3, color: u32) -> Self {
         Self {
             kind,
             size,
-            colour,
+            color,
             rotation: Quat::IDENTITY,
             visible: None,
             swing: None,
         }
     }
-    pub fn cuboid((x, y, z): (f32, f32, f32), colour: u32) -> Self {
-        Self::new(Primitive::Box, Vec3::new(x, y, z), colour)
+    pub fn cuboid((x, y, z): (f32, f32, f32), color: u32) -> Self {
+        Self::new(Primitive::Box, Vec3::new(x, y, z), color)
     }
-    pub fn sphere(radius: f32, colour: u32) -> Self {
-        Self::new(Primitive::Sphere, Vec3::splat(radius * 2.), colour)
+    pub fn sphere(radius: f32, color: u32) -> Self {
+        Self::new(Primitive::Sphere, Vec3::splat(radius * 2.), color)
     }
     /// Total height includes both hemispheres.
-    pub fn capsule(radius: f32, height: f32, colour: u32) -> Self {
+    pub fn capsule(radius: f32, height: f32, color: u32) -> Self {
         Self::new(
             Primitive::Capsule,
             Vec3::new(2. * radius, height, 2. * radius),
-            colour,
+            color,
         )
     }
-    pub fn cylinder(radius: f32, height: f32, colour: u32) -> Self {
+    pub fn cylinder(radius: f32, height: f32, color: u32) -> Self {
         Self::new(
             Primitive::Cylinder,
             Vec3::new(2. * radius, height, 2. * radius),
-            colour,
+            color,
         )
     }
     /// Swing an attachment around a horizontal joint as its owner walks.
-    /// Use opposite signs for opposite limbs. Distances are in metres.
+    /// Use opposite signs for opposite limbs. Distances are in meters.
     pub fn swing(mut self, joint_height: f32, degrees: f32) -> Self {
         self.swing = Some((joint_height, degrees.to_radians()));
         self
@@ -107,11 +107,11 @@ impl Shape {
 }
 
 fn xyz(p: Position) -> DVec3 {
-    DVec3::new(p.x as f64, p.y as f64, p.z as f64) / f64::from(UNITS_PER_METRE)
+    DVec3::new(p.x as f64, p.y as f64, p.z as f64) / f64::from(UNITS_PER_METER)
 }
 
-/// Choose between a terrain-adjusted proposal and the physical centre
-/// height in metres. The scene supplies separate view and body proposals.
+/// Choose between a terrain-adjusted proposal and the physical center
+/// height in meters. The scene supplies separate view and body proposals.
 pub type HeightRule = fn(f64, f64) -> f64;
 
 /// Use the height prepared by the terrain and gait policy.
@@ -174,7 +174,7 @@ pub struct Scene {
     walking: walkers::Walkers,
     follow: Option<Key>,
     target: Motion,
-    centre: Motion,
+    center: Motion,
     facing: Option<Key>,
     angles: [f32; 2],
     stride: f32,
@@ -189,7 +189,7 @@ impl Scene {
         let size = DVec3::new(width, height, depth);
         if !size.is_finite()
             || size.min_element() < 0.00001
-            || size.max_element() > u32::MAX as f64 / UNITS_PER_METRE as f64
+            || size.max_element() > u32::MAX as f64 / UNITS_PER_METER as f64
         {
             return Err(InvalidSize);
         }
@@ -205,7 +205,7 @@ impl Scene {
             walking: Default::default(),
             follow: None,
             target: Motion::default(),
-            centre: Motion::default(),
+            center: Motion::default(),
             facing: None,
             angles: [0.; 2],
             stride: 0.,
@@ -268,8 +268,8 @@ impl Scene {
     pub fn orthographic(&mut self, axis: Axis) {
         self.camera.plane = Some(axis);
     }
-    pub fn place(&mut self, centre: Position, shape: Shape) -> Result<(), InvalidSize> {
-        self.add(None, centre, shape)
+    pub fn place(&mut self, center: Position, shape: Shape) -> Result<(), InvalidSize> {
+        self.add(None, center, shape)
     }
     pub fn attach(&mut self, key: Key, offset: Position, shape: Shape) -> Result<(), InvalidSize> {
         self.add(Some(key), offset, shape)
@@ -350,13 +350,13 @@ impl Scene {
                 limit = limit.max(DVec3::ZERO);
                 goal = goal.clamp(-limit, limit);
             }
-            let old = self.centre.current;
-            self.centre.previous = if snap { goal } else { old };
-            self.centre.current = self.centre.previous.lerp(goal, 0.2);
+            let old = self.center.current;
+            self.center.previous = if snap { goal } else { old };
+            self.center.current = self.center.previous.lerp(goal, 0.2);
             // The walking view already follows the grade. Applying the orbit
             // lag a second time would also delay jumps and real falls.
             if self.target.character || self.follow.and_then(|k| self.walking.height(k)).is_some() {
-                self.centre.current.y = goal.y;
+                self.center.current.y = goal.y;
             }
             if snap {
                 self.angles = [0.; 2];
@@ -383,7 +383,7 @@ impl Scene {
     }
 
     pub(crate) fn focus(&self, alpha: f32) -> Vec3 {
-        self.centre.at(alpha as f64).as_vec3()
+        self.center.at(alpha as f64).as_vec3()
     }
 
     /// Extract once for both passes. An off-camera caster can still shadow a receiver.
@@ -407,12 +407,12 @@ impl Scene {
             if !visible && !caster {
                 return;
             }
-            let [_, r, g, b] = shape.colour.to_be_bytes();
+            let [_, r, g, b] = shape.color.to_be_bytes();
             let instance = Instance {
                 position: p.to_array(),
                 rotation: rotation.to_array(),
                 size: shape.size.to_array(),
-                colour: [
+                color: [
                     r,
                     g,
                     b,
@@ -469,7 +469,7 @@ pub(crate) struct Instance {
     position: [f32; 3],
     rotation: [f32; 4],
     size: [f32; 3],
-    colour: [u8; 4],
+    color: [u8; 4],
 }
 #[cfg(test)]
 mod tests;

@@ -1,4 +1,4 @@
-//! A contact normal for two grains whose centres coincide.
+//! A contact normal for two grains whose centers coincide.
 
 /// Fixed unit vector chosen by a hash of the pair, pointing from `b` to `a`
 /// (so the two grains get opposite normals and move apart).

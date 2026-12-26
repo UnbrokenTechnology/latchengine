@@ -26,7 +26,7 @@
 //! * [`StateFrame`] and [`View`]: the state a server hands to its clients
 //!   after a tick, and the client's read-only copy of it
 //!   (`docs/embedded-server.md`).
-//! * [`Neighbours`]: the other servers of the same world, asked by `Game`
+//! * [`Neighbors`]: the other servers of the same world, asked by `Game`
 //!   before every tick (`docs/border-exchange.md`).
 //!
 //! What the result depends on: the state at the start of the tick, the
@@ -45,7 +45,7 @@ mod entity_record;
 mod history;
 mod key;
 mod key_index;
-mod neighbours;
+mod neighbors;
 mod query_access;
 mod random_stream;
 mod relation_owner;
@@ -70,7 +70,7 @@ pub use entity_record::EntityRecord;
 pub use history::{History, ROLLBACK_TICKS};
 pub(crate) use key::mix;
 pub use key::{Key, KEY_COMPONENT_ID};
-pub use neighbours::{Neighbours, Proposal};
+pub use neighbors::{Neighbors, Proposal};
 pub(crate) use random_stream::DeclaredStream;
 pub use random_stream::{RandomStream, Rolls};
 pub use relation_owner::relation_owner;

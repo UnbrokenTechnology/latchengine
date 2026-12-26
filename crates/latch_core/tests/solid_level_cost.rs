@@ -12,15 +12,15 @@ fn compare() {
                 let offset = if scene == "distant" { 1000. } else { 0. };
                 for i in 0..1000 {
                     let center = [offset + 4. * (i % 40) as f64, -0.05, 4. * (i / 40) as f64];
-                    game.spawn_box(Key(i), LevelBox::metres(center, [4., 0.1, 4.]).unwrap())
+                    game.spawn_box(Key(i), LevelBox::meters(center, [4., 0.1, 4.]).unwrap())
                         .unwrap();
                 }
             }
-            let v = Velocity::metres_per_second(1.5, 0., 0.).unwrap();
+            let v = Velocity::meters_per_second(1.5, 0., 0.).unwrap();
             for i in 0..balls + capsules {
                 let h = if i < balls { 0.2 } else { 0.9 };
                 let pos =
-                    Position::metres(4. + (i % 120) as f64, h, 4. + (i / 120) as f64).unwrap();
+                    Position::meters(4. + (i % 120) as f64, h, 4. + (i / 120) as f64).unwrap();
                 let entity = EntityBuilder::new().with(pos).with(v);
                 let entity = if scene == "free" {
                     entity

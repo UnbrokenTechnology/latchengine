@@ -200,7 +200,7 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize, 
         return;
     }
     // Breadth first, in key order within each layer. All members of one
-    // front precede those of the next, regardless of neighbour list order.
+    // front precede those of the next, regardless of neighbor list order.
     let Scene { bodies, relations, .. } = scene;
     let count = bodies.len();
     let owner = filled(&mut memory.owner, count, usize::MAX);
@@ -284,9 +284,9 @@ pub(super) fn seed(scene: Scene, states: &mut [PassState], impact_reach: usize, 
     let local = filled(&mut memory.local, count, usize::MAX);
     for (k, &(root, time)) in roots.iter().enumerate() {
         let group = &mut members[starts[k]..starts[k + 1]];
-        // One awake light body already solves both neighbours in light_body.
+        // One awake light body already solves both neighbors in light_body.
         // A sleeping one cannot do so until it knows it has been struck.
-        // Require a local heavy neighbour too. The global allocation
+        // Require a local heavy neighbor too. The global allocation
         // shortcut in solve must never decide whether a patch qualifies.
         let needs_help = |&i: &usize| {
             let body = &bodies[i];
@@ -402,9 +402,9 @@ fn solve_group(
     velocity.push(DVec3::ZERO);
     project(work);
     let GroupWork { velocity, solved, kept, .. } = work;
-    // A heavy body picking up one neighbour per tick can keep rounding
+    // A heavy body picking up one neighbor per tick can keep rounding
     // back to its original speed. If storing the estimate would create
-    // energy, round the changed velocities towards zero instead.
+    // energy, round the changed velocities toward zero instead.
     let gain: f64 = group
         .iter()
         .enumerate()
@@ -424,7 +424,7 @@ fn solve_group(
         }
     }
     // Advance to contact, then use the same fraction of the remaining
-    // tick for everyone. A stationary neighbour can move only half the
+    // tick for everyone. A stationary neighbor can move only half the
     // margin. Shortening only its path would crush it under the striker.
     let fastest = solved.iter().map(|v| v.length()).fold(0., f64::max);
     let remaining = (1. - f64::from(time)).min(0.5 * f64::from(params.contact_margin.max(0)) / fastest.max(1.));

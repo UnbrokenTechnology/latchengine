@@ -132,7 +132,7 @@ impl Resent for SeatGoals {
 /// A receiver that holds on to more lists than this keeps their memory.
 const MOST_LISTS: usize = 64;
 
-/// The lists sent last. One that no receiver holds any more is filled again.
+/// The lists sent last. One that no receiver holds anymore is filled again.
 #[derive(Default)]
 pub struct Outbox<T> {
     /// The newest last.

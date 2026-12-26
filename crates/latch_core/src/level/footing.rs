@@ -7,7 +7,7 @@ use super::{
 use glam::DVec3;
 
 const UP: DVec3 = DVec3::Y;
-const ROUNDING_UNIT: f64 = 1.; // 10 micrometres
+const ROUNDING_UNIT: f64 = 1.; // 10 micrometers
 const PATCH_DEPTH: f64 = 5000.; // 5 cm
 const PATCH_HALF_WIDTH: f64 = 4000.; // 4 cm
 pub(super) const MINIMUM_HALF_SPAN: f64 = 2500.; // 2.5 cm
@@ -72,7 +72,7 @@ impl Query<'_> {
         }
         let lip = self.foot(position, contact);
         let outward = contact.normal.with_y(0.).try_normalize().or_else(|| {
-            // On the centre of a narrow kerb, check across its short axis.
+            // On the center of a narrow curb, check across its short axis.
             let mut axis = None;
             self.nearby(position, DVec3::ZERO, |solid| {
                 if solid.id() == contact.id {
@@ -83,7 +83,7 @@ impl Query<'_> {
         })?;
         let depth = self.radius.min(PATCH_DEPTH);
         let half_width = UP.cross(outward) * self.radius.min(PATCH_HALF_WIDTH);
-        // Require a connected strip on both sides. A narrow kerb can share
+        // Require a connected strip on both sides. A narrow curb can share
         // a patch with adjacent paving when crossed in either direction.
         let lowest = lip.y - self.step - FACE_TOLERANCE;
         let upper_minimum = lip.y - depth.min(self.step);

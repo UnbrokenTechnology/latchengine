@@ -2,7 +2,7 @@
 //!
 //! `cargo run --release -p latch_core --example query_bench [bodies...]`
 //! (default 100000 1000000). Bodies lie at random in a layer 4 m high with
-//! one body per cubic metre, of radius 0.1 to 0.5 m ("alike") or with one in
+//! one body per cubic meter, of radius 0.1 to 0.5 m ("alike") or with one in
 //! a thousand of 5 to 20 m ("mixed"). They move every tick. "Build" is a
 //! view's whole rebuild. "Ask" is one question per body, for all bodies, on
 //! all threads. Prints average, median and slowest of 60 ticks after 10 to
@@ -30,7 +30,7 @@ impl Attribute for Faction {
 
 const TICKS: usize = 60;
 const WARM_UP: usize = 10;
-const METRE: i32 = 100_000;
+const METER: i32 = 100_000;
 const LOOP_BODIES: usize = 10_000;
 
 fn random(state: &mut u64, lo: i32, hi: i32) -> i32 {
@@ -41,21 +41,21 @@ fn random(state: &mut u64, lo: i32, hi: i32) -> i32 {
 }
 
 fn scene(n: usize, mixed: bool) -> World {
-    let side = (((n / 4) as u64).isqrt() as i32 * METRE).max(METRE);
+    let side = (((n / 4) as u64).isqrt() as i32 * METER).max(METER);
     let mut state = 7;
     let mut world = World::new();
     for i in 0..n {
         let mut r = |lo, hi| random(&mut state, lo, hi);
         let at = Position {
             x: r(0, side),
-            y: r(0, 4 * METRE),
+            y: r(0, 4 * METER),
             z: r(0, side),
         };
         let big = mixed && i % 1000 == 0;
         let radius = if big {
-            r(5 * METRE, 20 * METRE)
+            r(5 * METER, 20 * METER)
         } else {
-            r(METRE / 10, METRE / 2)
+            r(METER / 10, METER / 2)
         };
         let body = SphereBody {
             diameter: 2 * radius,
@@ -179,10 +179,10 @@ fn ray(from: Position, i: usize) -> Ray {
     } else {
         (around, -32)
     };
-    let far = 50 * METRE / 32;
+    let far = 50 * METER / 32;
     let to = Position {
         x: from.x + dx * far,
-        y: from.y + (i % 5) as i32 * METRE / 4,
+        y: from.y + (i % 5) as i32 * METER / 4,
         z: from.z + dz * far,
     };
     Ray::between(from, to)
@@ -200,7 +200,7 @@ fn run(n: usize, mixed: bool) {
     let mut world = scene(n, mixed);
     let mut report = Report::default();
     let (mut grid, mut bvh, mut index) = (
-        SpatialGrid::new(METRE as u32),
+        SpatialGrid::new(METER as u32),
         Bvh::default(),
         InvertedIndex::default(),
     );
@@ -218,17 +218,17 @@ fn run(n: usize, mixed: bool) {
             QueryView::<Faction>::build(&mut index, &source).unwrap()
         });
         let all = bodies(&world);
-        near = report.time("grid: centres within 1 m", || {
+        near = report.time("grid: centers within 1 m", || {
             per_body(&all, |_, b| {
                 let mut count = 0;
-                grid.for_each_near(b.at, METRE, |_| count += 1);
+                grid.for_each_near(b.at, METER, |_| count += 1);
                 count
             })
         });
         touching = report.time("BVH: surfaces within 0.5 m", || {
             per_body(&all, |_, b| {
                 let mut count = 0;
-                bvh.for_each_near(b.at, METRE / 2, |_| count += 1);
+                bvh.for_each_near(b.at, METER / 2, |_| count += 1);
                 count
             })
         });
@@ -245,15 +245,15 @@ fn run(n: usize, mixed: bool) {
             per_body(&all, |i, _| index.get(i as u64 % 16).len() as u64)
         });
         if n <= LOOP_BODIES {
-            let looped = report.time("loop: centres within 1 m", || {
+            let looped = report.time("loop: centers within 1 m", || {
                 per_body(&all, |_, a| {
                     all.iter()
-                        .map(|b| u64::from(within(a, b, i64::from(METRE))))
+                        .map(|b| u64::from(within(a, b, i64::from(METER))))
                         .sum()
                 })
             });
             assert_eq!(looped, near);
-            let reach = i64::from(METRE / 2);
+            let reach = i64::from(METER / 2);
             let looped = report.time("loop: surfaces within 0.5 m", || {
                 per_body(&all, |_, a| {
                     all.iter()
@@ -272,7 +272,7 @@ fn run(n: usize, mixed: bool) {
     report.print(n);
     let each = |sum: u64| sum as f64 / n as f64;
     println!(
-        "\nFound per question: {:.1} centres, {:.1} surfaces, {:.2} ray hits.\n",
+        "\nFound per question: {:.1} centers, {:.1} surfaces, {:.2} ray hits.\n",
         each(near),
         each(touching),
         each(hits)

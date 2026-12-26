@@ -4,12 +4,12 @@ use latch_core::ecs::Component;
 use latch_core::{LevelBox, Position};
 
 /// The ground an entity covers, in engine units. Its owner is the server of
-/// the cell its centre is in; servers near any part of it get a copy.
+/// the cell its center is in; servers near any part of it get a copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Place {
     pub x: i32,
     pub z: i32,
-    /// How far it reaches from its centre along x and z.
+    /// How far it reaches from its center along x and z.
     pub reach: [i32; 2],
 }
 
@@ -38,10 +38,10 @@ impl Placed for Position {
 /// A floor may lie in many cells: whoever is near any part of it needs it.
 impl Placed for LevelBox {
     fn place(&self) -> Place {
-        let (centre, [x, _, z]) = self.extent();
+        let (center, [x, _, z]) = self.extent();
         Place {
-            x: centre.x,
-            z: centre.z,
+            x: center.x,
+            z: center.z,
             reach: [x, z],
         }
     }

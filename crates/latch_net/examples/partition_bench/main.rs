@@ -109,15 +109,15 @@ fn main() {
         .into_iter()
         .map(|s| s as usize)
         .collect();
-    let metres: Vec<i32> = options
+    let meters: Vec<i32> = options
         .list("cells", &[192, 48, 24])
         .into_iter()
         .map(|c| c as i32)
         .collect();
-    let tiles: Vec<Tiles> = metres.iter().map(|&m| Tiles::new(m, margin)).collect();
+    let tiles: Vec<Tiles> = meters.iter().map(|&m| Tiles::new(m, margin)).collect();
     println!(
         "margin {:.2} m, budget {budget}%",
-        f64::from(margin) / f64::from(crowd::METRE)
+        f64::from(margin) / f64::from(crowd::METER)
     );
     match mode.as_str() {
         "run" => {
@@ -161,7 +161,7 @@ fn main() {
 
 fn run(bodies: u64, seeds: &[u64], servers: &[usize], tiles: &[Tiles], budget: u64, series: usize) {
     let setups = tally::setups(servers, tiles.len());
-    let metres: Vec<i32> = tiles.iter().map(|t| t.metres).collect();
+    let meters: Vec<i32> = tiles.iter().map(|t| t.meters).collect();
     let mut rows = vec![Vec::new(); setups.len()];
     println!(
         "columns,bodies,seed,cell,servers,rule,{}",
@@ -187,9 +187,9 @@ fn run(bodies: u64, seeds: &[u64], servers: &[usize], tiles: &[Tiles], budget: u
                     counted,
                 );
                 if let (true, Some(copies)) = (line && setup.servers == series, seen.1) {
-                    let (metres, name) = (metres[setup.field], summary::label(setup));
+                    let (meters, name) = (meters[setup.field], summary::label(setup));
                     println!(
-                        "series,{bodies},{metres},{series},{name},{tick},{phase:?},{},{},{},{}",
+                        "series,{bodies},{meters},{series},{name},{tick},{phase:?},{},{},{},{}",
                         seen.0.heaviest, seen.0.lightest, seen.0.handed, copies.held
                     );
                 }
@@ -198,9 +198,9 @@ fn run(bodies: u64, seeds: &[u64], servers: &[usize], tiles: &[Tiles], budget: u
         for ((setup, watch), rows) in setups.iter().zip(&watches).zip(&mut rows) {
             let row = watch.row(bodies, setup.servers as u64);
             let text: Vec<String> = row.iter().map(|v| format!("{v:.3}")).collect();
-            let (metres, name) = (metres[setup.field], summary::label(setup));
+            let (meters, name) = (meters[setup.field], summary::label(setup));
             println!(
-                "row,{bodies},{seed},{metres},{},{name},{}",
+                "row,{bodies},{seed},{meters},{},{name},{}",
                 setup.servers,
                 text.join(",")
             );
@@ -214,7 +214,7 @@ fn run(bodies: u64, seeds: &[u64], servers: &[usize], tiles: &[Tiles], budget: u
         } = scenario.times;
         println!(
             "times,{bodies},{seed},crowd radius {} m, formed {formed}, left {leave}, home {gone}, end {end}, took {:.0} s",
-            scenario.plan.radius / i64::from(crowd::METRE),
+            scenario.plan.radius / i64::from(crowd::METER),
             start.elapsed().as_secs_f64()
         );
     }
@@ -222,6 +222,6 @@ fn run(bodies: u64, seeds: &[u64], servers: &[usize], tiles: &[Tiles], budget: u
         "\n{bodies} bodies, medians of {} seeds (lowest-highest)\n",
         seeds.len()
     );
-    summary::table(&setups, &metres, &rows);
+    summary::table(&setups, &meters, &rows);
     println!();
 }

@@ -67,12 +67,12 @@ mod tests {
                 .set(player, Velocity::new(x, 0, 0));
         }
         let mut metric = Game::new();
-        metric.spawn_mover(player, Velocity::metres_per_second(2.5, 0., 0.)?)?;
+        metric.spawn_mover(player, Velocity::meters_per_second(2.5, 0., 0.)?)?;
         for tick in 0..TICKS {
             if tick % 200 == 100 {
                 metric.input(
                     player,
-                    Velocity::metres_per_second(
+                    Velocity::meters_per_second(
                         if tick % 400 == 100 { -2.5 } else { 2.5 },
                         0.,
                         0.,

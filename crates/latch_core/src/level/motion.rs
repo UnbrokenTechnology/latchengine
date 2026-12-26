@@ -138,7 +138,7 @@ impl Query<'_> {
     }
     fn recover(&self, mut p: V) -> V {
         // Resolve genuine initial overlap. Ignore roundoff when choosing
-        // between touching neighbours, especially at flush joins.
+        // between touching neighbors, especially at flush joins.
         for _ in 0..MAX_SLIDES {
             let mut worst: Option<Contact> = None;
             self.nearby(p, V::ZERO, |b| {
@@ -179,7 +179,7 @@ impl Query<'_> {
         found
     }
 
-    // Check exactly the requested path. On a rounded edge the centre can
+    // Check exactly the requested path. On a rounded edge the center can
     // still be below the tread. Compare the two actual surface heights.
     fn stair(&self, p: V, across: V, height: f64, floor: Contact) -> Option<V> {
         let up = UP * (height + SKIN);

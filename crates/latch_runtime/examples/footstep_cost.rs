@@ -68,16 +68,16 @@ fn main() -> Result<()> {
     let mut game = Game::new();
     game.spawn_box(
         Key(10_000),
-        LevelBox::metres([0., -0.1, 0.], [150., 0.2, 150.])?,
+        LevelBox::meters([0., -0.1, 0.], [150., 0.2, 150.])?,
     )?;
     let body = Body::capsule(0.3, 1.8)?;
     for actor in 0..10_000 {
         let x = (actor % 100) as f64 - 50.;
         let z = (actor / 100) as f64 - 50.;
-        game.spawn_body(Key(actor), Position::metres(x, 0.9, z)?, body)?;
+        game.spawn_body(Key(actor), Position::meters(x, 0.9, z)?, body)?;
         game.input(
             Key(actor),
-            Velocity::metres_per_second(1.2 + (actor % 13) as f64 * 0.05, 0., 0.)?,
+            Velocity::meters_per_second(1.2 + (actor % 13) as f64 * 0.05, 0., 0.)?,
         );
     }
     let mut views = [View::new(false)?, View::new(true)?];

@@ -5,10 +5,10 @@
 //! every position in the same cell.
 
 use crate::CellId;
-use latch_core::units::UNITS_PER_METRE;
+use latch_core::units::UNITS_PER_METER;
 
 /// Side of a cell unless the game says otherwise.
-pub const CELL_METRES: i32 = 192;
+pub const CELL_METERS: i32 = 192;
 
 impl CellId {
     /// The cell in column `x` and row `z`. Cell (0, 0) starts at the origin.
@@ -31,7 +31,7 @@ pub struct CellGrid {
 
 impl Default for CellGrid {
     fn default() -> Self {
-        Self::units(CELL_METRES * UNITS_PER_METRE)
+        Self::units(CELL_METERS * UNITS_PER_METER)
     }
 }
 

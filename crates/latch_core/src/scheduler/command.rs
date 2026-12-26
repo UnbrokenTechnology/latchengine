@@ -95,7 +95,7 @@ pub(crate) struct SpawnLog {
     list: SpawnList,
     /// One per entity, ascending.
     ticks: Vec<u64>,
-    /// So many at the front are of ticks nobody asks for any more.
+    /// So many at the front are of ticks nobody asks for anymore.
     gone: usize,
 }
 

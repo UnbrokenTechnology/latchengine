@@ -4,7 +4,7 @@ use super::grain_record::{GrainRecord, ASLEEP, FALLING, WAKE_SEED};
 use super::BoxWalls;
 use rayon::prelude::*;
 
-/// Make every sleeping grain whose centre lies in one of `boxes` a wake
+/// Make every sleeping grain whose center lies in one of `boxes` a wake
 /// seed: awake this tick, with gravity as its displacement. Returns the
 /// number woken. Grains of a moving locked cluster rest on nothing and stay.
 pub(crate) fn wake_in_boxes(records: &mut [GrainRecord], boxes: &[BoxWalls], gravity: [i16; 3]) -> usize {

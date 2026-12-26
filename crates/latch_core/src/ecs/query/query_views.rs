@@ -1,6 +1,6 @@
 use super::{Bvh, QueryView, SpatialGrid, ViewSource};
 use crate::ecs::{ColumnError, Component, ComponentId};
-use crate::units::UNITS_PER_METRE;
+use crate::units::UNITS_PER_METER;
 use crate::Position;
 use std::any::{Any, TypeId};
 use std::marker::PhantomData;
@@ -72,7 +72,7 @@ impl QueryViews {
     /// spheres and level boxes.
     pub fn standard() -> Self {
         let mut views = Self::new();
-        views.register::<Position, _>(SpatialGrid::new(2 * UNITS_PER_METRE as u32));
+        views.register::<Position, _>(SpatialGrid::new(2 * UNITS_PER_METER as u32));
         views.register::<Position, _>(Bvh::default());
         views
     }

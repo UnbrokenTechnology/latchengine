@@ -1,5 +1,5 @@
 //! Linear bounding volume hierarchy: shapes in Morton order, with the bounds
-//! of every 8 neighbours, of every 4 of those, and so on. A node's children
+//! of every 8 neighbors, of every 4 of those, and so on. A node's children
 //! follow from its number, so there are no pointers to build or chase.
 
 use super::bounds::Bounds;
@@ -18,7 +18,7 @@ const LEVELS: usize = 17;
 const SERIAL: usize = 1024;
 
 pub(super) struct Tree<L> {
-    /// Sorted by Morton code of the centre, then key: an order that does not
+    /// Sorted by Morton code of the center, then key: an order that does not
     /// depend on which other entities are here.
     leaves: Vec<L>,
     /// All levels, lowest first.

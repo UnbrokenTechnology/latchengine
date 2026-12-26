@@ -168,11 +168,11 @@ fn two_seats_have_separate_keys_and_settings() -> Result<()> {
     client.advance(latch_core::time::TICK_DURATION, |_, _| {})?;
     assert_eq!(
         client.game.get::<Position>(HERO),
-        Some(Position::metres(0.04, 0., 0.)?)
+        Some(Position::meters(0.04, 0., 0.)?)
     );
     assert_eq!(
         client.game.get::<Position>(second),
-        Some(Position::metres(0., 0., -0.02)?)
+        Some(Position::meters(0., 0., -0.02)?)
     );
     client.devices.key(KeyCode::KeyD, false);
     client.advance(latch_core::time::TICK_DURATION, |_, _| {})?;
@@ -280,7 +280,7 @@ fn assignments_immediately_after_bare_restore_drive_the_restored_actor() -> Resu
     assert_eq!(tape.get(3), Some(forward));
     assert_eq!(
         c.game.get::<Position>(HERO),
-        Some(Position::metres(0., 0., -0.04)?)
+        Some(Position::meters(0., 0., -0.04)?)
     );
     Ok(())
 }

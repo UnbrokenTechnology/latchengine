@@ -91,7 +91,7 @@ pub fn things(seed: u64, n: usize, reach: [i64; 3]) -> Vec<Thing> {
 
 pub fn builder(thing: &Thing) -> EntityBuilder {
     let builder = EntityBuilder::new().with(thing.at).with(thing.faction);
-    let metres = |units: i32| f64::from(units) / 100_000.;
+    let meters = |units: i32| f64::from(units) / 100_000.;
     match (thing.radius, thing.half_segment) {
         (0, _) => builder,
         (radius, 0) => builder.with(SphereBody {
@@ -99,7 +99,7 @@ pub fn builder(thing: &Thing) -> EntityBuilder {
             mass: 1,
         }),
         (radius, half) => {
-            builder.with(Body::capsule(metres(radius), metres(2 * (radius + half))).unwrap())
+            builder.with(Body::capsule(meters(radius), meters(2 * (radius + half))).unwrap())
         }
     }
 }
@@ -139,8 +139,8 @@ fn near(point: Position, thing: &Thing) -> Near {
     }
 }
 
-/// Centres within `radius`, by key.
-pub fn centres_near(things: &[Thing], point: Position, radius: i32) -> Vec<Near> {
+/// Centers within `radius`, by key.
+pub fn centers_near(things: &[Thing], point: Position, radius: i32) -> Vec<Near> {
     let most = u128::from(radius.unsigned_abs()).pow(2);
     let all = things.iter().map(|t| near(point, t));
     sorted(all.filter(|n| n.distance_squared <= most).collect())
@@ -186,7 +186,7 @@ pub fn first_step(thing: &Thing, a: Position, b: Position) -> Option<u32> {
         let middle = (lo + hi) / 2;
         let (here, next) = (away(middle), away(middle + 1));
         if here == i128::MAX && next == i128::MAX {
-            // Both far away: go towards the thing.
+            // Both far away: go toward the thing.
             let c = parts(thing.at);
             let ahead: bool = (0..3)
                 .map(|i| {

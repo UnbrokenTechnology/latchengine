@@ -104,10 +104,10 @@ fn run(t: &Terrain, samples: &[Sample], hz: usize) {
 pub fn suite() {
     println!("course,mode,speed,hz,raw_rms,eye_rms,sink_cm,gap_cm,slide_cm,swing_sink_cm,contacts,misses,false_cues,held,lost,line_frames,air_frames,no_lock_frames,max_skipped,duplicates,frames");
     for mode in [
-        "up", "down", "diagonal", "stop", "turn", "jump", "kerb", "flat", "ramp", "spiral",
+        "up", "down", "diagonal", "stop", "turn", "jump", "curb", "flat", "ramp", "spiral",
     ] {
         let name = match mode {
-            "kerb" | "flat" | "ramp" | "spiral" => mode,
+            "curb" | "flat" | "ramp" | "spiral" => mode,
             _ => "18-30",
         };
         let t = Terrain::new(course(name));

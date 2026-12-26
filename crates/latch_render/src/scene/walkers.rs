@@ -35,8 +35,8 @@ struct Track {
 
 impl Scene {
     /// Default look built with the same joints as custom figures.
-    pub fn walker(&mut self, key: Key, leg_length: f64, colour: u32) -> Result<(), InvalidSize> {
-        self.figure(key, Figure::mannequin(leg_length, colour))
+    pub fn walker(&mut self, key: Key, leg_length: f64, color: u32) -> Result<(), InvalidSize> {
+        self.figure(key, Figure::mannequin(leg_length, color))
     }
 
     /// Attach a complete look. Equal-length thigh and shin are assumed.
@@ -116,16 +116,16 @@ impl Scene {
 
             let entity = state.local_entity(key);
             let (_, half) = body.dimensions();
-            let centre = xyz(position);
-            let bottom = centre - DVec3::Y * half;
+            let center = xyz(position);
+            let bottom = center - DVec3::Y * half;
             let delta = bottom - track.bottom[1];
             let warp = track.returning
                 || track.entity != entity
                 || self.teleports.contains(&key)
                 || delta.length() > TELEPORT_DISTANCE;
             let near = self.follow == Some(key)
-                || (centre.distance_squared(eye.as_dvec3()) < DETAIL_RADIUS.powi(2)
-                    && view.sees(centre.as_vec3(), Vec3::splat(half as f32 + 2.)));
+                || (center.distance_squared(eye.as_dvec3()) < DETAIL_RADIUS.powi(2)
+                    && view.sees(center.as_vec3(), Vec3::splat(half as f32 + 2.)));
             track.tick = Some(tick);
             track.entity = entity;
             track.bottom = if warp || reset {
@@ -157,7 +157,7 @@ impl Scene {
             } else {
                 [previous, detail]
             };
-            track.height = centre.y;
+            track.height = center.y;
             if detail == 0. && track.detail[0] == 0. {
                 walking.unused.extend(track.actor.take());
                 track.shift = [0.; 2];
@@ -202,9 +202,9 @@ impl Scene {
             let frame = actor.current();
             let mut shift = 0.;
             if body.is_supported() && !warp {
-                let height = (self.supported_height)(frame.eye_base.y + half, centre.y);
-                let body_height = (self.supported_height)(frame.body_base.y + half, centre.y);
-                track.height += (height - centre.y) * detail;
+                let height = (self.supported_height)(frame.eye_base.y + half, center.y);
+                let body_height = (self.supported_height)(frame.body_base.y + half, center.y);
+                track.height += (height - center.y) * detail;
                 shift = ((body_height - height) * detail) as f32;
             }
             track.shift = if reset || warp {

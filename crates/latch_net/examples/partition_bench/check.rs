@@ -254,7 +254,7 @@ pub fn check(case: Case, setup: Setup) {
         "ok: {count} bodies, {} servers, {} m cells, {}, seed {seed}, ticks {first}..{}: \
          {} handed over, {} copies, {} bytes sent ({} counted as {BYTES} a body)",
         setup.servers,
-        tiles.metres,
+        tiles.meters,
         setup.rule.name(),
         first + ticks as u64,
         total.handed,

@@ -17,7 +17,7 @@ pub(crate) struct WakeSpread {
 const SEEDS: usize = 4_096;
 const AROUND: usize = 64;
 
-/// Starting from the seeds (woken grains), walk to every grain whose centre
+/// Starting from the seeds (woken grains), walk to every grain whose center
 /// is within `contact` of a reached grain and above it (against `gravity`),
 /// round after round until none is left, and wake the sleeping ones: a
 /// pile whose floor is removed wakes completely in one tick, also through

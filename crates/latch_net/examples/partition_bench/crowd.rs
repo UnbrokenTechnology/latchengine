@@ -2,11 +2,11 @@
 //! Whole numbers only; a body's next place depends on seed, tick and key.
 
 use latch_core::math::Rng;
-use latch_net::cell::CELL_METRES;
+use latch_net::cell::CELL_METERS;
 
-pub const METRE: i32 = 100_000;
+pub const METER: i32 = 100_000;
 /// Side of the world: 16 x 16 cells of the engine's 192 m.
-pub const WORLD: i32 = 16 * CELL_METRES * METRE;
+pub const WORLD: i32 = 16 * CELL_METERS * METER;
 /// The crowd sets off at this tick.
 pub const GO: u64 = 1_000;
 /// Ticks everybody stays once the crowd stands, and ticks measured after
@@ -15,11 +15,11 @@ pub const STAY: u64 = 3_000;
 pub const AFTER: u64 = 3_000;
 /// Farthest a body moves in a tick: 12.5 m/s.
 pub const FASTEST: i32 = 20_000;
-/// Slowest traveller (10 m/s), and walking about on the spot (2 m/s).
+/// Slowest traveler (10 m/s), and walking about on the spot (2 m/s).
 const SLOWEST: i32 = 16_000;
 const STROLL: i32 = 3_200;
 /// A body this near its place has arrived.
-const THERE: i64 = 6 * METRE as i64;
+const THERE: i64 = 6 * METER as i64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Body {
@@ -34,7 +34,7 @@ pub struct Body {
 #[derive(Clone, Copy, Debug)]
 pub struct Plan {
     pub seed: u64,
-    pub centre: [i32; 2],
+    pub center: [i32; 2],
     pub radius: i64,
     /// When all start for home. Known once the crowd stands.
     pub leave: u64,
@@ -51,15 +51,15 @@ fn draw(seed: u64, key: u64, epoch: u64, salt: u64, below: u64) -> i32 {
 }
 
 /// `count` bodies at home, four fifths of which will join the crowd. The
-/// crowd stands one body to the square metre around a point at most 384 m
+/// crowd stands one body to the square meter around a point at most 384 m
 /// (along x and z) from the middle of the world.
 pub fn spawn(count: u64, seed: u64) -> (Plan, Vec<Body>) {
-    let centre = [1, 2]
-        .map(|salt| WORLD / 2 - 384 * METRE + draw(seed, u64::MAX, 0, salt, 768 * METRE as u64));
+    let center = [1, 2]
+        .map(|salt| WORLD / 2 - 384 * METER + draw(seed, u64::MAX, 0, salt, 768 * METER as u64));
     let joining = (count * 4 / 5) as i64;
-    let unit = i64::from(METRE);
+    let unit = i64::from(METER);
     let radius = (joining * unit / 355 * 113 * unit).isqrt();
-    let edge = 4 * METRE;
+    let edge = 4 * METER;
     let body = |key: u64| {
         let place = |salt| edge + draw(seed, key, 0, salt, (WORLD - 2 * edge) as u64);
         let home = [place(3), place(4)];
@@ -69,7 +69,7 @@ pub fn spawn(count: u64, seed: u64) -> (Plan, Vec<Body>) {
                 .step_by(2)
                 .map(|salt| [offset(salt), offset(salt + 1)])
                 .find(|[x, z]| x * x + z * z <= radius * radius)
-                .map(|[x, z]| [centre[0] + x as i32, centre[1] + z as i32])
+                .map(|[x, z]| [center[0] + x as i32, center[1] + z as i32])
                 .expect("three of four draws are in the circle")
         });
         Body {
@@ -81,7 +81,7 @@ pub fn spawn(count: u64, seed: u64) -> (Plan, Vec<Body>) {
     };
     let plan = Plan {
         seed,
-        centre,
+        center,
         radius,
         leave: u64::MAX,
     };
@@ -110,7 +110,7 @@ impl Plan {
         } else {
             // A new spot within 3 m every 2 s, not all in the same tick.
             let epoch = (tick + body.key % 128) >> 7;
-            let near = |salt| draw(self.seed, body.key, epoch, salt, 6 * METRE as u64) - 3 * METRE;
+            let near = |salt| draw(self.seed, body.key, epoch, salt, 6 * METER as u64) - 3 * METER;
             ([place[0] + near(1), place[1] + near(2)], STROLL)
         };
         let far = squared(body.at, goal).isqrt();
@@ -125,7 +125,7 @@ impl Plan {
 
     pub fn in_crowd(&self, at: [i32; 2]) -> bool {
         let reach = self.radius + THERE;
-        squared(at, self.centre) <= reach * reach
+        squared(at, self.center) <= reach * reach
     }
 
     pub fn is_home(body: &Body) -> bool {

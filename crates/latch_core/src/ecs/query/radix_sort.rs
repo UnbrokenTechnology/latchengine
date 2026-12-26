@@ -83,7 +83,7 @@ impl<T: Copy + Default + Send + Sync> SortScratch<T> {
     }
 }
 
-/// Sort every run of neighbours with the same `run` value by `key`, which
+/// Sort every run of neighbors with the same `run` value by `key`, which
 /// must differ within a run.
 pub(super) fn sort_runs<T: Send>(
     items: &mut [T],

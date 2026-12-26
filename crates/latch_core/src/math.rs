@@ -1,4 +1,4 @@
-//! Maths that gives the same bits on every CPU and operating system.
+//! Math that gives the same bits on every CPU and operating system.
 //!
 //! Simulation code may use integers, and of floating point only what IEEE 754
 //! defines exactly: `+ - * /`, `sqrt`, rounding, comparing and converting.

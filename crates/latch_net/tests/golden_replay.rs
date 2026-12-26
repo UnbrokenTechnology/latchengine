@@ -128,28 +128,28 @@ fn characters_on_a_level() {
         let mut add = |entity: EntityBuilder| scene.push((Key(scene.len() as u64), entity));
         for n in 0..WALKERS {
             let at = [n as f64 * 1.5 - 11.25, 4., within(-8., 8.)];
-            let centre = Position::metres(at[0], at[1], at[2]).unwrap();
-            add(settings.at(centre).unwrap());
+            let center = Position::meters(at[0], at[1], at[2]).unwrap();
+            add(settings.at(center).unwrap());
         }
         for n in 0..24 {
             let at = [n as f64 - 11.75, within(4., 8.), within(-10., 10.)];
-            let centre = Position::metres(at[0], at[1], at[2]).unwrap();
+            let center = Position::meters(at[0], at[1], at[2]).unwrap();
             let body = Body::sphere(within(0.1, 0.5)).unwrap();
             let push = Velocity::new(within(-4e3, 4e3) as i32, 0, within(-4e3, 4e3) as i32);
-            add(EntityBuilder::new().with(centre).with(push).with(body));
+            add(EntityBuilder::new().with(center).with(push).with(body));
         }
-        let floor = LevelBox::metres([0., -0.5, 0.], [40., 1., 40.]).unwrap();
+        let floor = LevelBox::meters([0., -0.5, 0.], [40., 1., 40.]).unwrap();
         add(EntityBuilder::new().with(floor));
         for n in 0..60 {
             let at = [within(-14., 14.), within(0., 0.4), within(-14., 14.)];
             let size = [within(1., 5.), within(0.1, 0.6), within(1., 5.)];
-            // Kerbs and steps, ramps, and boxes that lie anyhow.
+            // Curbs and steps, ramps, and boxes that lie anyhow.
             let turn = match n % 3 {
                 0 => [0., within(-180., 180.), 0.],
                 1 => [0., within(-180., 180.), within(-50., 50.)],
                 _ => [0; 3].map(|_| within(-180., 180.)),
             };
-            let shape = LevelBox::metres(at, size).unwrap().rotated(turn).unwrap();
+            let shape = LevelBox::meters(at, size).unwrap().rotated(turn).unwrap();
             add(EntityBuilder::new().with(shape));
         }
         scene

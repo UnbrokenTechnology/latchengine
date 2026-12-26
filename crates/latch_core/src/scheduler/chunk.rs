@@ -134,7 +134,7 @@ impl<'a> Chunk<'a> {
     ///
     /// ```ignore
     /// let grid = chunk.query::<Position, SpatialGrid>()?;
-    /// grid.for_each_near(position, radius, |near| neighbours += 1);
+    /// grid.for_each_near(position, radius, |near| neighbors += 1);
     /// ```
     ///
     /// It shows all entities, border copies included, as they were at the

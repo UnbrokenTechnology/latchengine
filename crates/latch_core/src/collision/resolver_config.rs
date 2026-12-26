@@ -5,9 +5,9 @@
 pub struct ResolverConfig {
     /// Gauss-Seidel sweeps over each region per tick; with `order_free`,
     /// passes over all grains. Use `RegionResolver::copy_distance` for
-    /// border copies, since impact estimates need additional neighbours.
+    /// border copies, since impact estimates need additional neighbors.
     pub iterations: usize,
-    /// Maximum number of neighbour steps from a strike for the initial
+    /// Maximum number of neighbor steps from a strike for the initial
     /// impact estimate. Zero disables the estimate. All servers must agree.
     pub impact_reach: usize,
     /// A block is `2^block_shift` cells along each axis (cells are one

@@ -64,7 +64,7 @@ impl SpatialGrid {
         self.items.is_empty()
     }
 
-    /// Call `f` for every entity whose centre is within `radius` of `point`
+    /// Call `f` for every entity whose center is within `radius` of `point`
     /// (the one that asks is among them), by cell (z, y, x), then key. The
     /// order is the same on every server.
     ///
@@ -106,7 +106,7 @@ impl SpatialGrid {
         }
     }
 
-    /// The entity whose centre is closest to `point`, at most `radius` away,
+    /// The entity whose center is closest to `point`, at most `radius` away,
     /// among those `accept` lets through. The smallest key of several.
     pub fn nearest(
         &self,

@@ -51,7 +51,7 @@ const HERO: Key = Key(3);
 const DOOR: Key = Key(90);
 
 fn door(offset: f64) -> LevelBox {
-    LevelBox::metres([9., 1., offset - 4.], [0.4, 2., 1.5]).unwrap()
+    LevelBox::meters([9., 1., offset - 4.], [0.4, 2., 1.5]).unwrap()
 }
 
 impl Stage {
@@ -68,7 +68,7 @@ impl Stage {
         for i in 0..12u64 {
             let bot = Key(50 + i);
             let row = [-3., -6., 6.][i as usize % 3];
-            let at = Position::metres(i as f64 - 6., settings.height / 2. + 0.2, row);
+            let at = Position::meters(i as f64 - 6., settings.height / 2. + 0.2, row);
             client
                 .game
                 .spawn(bot, settings.at(at.unwrap()).unwrap())
@@ -131,7 +131,7 @@ impl Stage {
             // In the player's way.
             let hero = game.get::<Position>(HERO).unwrap();
             for i in 0..3u64 {
-                let ahead = Position::metres(1. + i as f64 * 0.5, 0., 0.).unwrap();
+                let ahead = Position::meters(1. + i as f64 * 0.5, 0., 0.).unwrap();
                 let at = Position {
                     x: hero.x + ahead.x,
                     ..hero

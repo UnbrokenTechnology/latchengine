@@ -16,7 +16,7 @@ pub(crate) struct Body {
     pub mass: f32,
     /// Infinite mass: moves by its velocity, whatever it meets.
     pub immovable: bool,
-    /// Limits on this sphere's centre.
+    /// Limits on this sphere's center.
     pub walls: BoxWalls,
     /// Displacement over the tick if nothing but the walls and the body's
     /// links is in the way.
@@ -95,7 +95,7 @@ fn is_supported(motion: &GrainMotion, params: &SphereParams) -> bool {
     gravity_sq > 0 && 2 * dot(motion.vel) < gravity_sq
 }
 
-/// `params.walls` holds limits for the centre of a sphere of
+/// `params.walls` holds limits for the center of a sphere of
 /// `params.diameter`; a bigger sphere stops farther from the wall by the
 /// difference of the radii. A side without a wall stays without one.
 fn walls_for(diameter: i32, params: &SphereParams) -> BoxWalls {

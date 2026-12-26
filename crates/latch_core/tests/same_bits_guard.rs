@@ -53,7 +53,7 @@ const RESOLVERS: &[&str] = &[
 /// A file and what in it may have floats.
 type Allowed = (&'static str, &'static [&'static str]);
 
-/// Metres, seconds, degrees and shares a game is written in, converted once.
+/// Meters, seconds, degrees and shares a game is written in, converted once.
 const AUTHORING: &[Allowed] = &[
     (
         "latch_core/src/character.rs",
@@ -69,7 +69,7 @@ const AUTHORING: &[Allowed] = &[
         &[
             "SCALE",
             "capsule",
-            "metres",
+            "meters",
             "rotated",
             "sphere",
             "top",
@@ -81,7 +81,7 @@ const AUTHORING: &[Allowed] = &[
     ("latch_core/src/math.rs", &["sin_cos_degrees"]),
     (
         "latch_core/src/units.rs",
-        &["UnitError", "convert", "metres", "metres_per_second"],
+        &["UnitError", "convert", "meters", "meters_per_second"],
     ),
 ];
 
@@ -104,7 +104,7 @@ const OUTSIDE_THE_STEP: &[Allowed] = &[
         &["PenetrationReport"],
     ),
     ("latch_core/src/ecs/raw_field.rs", &["top"]),
-    ("latch_core/src/feedback.rs", &["metres_per_second"]),
+    ("latch_core/src/feedback.rs", &["meters_per_second"]),
     ("latch_core/src/game.rs", &["interpolation_alpha"]),
     ("latch_core/src/level/mod.rs", &["dimensions"]),
     (
@@ -334,14 +334,14 @@ fn floats_stay_inside_resolvers() {
                 .is_some_and(|found| found.floats.contains(item))
             {
                 wrong.push(format!(
-                    "{name}: no floats in `{item}` any more; take it off the list"
+                    "{name}: no floats in `{item}` anymore; take it off the list"
                 ));
             }
         }
     }
     for name in RESOLVERS {
         if !found.get(*name).is_some_and(|found| !found.floats.is_empty()) {
-            wrong.push(format!("{name}: no floats any more; take it off the list"));
+            wrong.push(format!("{name}: no floats anymore; take it off the list"));
         }
     }
     assert!(wrong.is_empty(), "\n{}", wrong.join("\n"));
@@ -381,8 +381,8 @@ fn the_scan_sees_code_and_nothing_else() {
 /// An allowed function does not open its whole file.
 #[test]
 fn floats_are_charged_to_the_function_they_are_in() {
-    let source = "impl A {\n    fn metres(x: f64) -> i32 {\n        (x * 2.) as i32\n    }\n\n    \
+    let source = "impl A {\n    fn meters(x: f64) -> i32 {\n        (x * 2.) as i32\n    }\n\n    \
                   fn step(&self) -> i32 {\n        (self.0 as f32 * 0.5) as i32\n    }\n}\n";
-    let both = ["metres", "step"].map(String::from);
+    let both = ["meters", "step"].map(String::from);
     assert_eq!(scan(source).floats, both.into());
 }

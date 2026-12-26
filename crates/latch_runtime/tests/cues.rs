@@ -156,7 +156,7 @@ fn hard_landings_are_louder_than_small_drops() -> Result<()> {
     let drop_from = |y| -> Result<(f32, f32)> {
         let mut room = Room::new(10., 8., 8.)?;
         room.platform((0., -0.25, 0.), (10., 0.5, 8.), 0x69db84)?;
-        room.controlled_player_at(Position::metres(0., y, 0.)?, CharacterSettings::default())?;
+        room.controlled_player_at(Position::meters(0., y, 0.)?, CharacterSettings::default())?;
         let log = Log::default();
         let c = &mut room.client;
         c.cues.output(log.clone());
@@ -172,7 +172,7 @@ fn hard_landings_are_louder_than_small_drops() -> Result<()> {
                 let plays = log.0.borrow();
                 assert_eq!(plays.len(), 1);
                 assert_eq!(plays[0].tone, Tone::LAND);
-                return Ok((hit.metres_per_second(), plays[0].gains[0]));
+                return Ok((hit.meters_per_second(), plays[0].gains[0]));
             }
         }
         panic!("missing landing")
@@ -202,7 +202,7 @@ fn corrections_update_the_score_and_only_new_cues_play() -> Result<()> {
     ] {
         c.game.restore(&save)?;
         if let Some(key) = item {
-            c.game.input(key, Position::metres(0., 1., 0.)?);
+            c.game.input(key, Position::meters(0., 1., 0.)?);
         }
         c.advance(Duration::from_millis(64), |_, _| {})?;
         assert_eq!(
@@ -229,7 +229,7 @@ fn nearest_collector_then_key_survives_restore_and_removal() {
                 let mut game = Game::new();
                 let actor = |x| {
                     CharacterSettings::default()
-                        .at(Position::metres(x, 0., 0.).unwrap())
+                        .at(Position::meters(x, 0., 0.).unwrap())
                         .unwrap()
                 };
                 let mut players = [(Key(0), -0.5), (Key(8), 0.5)];
@@ -244,7 +244,7 @@ fn nearest_collector_then_key_survives_restore_and_removal() {
                 for (id, x, points) in [(20, 0., 2), (21, 0.2, 5), (22, 0.4, 1)] {
                     game.spawn(
                         Key(id),
-                        Pickup { points }.at(Position::metres(x, 0., 0.).unwrap()),
+                        Pickup { points }.at(Position::meters(x, 0., 0.).unwrap()),
                     )
                     .unwrap();
                 }
@@ -301,7 +301,7 @@ fn other_players_are_heard_but_only_personal_and_broadcast_text_is_shown() -> Re
     let mut room = Room::new(20., 8., 10.)?;
     let first = room.controlled_player()?;
     let other =
-        room.controlled_player_at(Position::metres(3., 0.9, 0.)?, CharacterSettings::default())?;
+        room.controlled_player_at(Position::meters(3., 0.9, 0.)?, CharacterSettings::default())?;
     let client = &mut room.client;
     let log = Log::default();
     client.cues.output(log.clone());
@@ -522,7 +522,7 @@ fn nearby_steps_are_panned_and_distant_steps_are_silent() -> Result<()> {
     for (actor, x, z) in [(Key(20), 2., 0.), (Key(21), -2., -10.)] {
         client
             .game
-            .spawn_character(actor, Position::metres(x, 0.9, z)?)?;
+            .spawn_character(actor, Position::meters(x, 0.9, z)?)?;
         client.scene.walker(actor, 0.91, 0x334455)?;
         client
             .sources

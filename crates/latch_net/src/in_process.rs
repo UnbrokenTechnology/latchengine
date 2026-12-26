@@ -127,7 +127,7 @@ impl Drop for ClientSide {
     fn drop(&mut self) {
         self.0.client_gone.store(true, Ordering::Release);
         *lock(&self.0.wake) = None;
-        // Nobody will show these any more.
+        // Nobody will show these anymore.
         drop(std::mem::take(&mut *lock(&self.0.states)));
     }
 }

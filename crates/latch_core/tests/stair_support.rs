@@ -4,7 +4,7 @@ use latch_core::{
 };
 
 fn slab(lo: f64, hi: f64, y: f64) -> LevelBox {
-    LevelBox::metres([(lo + hi) * 0.5, y - 0.02, 0.], [hi - lo, 0.04, 4.]).unwrap()
+    LevelBox::meters([(lo + hi) * 0.5, y - 0.02, 0.], [hi - lo, 0.04, 4.]).unwrap()
 }
 fn capsule() -> Body {
     Body::capsule(0.30, 1.8).unwrap()
@@ -31,7 +31,7 @@ fn stop_turn_and_restore() {
     for direction in [1, -1] {
         for x in (-31000..=1000).step_by(500).chain([-28284, -21213, 0]) {
             for offset in [-1, 0, 1] {
-                let mut p = Position::metres(
+                let mut p = Position::meters(
                     if direction == 1 { -0.4 } else { 0.1 },
                     if direction == 1 { 0.9 } else { 1.1 },
                     0.,
@@ -105,7 +105,7 @@ fn restore_on_edge() {
     g.spawn_box(Key(0), slab(0., 3., 0.2)).unwrap();
     g.spawn_box(Key(1), slab(-3., 0., 0.)).unwrap();
     let k = Key(2);
-    g.spawn_body(k, Position::metres(-0.31, 0.9, 0.).unwrap(), capsule())
+    g.spawn_body(k, Position::meters(-0.31, 0.9, 0.).unwrap(), capsule())
         .unwrap();
     g.input(k, Velocity::new(5000, 0, 0));
     g.step().unwrap();
@@ -134,13 +134,13 @@ fn lower_tread_must_be_reachable() {
             "glass",
             vec![
                 slab(0.29, 3., -0.2),
-                LevelBox::metres([0.28, -0.15, 0.], [0.01, 0.1, 3.]).unwrap(),
+                LevelBox::meters([0.28, -0.15, 0.], [0.01, 0.1, 3.]).unwrap(),
             ],
             false,
         ),
         (
             "side",
-            vec![LevelBox::metres([1., -0.22, 0.6], [2., 0.04, 1.]).unwrap()],
+            vec![LevelBox::meters([1., -0.22, 0.6], [2., 0.04, 1.]).unwrap()],
             false,
         ),
         ("missing", vec![slab(0.28, 3., -0.2)], false),
@@ -150,7 +150,7 @@ fn lower_tread_must_be_reachable() {
         boxes.extend(lower);
         let world = index(boxes);
         let scene = Scene::new(&world);
-        let p = Position::metres(0.20, 0.6 + 0.05_f64.sqrt(), 0.).unwrap();
+        let p = Position::meters(0.20, 0.6 + 0.05_f64.sqrt(), 0.).unwrap();
         let v = Velocity::new(5000, 0, 0);
         let edge = scene.advance(p, v, capsule());
         let free = scene.advance(p, v, capsule().with_step_height(0.).unwrap());
@@ -174,7 +174,7 @@ fn removed_or_replaced_support_wakes_the_character_even_across_copies() {
     let owned = Index::new([Solid::new(0, upper)]);
     let copies = Index::new([Solid::new(1, lower)]);
     let all = Index::new([Solid::new(1, lower), Solid::new(0, upper)]);
-    let mut p = Position::metres(-0.31, 0.9, 0.).unwrap();
+    let mut p = Position::meters(-0.31, 0.9, 0.).unwrap();
     let mut b = capsule();
     for i in 0..80 {
         let cmd = Velocity::new(if i == 0 { 5000 } else { 0 }, 0, 0);
@@ -207,7 +207,7 @@ fn removed_or_replaced_support_wakes_the_character_even_across_copies() {
 fn rail_over_a_void_is_a_collision_without_walking_support() {
     let world = index(vec![slab(-0.01, 0.01, 0.)]);
     let m = Scene::new(&world).advance(
-        Position::metres(0., 0.9, 0.).unwrap(),
+        Position::meters(0., 0.9, 0.).unwrap(),
         Velocity::default(),
         capsule(),
     );
@@ -226,7 +226,7 @@ fn stop_on_every_tick_of_the_steep_open_flight() {
     let world = index(boxes);
     let scene = Scene::new(&world);
     for direction in [1, -1] {
-        let mut p = Position::metres(
+        let mut p = Position::meters(
             if direction == 1 { -0.65 } else { 2.65 },
             if direction == 1 { 0.9 } else { 3.9 },
             0.,

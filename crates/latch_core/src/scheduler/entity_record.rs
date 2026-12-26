@@ -19,7 +19,7 @@ impl EntityRecord {
         if bytes.len() != std::mem::size_of::<T>() || crate::ecs::raw_codec(T::id()).is_err() {
             return None;
         }
-        // SAFETY: `bytes` holds exactly `size_of::<T>()` initialised bytes
+        // SAFETY: `bytes` holds exactly `size_of::<T>()` initialized bytes
         // and `read_unaligned` needs no alignment. `T` has a raw codec:
         // plain data with no declared padding, so no field owns a resource
         // a forged copy could double-free. What remains on the caller (as

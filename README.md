@@ -1,6 +1,6 @@
 # Latch Engine
 
-Latch is a 3D game engine in Rust. Build a scene in metres, walk through it with a following camera and replay the same world-space inputs without a display. For a side view, lock one simulation axis and use the same 3D meshes with an orthographic camera.
+Latch is a 3D game engine in Rust. Build a scene in meters, walk through it with a following camera and replay the same world-space inputs without a display. For a side view, lock one simulation axis and use the same 3D meshes with an orthographic camera.
 
 [Getting started](GETTING_STARTED.md) · [Principles for engine changes](docs/principles.md)
 

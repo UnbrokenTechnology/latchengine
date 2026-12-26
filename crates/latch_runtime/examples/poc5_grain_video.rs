@@ -197,7 +197,7 @@ impl Sim {
         self.fired.push(entity.index());
     }
 
-    /// Highest grain centre, in units.
+    /// Highest grain center, in units.
     fn top(&self) -> i32 {
         let mut top = 0;
         for &arch in self.world.archetypes_with(Pos::id()) {

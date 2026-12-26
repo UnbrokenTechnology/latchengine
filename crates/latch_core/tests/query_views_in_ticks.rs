@@ -99,8 +99,8 @@ fn scene(seed: u64, n: usize) -> Vec<(Key, latch_core::ecs::EntityBuilder)> {
             (t.key, builder(t).with(v).with(Seen::default()))
         })
         .collect();
-    let floor = LevelBox::metres([2., -1., 0.], [4., 1., 3.]).unwrap();
-    let ramp = LevelBox::metres([-3., 0., 2.], [2., 1., 3.])
+    let floor = LevelBox::meters([2., -1., 0.], [4., 1., 3.]).unwrap();
+    let ramp = LevelBox::meters([-3., 0., 2.], [2., 1., 3.])
         .unwrap()
         .rotated([0., 30., 20.])
         .unwrap();
@@ -363,7 +363,7 @@ fn near_and_ray_work_on_built_in_components() {
     let mut game = Game::from_simulation(Simulation::new(schedule, 0));
     let man = |x: f64| {
         let body = Body::capsule(0.32, 1.8).unwrap();
-        let at = Position::metres(x, 0.9, 0.).unwrap();
+        let at = Position::meters(x, 0.9, 0.).unwrap();
         latch_core::ecs::EntityBuilder::new()
             .with(at)
             .with(Velocity::default())
@@ -371,7 +371,7 @@ fn near_and_ray_work_on_built_in_components() {
             .with(Seen::default())
     };
     let boxed = |x, y, size| {
-        latch_core::ecs::EntityBuilder::new().with(LevelBox::metres([x, y, 0.], size).unwrap())
+        latch_core::ecs::EntityBuilder::new().with(LevelBox::meters([x, y, 0.], size).unwrap())
     };
     game.spawn(Key(1), man(0.)).unwrap();
     game.spawn(Key(2), man(2.)).unwrap();

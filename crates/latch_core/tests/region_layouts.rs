@@ -16,8 +16,8 @@ define_component!(Tag, 9111, "Tag");
 struct Team(u32);
 define_component!(Team, 9112, "Team");
 #[derive(Clone, Copy)]
-struct Colour(u32);
-define_component!(Colour, 9113, "Colour");
+struct Color(u32);
+define_component!(Color, 9113, "Color");
 #[derive(Clone, Copy)]
 struct Quest(u32);
 define_component!(Quest, 9114, "Quest");
@@ -31,7 +31,7 @@ fn ball(p: Pos, v: Vel, layout: usize) -> EntityBuilder {
         b = b.with(Team(2));
     }
     if layout & 4 != 0 {
-        b = b.with(Colour(3));
+        b = b.with(Color(3));
     }
     if layout & 8 != 0 {
         b = b.with(Quest(4));
@@ -133,7 +133,7 @@ fn same_pile_across_pages_workers_layouts_and_restore() {
                                 (layout & 2 != 0).then_some(2)
                             );
                             assert_eq!(
-                                s.get::<Colour>(Key(i)).map(|v| v.0),
+                                s.get::<Color>(Key(i)).map(|v| v.0),
                                 (layout & 4 != 0).then_some(3)
                             );
                             assert_eq!(

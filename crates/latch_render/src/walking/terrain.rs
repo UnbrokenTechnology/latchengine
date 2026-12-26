@@ -6,14 +6,14 @@ use latch_core::{
         index::Index,
     },
     scheduler::Simulation,
-    units::UNITS_PER_METRE,
+    units::UNITS_PER_METER,
     LevelBox,
 };
 
-const SCALE: f64 = UNITS_PER_METRE as f64;
+const SCALE: f64 = UNITS_PER_METER as f64;
 const EPS: f64 = 0.00005;
 
-/// An envelope through the leading edges. Distances are horizontal metres.
+/// An envelope through the leading edges. Distances are horizontal meters.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flight {
     pub uphill: V,
@@ -44,7 +44,7 @@ impl Flight {
         self.start.y + (corner(x) - corner(x - self.length)) * self.rise / self.depth
     }
 
-    // Snap a walking target to a tread centre. Constrain its index by
+    // Snap a walking target to a tread center. Constrain its index by
     // the other foot so rounding the beat to a tick cannot skip a step.
     pub(super) fn next_tread(self, p: V, stance: V, direction: V) -> V {
         let s = (p - self.start).dot(self.uphill) / self.depth;
@@ -82,7 +82,7 @@ impl Flight {
 #[derive(Clone, Copy)]
 struct Face {
     bottom: f64,
-    centre: V,
+    center: V,
     normal: V,
     u: V,
     v: V,
@@ -100,7 +100,7 @@ impl Face {
         let (u, v) = ((i + 1) % 3, (i + 2) % 3);
         Self {
             bottom: s.bounds().lo.y / SCALE,
-            centre: (p + normal * half[i]) / SCALE,
+            center: (p + normal * half[i]) / SCALE,
             normal,
             u: axes.col(u),
             v: axes.col(v),
@@ -113,8 +113,8 @@ impl Face {
         if self.normal.y < 0.707 {
             return None;
         }
-        p.y += self.normal.dot(self.centre - p) / self.normal.y;
-        let r = p - self.centre;
+        p.y += self.normal.dot(self.center - p) / self.normal.y;
+        let r = p - self.center;
         (r.dot(self.u).abs() <= self.width + EPS && r.dot(self.v).abs() <= self.depth + EPS)
             .then_some(p.y)
     }
@@ -136,7 +136,7 @@ use std::{
     },
 };
 
-// Include one neighbouring cell on each side: even at maximum tread depth
+// Include one neighboring cell on each side: even at maximum tread depth
 // the approach, three adjacent steps and the rounded ends fit in the halo.
 const CELL: f64 = 4.;
 const MAX_CELLS_PER_BOX: i64 = 512;
@@ -164,7 +164,7 @@ pub(crate) fn make_room<K: Eq + std::hash::Hash, V>(table: &mut HashMap<K, V>) {
     }
 }
 
-/// The analysed cells, and the memory of those that are no longer valid.
+/// The analyzed cells, and the memory of those that are no longer valid.
 #[derive(Default)]
 struct Patches {
     known: HashMap<IVec3, Patch>,
@@ -361,8 +361,8 @@ impl Terrain {
     /// The boxes in or next to this cell, in order.
     fn nearby(&self, key: IVec3, indices: &mut Vec<usize>) {
         indices.clear();
-        for neighbour in cells(key - IVec3::ONE, key + IVec3::ONE) {
-            if let Some(entries) = self.buckets.get(&neighbour) {
+        for neighbor in cells(key - IVec3::ONE, key + IVec3::ONE) {
+            if let Some(entries) = self.buckets.get(&neighbor) {
                 indices.extend_from_slice(entries);
             }
         }
@@ -421,7 +421,7 @@ impl Patch {
         self.index.capacity().min(self.faces.capacity())
     }
 
-    /// Analyse these boxes, in the memory of this patch.
+    /// Analyze these boxes, in the memory of this patch.
     fn rebuild(
         &mut self,
         boxes: impl Iterator<Item = LevelBox> + Clone,
@@ -437,7 +437,7 @@ impl Patch {
         order.clear();
         order.extend(0..self.faces.len());
         order.sort_unstable_by(|&a, &b| {
-            let height = |i: usize| self.faces[i].centre.y;
+            let height = |i: usize| self.faces[i].center.y;
             height(a).total_cmp(&height(b)).then(a.cmp(&b))
         });
         sorted.clear();
@@ -484,7 +484,7 @@ impl Patch {
                     continue;
                 }
                 let side = a.cross(V::Y);
-                let first = base.centre - a * (depth * 0.5);
+                let first = base.center - a * (depth * 0.5);
                 if self.flights.iter().any(|f| {
                     f.uphill.dot(a) > 0.99999
                         && f.contains(first)
@@ -499,18 +499,18 @@ impl Patch {
                 loop {
                     let edge = first + a * (count as f64 * depth);
                     let y = first.y + (count - 1) as f64 * rise;
-                    let lo = sorted.partition_point(|f| f.centre.y < y + 0.034);
-                    let hi = sorted.partition_point(|f| f.centre.y <= y + 0.302);
+                    let lo = sorted.partition_point(|f| f.center.y < y + 0.034);
+                    let hi = sorted.partition_point(|f| f.center.y <= y + 0.302);
                     let mut candidates = sorted[lo..hi].iter().filter(|f| {
-                        let dy = f.centre.y - y;
+                        let dy = f.center.y - y;
                         f.flat()
                             && (0.035..=0.301).contains(&dy)
                             && (count == 1 || (dy - rise).abs() < 0.002)
                             && f.u.dot(a).abs().max(f.v.dot(a).abs()) > 1. - 1e-9
-                            && ((f.centre - edge).dot(a) - f.span(a)).abs() < EPS
+                            && ((f.center - edge).dot(a) - f.span(a)).abs() < EPS
                             && f.span(a) * 2. >= depth - EPS
-                            && right.min(f.centre.dot(side) + f.span(side))
-                                - left.max(f.centre.dot(side) - f.span(side))
+                            && right.min(f.center.dot(side) + f.span(side))
+                                - left.max(f.center.dot(side) - f.span(side))
                                 >= 0.25
                     });
                     let Some(next) = candidates.next() else {
@@ -520,10 +520,10 @@ impl Patch {
                         break;
                     }
                     if count == 1 {
-                        rise = next.centre.y - y;
+                        rise = next.center.y - y;
                     }
-                    left = left.max(next.centre.dot(side) - next.span(side));
-                    right = right.min(next.centre.dot(side) + next.span(side));
+                    left = left.max(next.center.dot(side) - next.span(side));
+                    right = right.min(next.center.dot(side) + next.span(side));
                     count += 1;
                     if (2. * next.span(a) - depth).abs() > EPS {
                         break;
@@ -536,25 +536,25 @@ impl Patch {
                 let length = count as f64 * depth;
                 // Require a real approach and reject obstructions inside the strip.
                 // The whole approach interval must be supported, not
-                // merely a point at the centre of a narrower patch.
+                // merely a point at the center of a narrower patch.
                 let approach = self.faces.iter().find(|f| {
                     f.flat()
-                        && (f.centre.y - start.y).abs() < 0.002
-                        && (f.centre - start).dot(a) - f.span(a) <= EPS
-                        && (f.centre - start).dot(a) + f.span(a) >= depth - EPS
+                        && (f.center.y - start.y).abs() < 0.002
+                        && (f.center - start).dot(a) - f.span(a) <= EPS
+                        && (f.center - start).dot(a) + f.span(a) >= depth - EPS
                         && f.u.dot(a).abs().max(f.v.dot(a).abs()) > 1. - 1e-9
-                        && right.min(f.centre.dot(side) + f.span(side))
-                            - left.max(f.centre.dot(side) - f.span(side))
+                        && right.min(f.center.dot(side) + f.span(side))
+                            - left.max(f.center.dot(side) - f.span(side))
                             >= 0.25
                 });
                 let Some(approach) = approach else {
                     continue;
                 };
-                left = left.max(approach.centre.dot(side) - approach.span(side));
-                right = right.min(approach.centre.dot(side) + approach.span(side));
+                left = left.max(approach.center.dot(side) - approach.span(side));
+                right = right.min(approach.center.dot(side) + approach.span(side));
                 let blocked = self.faces.iter().any(|f| {
-                    let x = (f.centre - start).dot(a);
-                    let z = f.centre.dot(side);
+                    let x = (f.center - start).dot(a);
+                    let z = f.center.dot(side);
                     let near = x - f.span(a);
                     let far = x + f.span(a);
                     if far <= EPS
@@ -565,7 +565,7 @@ impl Patch {
                         return false;
                     }
                     let expected = start.y + rise * ((near + EPS) / depth).floor().max(0.);
-                    f.centre.y > expected + 0.003 && f.bottom < expected + 1.8
+                    f.center.y > expected + 0.003 && f.bottom < expected + 1.8
                 });
                 if !blocked {
                     self.flights.push(Flight {
@@ -574,7 +574,7 @@ impl Patch {
                         depth,
                         start,
                         length,
-                        approach: (approach.span(a) - (approach.centre - start).dot(a))
+                        approach: (approach.span(a) - (approach.center - start).dot(a))
                             .clamp(0., depth),
                         left,
                         right,
@@ -592,12 +592,12 @@ mod tests {
     fn stairs(x: f64, steps: usize) -> impl Iterator<Item = LevelBox> {
         (0..steps).map(move |i| {
             let i = i as f64;
-            let centre = [x + i * 0.3, i * 0.18 - 0.05, 0.];
-            LevelBox::metres(centre, [0.3, 0.1, 3.]).unwrap()
+            let center = [x + i * 0.3, i * 0.18 - 0.05, 0.];
+            LevelBox::meters(center, [0.3, 0.1, 3.]).unwrap()
         })
     }
     fn floor() -> LevelBox {
-        LevelBox::metres([0., -0.1, 0.], [80., 0.1, 80.]).unwrap()
+        LevelBox::meters([0., -0.1, 0.], [80., 0.1, 80.]).unwrap()
     }
     fn answers(terrain: &Terrain) -> Vec<(Option<Flight>, Option<f64>)> {
         let points = (-60..60).flat_map(|x| (-3..12).map(move |y| (x, y)));
@@ -609,7 +609,7 @@ mod tests {
             .collect()
     }
 
-    /// Stairs that move, grow and shrink: cells analysed in used memory say
+    /// Stairs that move, grow and shrink: cells analyzed in used memory say
     /// the same as those of a level seen for the first time.
     #[test]
     fn used_memory_changes_no_answer() {
@@ -636,7 +636,7 @@ mod tests {
     fn faces_of_one_height_stay_in_order() {
         let tile = |i: i32| {
             let height = f64::from(i % 3) * 0.2;
-            LevelBox::metres([f64::from(i) * 0.4, height, 0.], [0.3, 0.1, 3.]).unwrap()
+            LevelBox::meters([f64::from(i) * 0.4, height, 0.], [0.3, 0.1, 3.]).unwrap()
         };
         let (mut order, mut sorted) = (Vec::new(), Vec::new());
         let boxes = (0..60).map(tile);
@@ -646,7 +646,7 @@ mod tests {
         assert_eq!(order, expected);
     }
 
-    /// Somebody who walks on for ever: old cells hold the new ones.
+    /// Somebody who walks on forever: old cells hold the new ones.
     #[test]
     fn cells_nobody_asks_about_are_used_again() {
         let game = latch_core::Game::new();

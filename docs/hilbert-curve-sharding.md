@@ -91,9 +91,9 @@ And from his Post 3 reply (2025-11-29), on Use 1:
 ## Why he thinks it helps
 
 - **Load follows players.** Servers own ranges sized by entity count, not by area. When players crowd one region, more servers share that region.
-- **Interactions stay on one server.** A Hilbert curve keeps most spatial neighbours close on the 1D list. Collisions, area effects and line-of-sight checks between nearby entities then mostly happen inside one server.
+- **Interactions stay on one server.** A Hilbert curve keeps most spatial neighbors close on the 1D list. Collisions, area effects and line-of-sight checks between nearby entities then mostly happen inside one server.
 - **Rebalancing is simple.** Moving a boundary on a 1D list is easy. Moving boundaries in a 2D grid is not. Shedding only boundary cells, and only to the adjacent server, keeps each server's area in one piece.
-- **Use 1 (memory layout):** Hilbert-ordered grid cells would put vertical and diagonal neighbours closer in RAM. That could mean fewer cache-line fetches per neighbour scan. He was not sure this beats the cost of computing the index, and wanted to measure it.
+- **Use 1 (memory layout):** Hilbert-ordered grid cells would put vertical and diagonal neighbors closer in RAM. That could mean fewer cache-line fetches per neighbor scan. He was not sure this beats the cost of computing the index, and wanted to measure it.
 
 ## Ranges compared with a hash ring
 

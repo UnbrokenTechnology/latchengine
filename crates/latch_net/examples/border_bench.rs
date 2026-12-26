@@ -19,7 +19,7 @@ use latch_core::ecs::EntityBuilder;
 use latch_core::scheduler::{Schedule, Simulation, System};
 use latch_core::{define_component, game::movement, Game, Key, Position, Velocity};
 use latch_net::authority::AuthorityMap;
-use latch_net::cell::CELL_METRES;
+use latch_net::cell::CELL_METERS;
 use latch_net::exchange::BorderExchange;
 use latch_net::in_process::{peers, PeerSide};
 use latch_net::territory::Territory;
@@ -48,7 +48,7 @@ struct Thrust {
 define_component!(Thrust { x, z }, "border_bench.Thrust");
 latch_core::define_random_stream!(Regen, 1);
 
-const CELL: i32 = CELL_METRES * 100_000;
+const CELL: i32 = CELL_METERS * 100_000;
 
 fn schedule() -> Schedule {
     let steer = System::new("steer")

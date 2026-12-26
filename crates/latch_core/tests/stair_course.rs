@@ -12,11 +12,11 @@ fn support(b: Body) -> Option<u64> {
 const SCALE: f64 = 100000.;
 const TICK_SECS: f64 = latch_core::time::TICK_DURATION.as_secs_f64();
 fn slab(a: f64, b: f64, y: f64, z: f64, w: f64) -> LevelBox {
-    LevelBox::metres([(a + b) * 0.5, y - 0.02, z], [b - a, 0.04, w]).unwrap()
+    LevelBox::meters([(a + b) * 0.5, y - 0.02, z], [b - a, 0.04, w]).unwrap()
 }
 fn ramp(start: f64, end: f64, y: f64, h: f64, z: f64, width: f64) -> LevelBox {
     let angle = h.atan2(end - start);
-    LevelBox::metres(
+    LevelBox::meters(
         [
             (start + end) / 2. + 0.02 * angle.sin(),
             y + h / 2. - 0.02 * angle.cos(),
@@ -44,20 +44,20 @@ fn course(name: &str, hidden: bool) -> Course {
     let mut route = vec![[-0.65, 0.]];
     let mut height = rise * 10.;
     match name {
-        "kerb" | "ledge" | "high" => {
+        "curb" | "ledge" | "high" => {
             height = match name {
-                "kerb" => 0.19,
+                "curb" => 0.19,
                 "high" => 0.3,
                 _ => 0.15,
             };
             boxes.push(slab(-4., 0., 0., 0., 8.));
             if hidden {
                 boxes.push(ramp(-0.32, 0., 0., height, 0., 8.));
-            } else if name == "kerb" {
+            } else if name == "curb" {
                 boxes.push(slab(0., 0.02, 0.2, 0., 8.));
             }
             boxes.push(slab(
-                if !hidden && name == "kerb" { 0.02 } else { 0. },
+                if !hidden && name == "curb" { 0.02 } else { 0. },
                 4.,
                 height,
                 0.,
@@ -66,7 +66,7 @@ fn course(name: &str, hidden: bool) -> Course {
             route.push([0.8, 0.]);
         }
         "spiral" => {
-            // 10 radial, overlapping rectangular treads around a two metre radius.
+            // 10 radial, overlapping rectangular treads around a two meter radius.
             let r = 2.;
             let a = depth / r;
             route.clear();
@@ -86,7 +86,7 @@ fn course(name: &str, hidden: bool) -> Course {
                     * latch_core::glam::DQuat::from_rotation_z(pitch);
                 let (z, yaw, x) = orientation.to_euler(latch_core::glam::EulerRot::ZYX);
                 boxes.push(
-                    LevelBox::metres(
+                    LevelBox::meters(
                         [
                             r * t.sin() + offset * t.cos(),
                             y - 0.02 * pitch.cos() + if tilted { rise / 2. } else { 0. },
@@ -188,7 +188,7 @@ fn route(c: &Course, mode: &str, speed: f64) -> (Position, Vec<Velocity>) {
             points[2] = [0.74, 1.6];
         }
     }
-    let start = Position::metres(
+    let start = Position::meters(
         points[0][0],
         0.9 + if mode == "down" { c.height } else { 0. },
         points[0][1],
@@ -239,7 +239,7 @@ fn traces() {
             "18-25",
             "20-25",
             "21-24",
-            "kerb",
+            "curb",
             "ledge",
             "high",
             "spiral",

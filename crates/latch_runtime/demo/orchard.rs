@@ -38,7 +38,7 @@ fn decorate(mut r: Client, k: Key) -> Result<Client> {
     }
     let keeper = Key(2);
     r.game
-        .spawn(keeper, runner().at(Position::metres(1.1, 0., -1.4)?)?)?;
+        .spawn(keeper, runner().at(Position::meters(1.1, 0., -1.4)?)?)?;
     character(&mut r, keeper, 0x64e8ca)?;
     r.sources.possess(
         keeper,
@@ -234,19 +234,19 @@ fn garden(r: &mut Client) -> Result<()> {
     ] {
         island(r, (x, top, 0.), w as f32, 5.)?;
         r.game
-            .spawn_box(Key(id), LevelBox::metres([x, top - 0.6, 0.], [w, 1.2, 5.])?)?;
+            .spawn_box(Key(id), LevelBox::meters([x, top - 0.6, 0.], [w, 1.2, 5.])?)?;
     }
     // The start gate also marks the end of the return journey.
     block(r, 15, [-0.57, -0.56, 0.], [0.5, 0.68, 1.2], TEAL)?;
     let angle = 0.25f64.atan();
-    let centre = [15. + angle.sin() * 0.15, -0.4 - angle.cos() * 0.15, 0.];
+    let center = [15. + angle.sin() * 0.15, -0.4 - angle.cos() * 0.15, 0.];
     let length = 4. / angle.cos();
     r.game.spawn_box(
         Key(16),
-        LevelBox::metres(centre, [length, 0.3, 5.])?.rotated([0., 0., angle.to_degrees()])?,
+        LevelBox::meters(center, [length, 0.3, 5.])?.rotated([0., 0., angle.to_degrees()])?,
     )?;
     r.place(
-        (centre[0], centre[1], 0.),
+        (center[0], center[1], 0.),
         S::cuboid((length as f32, 0.3, 5.), CREAM).rotated(0., 0., angle.to_degrees() as f32),
     )?;
     for i in 0..5 {
@@ -308,11 +308,11 @@ fn block(
     id: u64,
     [x, y, z]: [f64; 3],
     [w, h, d]: [f64; 3],
-    colour: u32,
+    color: u32,
 ) -> Result<()> {
     r.game
-        .spawn_box(Key(id), LevelBox::metres([x, y, z], [w, h, d])?)?;
-    r.place((x, y, z), S::cuboid((w as f32, h as f32, d as f32), colour))
+        .spawn_box(Key(id), LevelBox::meters([x, y, z], [w, h, d])?)?;
+    r.place((x, y, z), S::cuboid((w as f32, h as f32, d as f32), color))
 }
 
 #[test]

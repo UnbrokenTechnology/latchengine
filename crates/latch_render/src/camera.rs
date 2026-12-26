@@ -115,10 +115,10 @@ pub(crate) fn light_matrix(focus: Vec3, sun: Vec3) -> Mat4 {
     let up = if sun.y.abs() > 0.99 { Vec3::Z } else { Vec3::Y };
     let basis = Mat4::look_at_rh(Vec3::ZERO, -sun, up);
     let spacing = SHADOW_WIDTH / MAP_SIZE as f32;
-    let centre = (basis.transform_point3(focus) / spacing).round() * spacing;
+    let center = (basis.transform_point3(focus) / spacing).round() * spacing;
     let r = SHADOW_WIDTH * 0.5;
     Mat4::orthographic_rh(-r, r, -r, r, 0., 160.)
-        * Mat4::from_translation(-centre - 80. * Vec3::Z)
+        * Mat4::from_translation(-center - 80. * Vec3::Z)
         * basis
 }
 

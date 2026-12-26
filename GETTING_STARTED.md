@@ -6,7 +6,7 @@ Use current stable Rust with Cargo and a C toolchain for native dependencies. On
 
 From the repository root, run `cargo run`. Move with the physical WASD positions, arrow keys, D-pad or left stick. Drag with the left or right mouse button or use the right stick to orbit. Connect a pad at any time. Losing focus releases the controls. Close the window to exit.
 
-Head right across the islands. The orchard robots can run at 6 m/s. Jump with Space or the south button. At full speed take off about a metre before the first edge and hold through the climb. Press again just before landing to jump across the next one. Continue up the ramp and steps and walk under the low canopy. Miss a platform and you return to the start. The green orchard keeper jumps under AI control. Collect three gold cubes. You keep the points if you fall.
+Head right across the islands. The orchard robots can run at 6 m/s. Jump with Space or the south button. At full speed take off about a meter before the first edge and hold through the climb. Press again just before landing to jump across the next one. Continue up the ramp and steps and walk under the low canopy. Miss a platform and you return to the start. The green orchard keeper jumps under AI control. Collect three gold cubes. You keep the points if you fall.
 
 - `cargo run -- --headless` runs the recorded course for 16 simulated seconds and prints positions and tick costs.
 - `cargo run -- --verify` compares each of 1,000 ticks with a windowed replay. Leave the window open until it closes automatically.
@@ -28,13 +28,13 @@ fn main() -> latch_runtime::Result<()> {
 }
 ```
 
-Room dimensions are width, height and depth. Shape positions are centres. Y points up and the default camera looks toward negative Z. Use metres and colours in `0xRRGGBB`. The player starts with feet at the origin. Use `platform` for a visible solid box and `place` for scenery such as the sphere. The room dimensions create no invisible floor or walls.
+Room dimensions are width, height and depth. Shape positions are centers. Y points up and the default camera looks toward negative Z. Use meters and colors in `0xRRGGBB`. The player starts with feet at the origin. Use `platform` for a visible solid box and `place` for scenery such as the sphere. The room dimensions create no invisible floor or walls.
 
-Use `Shape::cylinder(radius, height, colour)` or `Shape::capsule(radius, total_height, colour)` for upright solids. Chain `.rotated(pitch, yaw, roll)` in degrees. For your own character, start with `let player = room.controlled_player()?;` and use `room.client.attach(player, offset, shape)?;`. See [Sky Orchard](crates/latch_runtime/demo/orchard.rs) for limbs that swing with distance walked.
+Use `Shape::cylinder(radius, height, color)` or `Shape::capsule(radius, total_height, color)` for upright solids. Chain `.rotated(pitch, yaw, roll)` in degrees. For your own character, start with `let player = room.controlled_player()?;` and use `room.client.attach(player, offset, shape)?;`. See [Sky Orchard](crates/latch_runtime/demo/orchard.rs) for limbs that swing with distance walked.
 
-The camera follows automatically. Try `room.client.scene.camera.distance = 6.0;`, `room.client.scene.camera.orbit(30.0, 5.0);` or `room.client.scene.camera.vertical_fov = 55.0;`. Orbit adds degrees to the current angles. The sun, sky colour, ground tint, ambient strength, shadows and distance fog have defaults in [Lighting](crates/latch_render/src/camera.rs). For example, use `room.client.scene.lighting.fog_density = 0.0;` to clear the fog.
+The camera follows automatically. Try `room.client.scene.camera.distance = 6.0;`, `room.client.scene.camera.orbit(30.0, 5.0);` or `room.client.scene.camera.vertical_fov = 55.0;`. Orbit adds degrees to the current angles. The sun, sky color, ground tint, ambient strength, shadows and distance fog have defaults in [Lighting](crates/latch_render/src/camera.rs). For example, use `room.client.scene.lighting.fog_density = 0.0;` to clear the fog.
 
-Position changes interpolate between ticks. The scene follows the edges of regular steps and eases over kerbs. The camera stays independent of the weight shift. The default walking player plants its feet on real surfaces. See [walking over steps](docs/walking.md). A jump or real fall uses the exact height. The supported height rule receives a proposed height and the exact centre height in metres. Replace the rule with `room.client.scene.supported_height = |_, exact| exact;` to disable it. New entities and restores snap. To teleport, queue `room.client.game.input(player, destination)` and call `room.client.scene.mark_teleport(player)` before that tick. Only the position enters the simulation. Use `Position::metres` and `Velocity::metres_per_second` for checked conversion to integer units.
+Position changes interpolate between ticks. The scene follows the edges of regular steps and eases over curbs. The camera stays independent of the weight shift. The default walking player plants its feet on real surfaces. See [walking over steps](docs/walking.md). A jump or real fall uses the exact height. The supported height rule receives a proposed height and the exact center height in meters. Replace the rule with `room.client.scene.supported_height = |_, exact| exact;` to disable it. New entities and restores snap. To teleport, queue `room.client.game.input(player, destination)` and call `room.client.scene.mark_teleport(player)` before that tick. Only the position enters the simulation. Use `Position::meters` and `Velocity::meters_per_second` for checked conversion to integer units.
 
 ## Show a score and respond to events
 
@@ -66,18 +66,18 @@ impl Event for Finished { const KIND: &'static str = "race.finished"; }
 room.client.cues.on::<Finished>(|_| Cue::sound(Tone::PICKUP).message("Finish!"));
 ```
 
-For other labels, push a `Label::new(Anchor::TopRight, "Lap")` or `Label::bound(Anchor::TopRight, "Tick ", |s| s.tick_number())` into `room.client.scene.hud.labels`. The last simultaneous notice occupies bottom centre for 40 ticks. The bundled [Atkinson Hyperlegible Bold](https://github.com/google/fonts/tree/main/ofl/atkinsonhyperlegible) covers Latin text including English, Spanish, French and German. Keep the [OFL licence](crates/latch_render/font/OFL.txt) with distributions. Unsupported characters display as `?`. Labels use a single line without complex shaping.
+For other labels, push a `Label::new(Anchor::TopRight, "Lap")` or `Label::bound(Anchor::TopRight, "Tick ", |s| s.tick_number())` into `room.client.scene.hud.labels`. The last simultaneous notice occupies bottom center for 40 ticks. The bundled [Atkinson Hyperlegible Bold](https://github.com/google/fonts/tree/main/ofl/atkinsonhyperlegible) covers Latin text including English, Spanish, French and German. Keep the [OFL license](crates/latch_render/font/OFL.txt) with distributions. Unsupported characters display as `?`. Labels use a single line without complex shaping.
 
-The default synthesiser uses the followed actor as the listener and the view heading for stereo pan. It samples positions when a sound starts. It mixes up to 16 voices with four normal copies per tone. Up to four local sounds can borrow slots that gameplay sounds can reclaim. A worker checks the default output once a second, retries after loss and starts a new stream with an empty queue. Supply a nonblocking `Output` with `room.client.cues.output(backend)` to record or replace playback. Headless simulation needs no audio device.
+The default synthesizer uses the followed actor as the listener and the view heading for stereo pan. It samples positions when a sound starts. It mixes up to 16 voices with four normal copies per tone. Up to four local sounds can borrow slots that gameplay sounds can reclaim. A worker checks the default output once a second, retries after loss and starts a new stream with an empty queue. Supply a nonblocking `Output` with `room.client.cues.output(backend)` to record or replace playback. Headless simulation needs no audio device.
 
 ## Control a character
 
-`Game::new()` runs the controller before solid movement. Use `game.spawn_character(key, centre)?` for the default capsule, or `game.spawn(key, settings.at(centre)?)?` for your own [settings](crates/latch_core/src/character.rs). In a room use `room.controlled_player_at(centre, settings)?` for a custom local actor. Positions are capsule centres. For jump permission and walking animation use `Body::is_supported()`. It includes assisted stair edges where `ground()` has no walkable normal. The default radius is 0.32 m and total height is 1.8 m.
+`Game::new()` runs the controller before solid movement. Use `game.spawn_character(key, center)?` for the default capsule, or `game.spawn(key, settings.at(center)?)?` for your own [settings](crates/latch_core/src/character.rs). In a room use `room.controlled_player_at(center, settings)?` for a custom local actor. Positions are capsule centers. For jump permission and walking animation use `Body::is_supported()`. It includes assisted stair edges where `ground()` has no walkable normal. The default radius is 0.32 m and total height is 1.8 m.
 
 - Run at 4 m/s. Ground acceleration and braking are 32 and 40 m/s². In air they are 14 and 8 m/s². Step up to 0.30 m and fall at most 24 m/s.
 - Aim for a 1.5 m jump in 0.4 s. Durations round to the nearest 16 ms tick. Integer gravity gives 1.5015 m in 25 ticks. Releasing shortens only the controller’s own jump, once. A tap rises about 0.36 m even when buffered. A pad launch from the floor takes priority over jump and uses up ground grace. The fall limit also applies to deliberate dives.
 - Coyote time covers the next six decisions after losing support (96 ms). An early request can wait eight more decisions (128 ms). The first eligible tick consumes the request and grace together. Holding through landing never repeats. A fresh request requires an intervening tick without a takeoff request.
-- Set `return_below: Some(-5.)` to return to the spawn point if the centre falls below world Y of −5 m. This is optional and off by default.
+- Set `return_below: Some(-5.)` to return to the spawn point if the center falls below world Y of −5 m. This is optional and off by default.
 
 For a double jump, build a system with the public motor and allow one air jump.
 
@@ -108,7 +108,7 @@ A second actor can have its own speed, radius and source. Inside the starter, im
 let bot = Key(20);
 let client = &mut room.client;
 let settings = CharacterSettings { speed: 1.5, radius: 0.3, height: 1., ..Default::default() };
-client.game.spawn(bot, settings.at(Position::metres(-2., 0.5, -1.)?)?)?;
+client.game.spawn(bot, settings.at(Position::meters(-2., 0.5, -1.)?)?)?;
 client.attach(bot, (0., 0., 0.), Shape::capsule(0.3, 1., 0x6355ee))?;
 client.sources.possess(bot, ai(|actor, state| {
     let p = state.get::<Position>(actor).unwrap();
@@ -168,7 +168,7 @@ System::new("look")
     .each(|chunk| {
         let grid = chunk.query::<Position, SpatialGrid>()?;
         let bvh = chunk.query::<Position, Bvh>()?;
-        // grid.for_each_near(place, 300_000, |near| ...);   centres within 3 m
+        // grid.for_each_near(place, 300_000, |near| ...);   centers within 3 m
         // bvh.first_hit(&Ray::between(from, to));           Option<RayHit>
         Ok(())
     })

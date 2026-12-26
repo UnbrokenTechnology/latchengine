@@ -4,7 +4,7 @@
 /// whose contacts pushed it by at most `rest_overlap` units, for `ticks`
 /// ticks in a row falls asleep: it is not moved, gets no gravity and is not
 /// solved, but stays a solid, immovable obstacle. In the default solver it wakes when an awake
-/// neighbour moves more than `wake_speed` units in a tick or approaches it
+/// neighbor moves more than `wake_speed` units in a tick or approaches it
 /// faster than that, when a wall it may rest on changes, or through
 /// `RegionResolver::wake_box`; waking spreads upward (against gravity) to
 /// every sleeping grain resting on a woken one, within the same tick.
@@ -27,7 +27,7 @@ impl SleepParams {
 
     /// Defaults for grains of `diameter`: 30 ticks at rest (0.48 s at the
     /// 16 ms tick), moving at most 1/50 of a diameter per tick and
-    /// overlapping by at most 1/20; woken by a neighbour moving more than
+    /// overlapping by at most 1/20; woken by a neighbor moving more than
     /// 1/25 of a diameter per tick.
     pub fn for_diameter(diameter: i32) -> Self {
         Self { ticks: 30, rest_speed: diameter / 50, rest_overlap: diameter / 20, wake_speed: diameter / 25 }

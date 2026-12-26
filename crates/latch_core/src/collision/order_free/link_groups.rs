@@ -5,7 +5,7 @@
 //! pass: the end of a chain of 200 would not know for 20 ticks that its
 //! start is held, and the chain would stretch like rubber.
 //!
-//! So a group counts as one neighbour, however long it is: a server that
+//! So a group counts as one neighbor, however long it is: a server that
 //! holds one body of it needs copies of all of it.
 
 use super::body::Body;
@@ -543,7 +543,7 @@ struct Motion {
     velocity: Vec3,
 }
 
-/// Two joined centres in one point have no direction: any will do.
+/// Two joined centers in one point have no direction: any will do.
 fn direction(v: Vec3) -> Vec3 {
     let long = length(v);
     if long > 0.0 { v.map(|c| c / long) } else { [0.0, 1.0, 0.0] }

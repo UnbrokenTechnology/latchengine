@@ -314,7 +314,7 @@ impl World {
         Ok(entity)
     }
 
-    /// The entity is in no row any more; its handle becomes stale.
+    /// The entity is in no row anymore; its handle becomes stale.
     pub(crate) fn forget(&mut self, entity: Entity) -> Result<(), WorldError> {
         let entity_id = entity.index();
         let slot = self

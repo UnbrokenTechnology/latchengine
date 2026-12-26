@@ -7,7 +7,7 @@ use latch_core::{
 
 #[test]
 fn geometry_index_and_sweep_agree() {
-    let wall = Solid::new(0, LevelBox::metres([1.05, 0., 0.], [0.1, 4., 4.]).unwrap());
+    let wall = Solid::new(0, LevelBox::meters([1.05, 0., 0.], [0.1, 4., 4.]).unwrap());
     let start = DVec3::new(60_000., 0., 0.);
     let travel = DVec3::new(20_000., 0., 0.);
     let contact = wall.contact(start, 60_000., 30_000.);
@@ -22,7 +22,7 @@ fn geometry_index_and_sweep_agree() {
     assert_eq!(ids, [0]);
     let (fraction, found) = Scene::new(&index)
         .sweep(
-            Position::metres(0.6, 0., 0.).unwrap(),
+            Position::meters(0.6, 0., 0.).unwrap(),
             Velocity::new(20_000, 0, 0),
             Body::capsule(0.3, 1.8).unwrap(),
         )
@@ -34,11 +34,11 @@ fn geometry_index_and_sweep_agree() {
 
 #[test]
 fn direct_and_scheduled_motion_report_the_same_wall_floor_and_rest() {
-    let floor = LevelBox::metres([0., -0.05, 0.], [10., 0.1, 10.]).unwrap();
-    let wall = LevelBox::metres([1.05, 1., 0.], [0.1, 2., 4.]).unwrap();
+    let floor = LevelBox::meters([0., -0.05, 0.], [10., 0.1, 10.]).unwrap();
+    let wall = LevelBox::meters([1.05, 1., 0.], [0.1, 2., 4.]).unwrap();
     let index = Index::new([Solid::new(0, wall), Solid::new(3, floor)]);
     let scene = Scene::new(&index);
-    let mut p = Position::metres(0., 0.9, 0.).unwrap();
+    let mut p = Position::meters(0., 0.9, 0.).unwrap();
     let mut body = Body::capsule(0.3, 1.8)
         .unwrap()
         .with_step_height(0.2)

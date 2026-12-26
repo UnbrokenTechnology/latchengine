@@ -131,7 +131,7 @@ impl TickInputs {
         );
         // SAFETY: `value` is a live `T` of `size_of::<T>()` bytes,
         // borrowed for the slice's whole life. Reading them as `u8` is
-        // defined only if `T` has no padding (padding is uninitialised).
+        // defined only if `T` has no padding (padding is uninitialized).
         // `T: Copy` rules out owned resources; padding is checked above
         // in debug builds against declared fields, and an input type
         // must declare none (see `ecs::layout`).
