@@ -63,6 +63,13 @@ const AUTHORING: &[Allowed] = &[
         "latch_core/src/character/walker.rs",
         &["default", "flat_motor", "new"],
     ),
+    // In macros, worked out when a game is compiled.
+    ("latch_core/src/ecs/query/distance.rs", &["DISTANCE"]),
+    ("latch_core/src/ecs/query/look_range.rs", &["LIMIT"]),
+    (
+        "latch_core/src/ecs/query/world_limits.rs",
+        &["LOOK", "WIDEST_BODY"],
+    ),
     ("latch_core/src/fraction.rs", &["new"]),
     (
         "latch_core/src/level/mod.rs",
@@ -81,7 +88,7 @@ const AUTHORING: &[Allowed] = &[
     ("latch_core/src/math.rs", &["sin_cos_degrees"]),
     (
         "latch_core/src/units.rs",
-        &["UnitError", "convert", "meters", "meters_per_second"],
+        &["UnitError", "convert", "fixed_meters", "meters", "meters_per_second"],
     ),
 ];
 

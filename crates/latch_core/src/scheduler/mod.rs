@@ -66,6 +66,7 @@ pub use access_error::AccessError;
 pub use chunk::Chunk;
 pub(crate) use command::SpawnLog;
 pub use entity_batch::EntityBatch;
+pub(crate) use entity_record::value_of;
 pub use entity_record::EntityRecord;
 pub use history::{History, ROLLBACK_TICKS};
 pub(crate) use key::mix;

@@ -158,7 +158,11 @@ impl<'a> Chunk<'a> {
     /// Spawn an entity with `key` at the end of the tick; it first runs in
     /// the next tick. Use [`Key::derive`] for keys that do not depend on
     /// which server spawns.
+    ///
+    /// A body wider than the [limits](crate::ecs::query::WorldLimits) of the
+    /// game's world is refused.
     pub fn spawn(&self, key: Key, builder: EntityBuilder) -> Result<(), AccessError> {
+        check_width(self.views, key, &builder)?;
         let builder = builder.with(key);
         self.commands().spawns.push(key, builder.components());
         Ok(())
@@ -214,6 +218,25 @@ impl<'a> Chunk<'a> {
             }));
         }
         Ok(PagePtrs { cur, nxt, stride })
+    }
+}
+
+/// Is the body of a new entity as wide as the game said at most?
+pub(super) fn check_width(
+    views: &QueryViews,
+    key: Key,
+    builder: &EntityBuilder,
+) -> Result<(), AccessError> {
+    let Some(limits) = views.limits() else {
+        return Ok(());
+    };
+    match limits.too_wide(builder.components()) {
+        Some(width) => Err(AccessError::BodyTooWide {
+            key,
+            width,
+            widest: limits.widest_body.into(),
+        }),
+        None => Ok(()),
     }
 }
 

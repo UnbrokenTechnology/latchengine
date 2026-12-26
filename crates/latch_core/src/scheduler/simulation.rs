@@ -11,7 +11,7 @@ use super::stage_runner::{
 use super::state_hash::world_hash;
 use super::system::SystemCode;
 use super::{EntityBatch, EntityRecord, Key, Schedule, SimError, TickInfo, TickInputs};
-use crate::ecs::query::{CopyMargin, ViewSource};
+use crate::ecs::query::{Limits, ViewSource};
 use crate::ecs::storage::ComponentColumn;
 use crate::ecs::{
     raw_codec, ArchetypeId, ArchetypeLayout, ColumnError, Component, ComponentId, Entity,
@@ -72,7 +72,6 @@ pub struct Simulation {
     keys: KeyIndex,
     ghosts: World,
     ghost_keys: KeyIndex,
-    copy_margin: CopyMargin,
     schedule: Schedule,
     tick: u64,
     instance: u64,
@@ -110,7 +109,6 @@ impl Simulation {
             keys: KeyIndex::default(),
             ghosts: World::with_page_budget(budget),
             ghost_keys: KeyIndex::default(),
-            copy_margin: CopyMargin::default(),
             schedule,
             tick: 0,
             restores: 0,
@@ -215,8 +213,10 @@ impl Simulation {
         keys
     }
 
-    /// Add an owned entity (between ticks).
+    /// Add an owned entity (between ticks). A body wider than the
+    /// [limits](Self::limits) is refused.
     pub fn spawn(&mut self, key: Key, builder: EntityBuilder) -> Result<(), SimError> {
+        super::chunk::check_width(&self.schedule.views, key, &builder)?;
         self.spawn_parts(key, builder.with(key).components())
     }
 
@@ -265,9 +265,10 @@ impl Simulation {
             tick: self.tick,
             seed: self.seed,
         };
+        let limits = self.limits();
         self.schedule
             .views
-            .build(&ViewSource::with_copies(&self.world, &self.ghosts, self.copy_margin))?;
+            .build(&ViewSource::with_copies(&self.world, &self.ghosts, limits))?;
         for stage in 0..self.schedule.stages.len() {
             self.run_stage(stage, &info)?;
             if let Some(axis) = self.plane {
@@ -505,11 +506,12 @@ impl Simulation {
         })
     }
 
-    /// Say how far from the owned entities the border copies reach, along x
-    /// and z. In debug builds a query view that is asked to look farther then
-    /// panics. `None`, as at first: this simulation has the whole world.
-    pub fn set_copy_margin(&mut self, margin: Option<u32>) {
-        self.copy_margin = CopyMargin(margin);
+    /// How far the systems look and how wide the bodies are, as
+    /// [`Schedule::with_limits`] said. `None` if it said nothing and no
+    /// system queries a view. Border copies must reach as far as
+    /// [`Limits::margin`].
+    pub fn limits(&self) -> Option<Limits> {
+        self.schedule.views.limits()
     }
 
     /// Copies of the owned entities in these rows: per archetype its rows,

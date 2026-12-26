@@ -6,7 +6,7 @@ use common::grains::*;
 use latch_core::ecs::EntityBuilder;
 use latch_core::feedback::Score;
 use latch_core::collision::SphereBody;
-use latch_core::ecs::query::{Bvh, Ray, SpatialGrid};
+use latch_core::ecs::query::{Bvh, Ray, SpatialGrid, StandardLimits, WorldLimits};
 use latch_core::scheduler::{Schedule, SimError, Simulation, System};
 use latch_core::{Game, Key, LevelBox, Position, Velocity};
 use latch_net::authority::AuthorityMap;
@@ -84,9 +84,12 @@ fn servers_that_are_not_one_world_are_refused() {
     assert!(text(&a).contains("not one of the servers"), "{}", text(&a));
 }
 
-/// One server with an exchange whose margin is 1,000, and a body of radius
-/// 100 that asks its views what is near and what a ray hits.
-fn look(radius: i32, ray: Position) {
+latch_core::define_world_limits!(Yard { look: 0.01 METERS, widest_body: 0.002 METERS });
+latch_core::define_range!(Glance, 0.01 METERS in Yard);
+
+/// One server, whose copies reach `margin` far, and a body that asks its
+/// views what is near and what a ray hits. `stated`: the game says `Yard`.
+fn look(margin: u32, stated: bool) -> Result<(), SimError> {
     let ask = System::new("ask")
         .reads::<Position>()
         .writes::<Velocity>()
@@ -95,44 +98,44 @@ fn look(radius: i32, ray: Position) {
         .each(move |chunk| {
             for &at in chunk.read::<Position>()? {
                 let grid = chunk.query::<Position, SpatialGrid>()?;
-                grid.for_each_near(at, radius, |_| {});
+                grid.for_each_near(at, Glance::full(), |_| {});
                 let bvh = chunk.query::<Position, Bvh>()?;
-                bvh.first_hit(&Ray::between(at, ray));
+                let far = Position { x: 90_000, ..at };
+                bvh.first_hit(&Ray::within::<Glance>(at, far));
             }
             Ok(())
         });
-    let schedule = Schedule::build(vec![ask]).unwrap();
+    let mut schedule = Schedule::build(vec![ask]).unwrap();
+    if stated {
+        schedule = schedule.with_limits::<Yard>();
+    }
     let mut game = Game::from_simulation(Simulation::new(schedule, 0));
     let body = EntityBuilder::new()
         .with(Position::default())
         .with(Velocity::default())
         .with(SphereBody { diameter: 200, mass: 1 });
     game.spawn(Key(1), body).unwrap();
-    let land = Territory::new(AuthorityMap::new(|_| NodeId(0)), 1_000);
+    let land = Territory::new(AuthorityMap::new(|_| NodeId(0)), margin);
     let nobody: [(NodeId, PeerSide); 0] = [];
     game.join(BorderExchange::new(NodeId(0), land, nobody));
-    game.step().unwrap();
+    let result = game.step();
+    assert_eq!(game.next_tick(), u64::from(result.is_ok()));
+    result
 }
 
 #[test]
-fn a_query_as_far_as_the_margin_is_answered() {
-    // Servers divide the world along x and z: any height is fine.
-    look(1_000, Position { x: 900, y: 50_000, z: -900 });
-}
-
-#[test]
-#[cfg(debug_assertions)]
-#[should_panic(expected = "looks 1001 units far, but the border margin is Some(1000)")]
-fn a_search_beyond_the_margin_panics_in_debug_builds() {
-    look(1_001, Position::default());
-}
-
-/// 901 and the radius of the widest body.
-#[test]
-#[cfg(debug_assertions)]
-#[should_panic(expected = "looks 1001 units far, but the border margin is Some(1000)")]
-fn a_ray_beyond_the_margin_panics_in_debug_builds() {
-    look(0, Position { x: 0, y: 0, z: 901 });
+fn a_server_with_too_few_copies_for_its_systems_does_not_start() {
+    // 1,000 to look and 100 for half of the widest body.
+    assert_eq!(Yard::MARGIN, 1_100);
+    look(1_100, true).unwrap();
+    let refused = text(&look(1_099, true));
+    assert!(
+        refused.contains("margin is 1099 units, but the systems of this game need 1100"),
+        "{refused}"
+    );
+    // A game that states nothing needs what the engine assumes.
+    look(StandardLimits::MARGIN, false).unwrap();
+    assert!(text(&look(StandardLimits::MARGIN - 1, false)).contains("need 6500000"));
 }
 
 #[test]

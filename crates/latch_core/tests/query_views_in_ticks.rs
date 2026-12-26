@@ -9,7 +9,7 @@ use latch_core::ecs::query::*;
 use latch_core::ecs::PageBudget;
 use latch_core::game::{movement, Axis};
 use latch_core::scheduler::*;
-use latch_core::{define_component, Body, Game, Key, LevelBox, Position, Velocity};
+use latch_core::{define_component, distance, Body, Game, Key, LevelBox, Position, Velocity};
 
 /// What an entity saw this tick, folded in the order it was seen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -31,6 +31,8 @@ define_component!(
 );
 
 const REACH: i32 = 150_000;
+latch_core::define_range!(Reach, 1.5 METERS);
+latch_core::define_range!(Sight, 20 METERS);
 
 fn fold(sum: &mut u64, value: u64) {
     *sum = sum.rotate_left(7).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ value;
@@ -53,14 +55,14 @@ fn look() -> System {
                 .iter_mut()
                 .zip(chunk.write::<Velocity>()?);
             for (((seen, v), &p), &key) in rows.zip(chunk.read::<Position>()?).zip(chunk.keys()?) {
-                grid.for_each_near(p, REACH, |n| fold(&mut seen.grid, n.key.0));
-                bvh.for_each_near(p, REACH, |n| fold(&mut seen.bvh, n.key.0));
+                grid.for_each_near(p, Reach::full(), |n| fold(&mut seen.grid, n.key.0));
+                bvh.for_each_near(p, Reach::full(), |n| fold(&mut seen.bvh, n.key.0));
                 let ahead = Position {
                     x: p.x + 40 * v.x,
                     y: p.y,
                     z: p.z + 40 * v.z,
                 };
-                if let Some(hit) = bvh.first_hit_where(&Ray::between(p, ahead), |k| k != key) {
+                if let Some(hit) = bvh.first_hit_where(&Ray::within::<Sight>(p, ahead), |k| k != key) {
                     fold(&mut seen.ray, hit.key.0 ^ u64::from(hit.step));
                     // Turn away, so that what is seen changes the game.
                     if chunk.info().tick % 8 == key.0 % 8 {
@@ -69,7 +71,7 @@ fn look() -> System {
                 }
                 // Not the whole list: far entities are not on this server.
                 for &orc in index.get(1000) {
-                    if let Some(near) = grid.nearest(p, REACH / 4, |k| k == orc) {
+                    if let Some(near) = grid.nearest(p, Reach::up_to(REACH / 4), |k| k == orc) {
                         fold(&mut seen.orcs, near.key.0);
                     }
                 }
@@ -249,7 +251,7 @@ fn a_view_shows_the_inputs_and_the_start_of_the_tick() {
             let grid = out.query::<Position, SpatialGrid>()?;
             assert!(out.query::<Position, Bvh>().is_err());
             let at = Position { x: 700, y: 0, z: 0 };
-            let found = grid.nearest(at, 10, |_| true).map_or(0, |n| n.key.0);
+            let found = grid.nearest(at, Reach::up_to(10), |_| true).map_or(0, |n| n.key.0);
             world.for_each(&[<Seen as latch_core::ecs::Component>::id()], |storage| {
                 let column = storage
                     .column_mut(<Seen as latch_core::ecs::Component>::id())
@@ -348,13 +350,13 @@ fn near_and_ray_work_on_built_in_components() {
                 .zip(chunk.keys()?)
             {
                 seen.grid = 0;
-                grid.for_each_near(p, 300_000, |n| seen.grid += u64::from(n.key != me));
+                grid.for_each_near(p, distance!(Sight, 3 METERS), |n| seen.grid += u64::from(n.key != me));
                 let ahead = Position {
                     x: p.x + 2_000_000,
                     ..p
                 };
                 seen.ray = bvh
-                    .first_hit_where(&Ray::between(p, ahead), |k| k != me)
+                    .first_hit_where(&Ray::within::<Sight>(p, ahead), |k| k != me)
                     .map_or(0, |h| h.key.0);
             }
             Ok(())

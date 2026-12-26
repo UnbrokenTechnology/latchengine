@@ -5,6 +5,9 @@
 //! * [`Bvh`]: what a ray hits, and what is near when sizes differ much.
 //! * [`InvertedIndex`]: the entities with a value, such as a faction.
 //!
+//! How far a query looks is a [`Distance`] of a [`LookRange`], within the
+//! [`WorldLimits`] of the game.
+//!
 //! [`QueryRegistry`] and the relation accelerators are the older interface,
 //! outside the scheduler.
 
@@ -12,12 +15,13 @@ mod accelerator;
 mod attribute;
 mod bounds;
 mod bvh;
-mod copy_margin;
 mod cuboid;
+mod distance;
 mod extent;
 mod inverted_index;
 mod leaf;
 mod located;
+mod look_range;
 mod near;
 mod query_view;
 mod query_views;
@@ -31,14 +35,16 @@ mod spatial_grid;
 mod spatial_hash;
 mod tree;
 mod view_source;
+mod world_limits;
 
 pub use accelerator::RelationAccelerator;
 pub use attribute::Attribute;
 pub use bvh::Bvh;
-pub(crate) use copy_margin::CopyMargin;
+pub use distance::Distance;
 pub use extent::Extent;
 pub use inverted_index::InvertedIndex;
 pub use located::Located;
+pub use look_range::LookRange;
 pub use near::Near;
 pub use query_view::QueryView;
 pub(crate) use query_views::ViewId;
@@ -56,6 +62,8 @@ pub use spatial_hash::{
     SpatialHashMetricsSnapshot,
 };
 pub use view_source::ViewSource;
+pub(crate) use world_limits::in_meters;
+pub use world_limits::{Limits, StandardLimits, WorldLimits};
 
 use crate::ecs::World;
 use std::collections::HashMap;

@@ -1,7 +1,9 @@
 use super::cuboid::Cuboid;
 use super::round::Round;
 use super::tree::Tree;
-use super::{CopyMargin, Extent, Located, Near, QueryView, Ray, RayHit, Rows, ViewSource};
+use super::{
+    Distance, Extent, Limits, Located, LookRange, Near, QueryView, Ray, RayHit, Rows, ViewSource,
+};
 use crate::collision::SphereBody;
 use crate::ecs::{ColumnError, Component, ComponentId};
 use crate::{Body, Key, LevelBox, Position};
@@ -19,9 +21,7 @@ pub struct Bvh {
     boxes: Tree<Cuboid>,
     sizes: Vec<SizeReader>,
     radius: i32,
-    margin: CopyMargin,
-    /// Radius of the widest round shape; only known in debug builds.
-    widest: i32,
+    limits: Option<Limits>,
 }
 
 /// Sets the sizes of a page of rows if they have the component.
@@ -55,8 +55,7 @@ impl Default for Bvh {
             boxes: Tree::default(),
             sizes: vec![SizeReader::of::<Body>(), SizeReader::of::<SphereBody>()],
             radius: 0,
-            margin: CopyMargin::default(),
-            widest: 0,
+            limits: None,
         }
     }
 }
@@ -92,7 +91,7 @@ impl Bvh {
     /// As `first_hit`, passing through what `accept` refuses, such as the
     /// one who shoots.
     pub fn first_hit_where(&self, ray: &Ray, accept: impl Fn(Key) -> bool) -> Option<RayHit> {
-        self.check_ray(ray);
+        ray.check(self.limits);
         let hit = self.boxes.first_hit(ray, None, &accept);
         let (step, key) = self.round.first_hit(ray, hit, &accept)?;
         Some(hit_at(ray, step, key))
@@ -101,7 +100,7 @@ impl Bvh {
     /// Everything the ray meets, nearest first, then by key. `out` is
     /// cleared first; keep it to avoid allocations.
     pub fn hits(&self, ray: &Ray, out: &mut Vec<RayHit>) {
-        self.check_ray(ray);
+        ray.check(self.limits);
         out.clear();
         self.boxes
             .hits(ray, |step, key| out.push(hit_at(ray, step, key)));
@@ -110,28 +109,23 @@ impl Bvh {
         out.sort_unstable_by_key(|hit| (hit.step, hit.key));
     }
 
-    /// Call `f` for every entity whose surface is within `radius` of
+    /// Call `f` for every entity whose surface is within `distance` of
     /// `point`: level boxes first, then the others, each along a fixed curve
     /// through space. The order is the same on every server.
-    pub fn for_each_near(&self, point: Position, radius: i32, mut f: impl FnMut(Near)) {
+    pub fn for_each_near<R: LookRange>(
+        &self,
+        point: Position,
+        distance: Distance<R>,
+        mut f: impl FnMut(Near),
+    ) {
+        Limits::check_look(self.limits, R::LIMIT);
+        let radius = distance.units();
         if radius < 0 {
             return;
         }
-        self.check_margin(i64::from(radius));
         let at = [point.x, point.y, point.z];
         self.boxes.near(at, radius, |leaf| f(near(at, leaf)));
         self.round.near(at, radius, |leaf| f(near(at, leaf)));
-    }
-
-    /// Copies are chosen by their center, so the widest body counts too.
-    /// Level boxes are copied by their whole extent and do not.
-    fn check_margin(&self, looks: i64) {
-        self.margin.check(looks + i64::from(self.widest));
-    }
-
-    /// Servers divide the world along x and z only.
-    fn check_ray(&self, ray: &Ray) {
-        self.check_margin(ray.travel[0].abs().max(ray.travel[2].abs()));
     }
 }
 
@@ -165,10 +159,9 @@ impl<T: Located> QueryView<T> for Bvh {
             boxes,
             sizes,
             radius,
-            margin,
-            widest,
+            limits,
         } = self;
-        *margin = source.margin();
+        *limits = source.limits();
         round.build(|out| {
             source.gather::<T, _>(out, |rows, out| {
                 let places = rows.read::<T>()?.unwrap_or(&[]);
@@ -190,7 +183,8 @@ impl<T: Located> QueryView<T> for Bvh {
             })
         })?;
         if cfg!(debug_assertions) {
-            *widest = round.leaves().iter().map(|r| r.radius).max().unwrap_or(0);
+            let widest = round.leaves().iter().map(|r| r.radius).max();
+            Limits::check_widest(*limits, widest.unwrap_or(0));
         }
         boxes.build(|out| {
             source.gather::<LevelBox, _>(out, |rows, out| {

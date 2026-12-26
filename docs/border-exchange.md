@@ -38,11 +38,35 @@ Per tick each server sends every other one: one proposal (new ticks only), one b
 
 ## The margin
 
-The game must say how far its systems look from an entity, at the start of a tick. **With too small a margin the result differs from one server, and only query views notice: in debug builds they panic when asked to look farther.** For colliding bodies it is `RegionResolver::copy_distance(widest, fastest step)`, which needs the [order-free solver](order-free-solver.md#two-servers). For `Game::new()` characters touch only level boxes, so a few meters are enough. A system with [query views](query_accelerator_design.md#0-what-is-built) looks as far as its largest search radius or longest ray, plus the size of the largest body it may find. Level boxes count with their whole extent: a floor over many cells is copied to every server near any part of it.
+The margin is how far the systems of a game look from an entity, at the start of a tick. Too small a margin gives another result than one server. It must cover two things:
+
+**Queries.** A game states once how far its systems look at most and how wide its widest body is. The engine works out the margin: a body is copied by its center, so it is `look` plus half a body.
+
+```rust
+define_world_limits!(pub Orchard { look: 80 METERS, widest_body: 4 METERS });
+define_range!(pub Sight, 75 METERS in Orchard);        // each kind of looking
+
+let schedule = Schedule::build(systems)?.with_limits::<Orchard>();
+let territory = Territory::new(owners, Orchard::MARGIN);
+```
+
+A game that states nothing has `StandardLimits`: 60 m and 10 m. More distance means more copies, so state as little as the game needs. Level boxes count with their whole extent: a floor over many cells is copied to every server near any part of it.
+
+| Mistake | Found |
+|---|---|
+| A range longer than `look`; a fixed distance longer than its range | does not compile |
+| A distance from game data longer than its range | shortened to the range |
+| A server whose margin is too small for the limits | its first step is refused |
+| Spawning a body that is too wide | refused with an error |
+| A range of other limits than the schedule has; a body that grows too wide later | panics in debug builds |
+
+The limits hold on one server too, so a game that later runs on several needs no change. They do not apply to a game that states none and has no system with [query views](query_accelerator_design.md#0-what-is-built).
+
+**Colliding bodies.** The margin must also be at least `RegionResolver::copy_distance(widest, fastest step)`, which needs the [order-free solver](order-free-solver.md#two-servers). Nothing checks this. For `Game::new()` characters touch only level boxes, so a few meters are enough.
 
 ## What is refused
 
-These stop the step with an error instead of giving a wrong result: an entity with no component that says where it is (`Territory::placed_by` adds one), a cell whose owner is not among the servers, servers with another cell size, margin, seed or tick, packets out of turn, and a server that says nothing for 5 s (`with_patience`). `Game::advance` is refused: a game with neighbors is stepped.
+These stop the step with an error instead of giving a wrong result: an entity with no component that says where it is (`Territory::placed_by` adds one), a cell whose owner is not among the servers, servers with another cell size, margin, seed or tick, a margin too small for the limits of the game, packets out of turn, and a server that says nothing for 5 s (`with_patience`). `Game::advance` is refused: a game with neighbors is stepped.
 
 A server that ends ends the others: their `step` returns `NeighborGone`, and `Server::stop` returns the game with `neighbor_gone` set. Taking over its cells is a later part of [#27](https://github.com/UnbrokenTechnology/latchengine/issues/27).
 
@@ -75,7 +99,6 @@ The thing that reacts watches the thing that acts. The detonator changes only it
 
 ## Not built
 
-- **Checking how far queries look before the first tick**, in release builds too ([#112](https://github.com/UnbrokenTechnology/latchengine/issues/112)).
 - **Remote views**, such as a screen that shows what a far camera sees ([#113](https://github.com/UnbrokenTechnology/latchengine/issues/113)).
 - **Links between bodies** (`DistanceLink`, any relation entity). They have no place, so they are refused. The rule is known (a linked group is copied whole, [order-free solver](order-free-solver.md#two-servers)), but finding a group that lies on several servers takes more than one round of packets.
 - **Sources and clients that follow their actor.** After a hand-over the new owner has no source for it and the seat of the old one is retired, so the actor stands still unless it gets inputs by key. An AI sees only what its own server owns. A client is shown only its own server's entities.

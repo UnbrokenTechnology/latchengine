@@ -1,4 +1,4 @@
-use super::{Bvh, QueryView, SpatialGrid, ViewSource};
+use super::{Bvh, Limits, QueryView, SpatialGrid, StandardLimits, ViewSource};
 use crate::ecs::{ColumnError, Component, ComponentId};
 use crate::units::UNITS_PER_METER;
 use crate::Position;
@@ -19,6 +19,8 @@ use std::marker::PhantomData;
 #[derive(Default)]
 pub struct QueryViews {
     views: Vec<Registered>,
+    /// What the game said about its world.
+    pub(crate) stated: Option<Limits>,
 }
 
 /// Names a view: the indexed component and the kind of view.
@@ -101,6 +103,18 @@ impl QueryViews {
         let found = self.views.iter_mut().find(|v| v.id == id)?;
         found.used = true;
         Some(&found.reads)
+    }
+
+    /// The limits of the game's world. `None` if it said nothing and no
+    /// system queries a view: then nothing depends on them.
+    pub(crate) fn limits(&self) -> Option<Limits> {
+        let standard = || {
+            self.views
+                .iter()
+                .any(|v| v.used)
+                .then(Limits::of::<StandardLimits>)
+        };
+        self.stated.or_else(standard)
     }
 
     pub(crate) fn build(&mut self, source: &ViewSource<'_>) -> Result<(), ColumnError> {

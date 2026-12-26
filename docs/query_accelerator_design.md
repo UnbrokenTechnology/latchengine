@@ -13,16 +13,20 @@ The grid, the BVH and the inverted index are built and wired into the scheduler 
 "What is near" and "what does this ray hit" need no registration: every schedule offers both on `Position`.
 
 ```rust
+define_range!(Sight, 50 METERS);
+
 System::new("look")
     .reads::<Position>()
     .writes::<Target>()
     .queries::<Position, Bvh>()
     .each(|chunk| {
         let bvh = chunk.query::<Position, Bvh>()?;
-        // bvh.first_hit(&Ray::between(from, to))
+        // bvh.first_hit(&Ray::within::<Sight>(from, to))
         Ok(())
     })
 ```
+
+**How far.** A query takes a distance of a named range, never a plain number: `Sight::full()`, `distance!(Sight, 3 METERS)`, or `Sight::up_to(units)` for a distance from game data, which is shortened to the range. A ray is shortened the same way. A fixed distance beyond its range does not compile, and neither does a range beyond the [limits of the world](border-exchange.md#the-margin), 60 m unless the game states others.
 
 Other components opt in when the schedule is built:
 
@@ -41,7 +45,7 @@ A game can write its own view with the `QueryView<T>` trait.
 **State.** Views are scratch: not in snapshots, hashes or history. After a rollback they are built again.
 
 **Limits.**
-- With several servers, the border margin must cover the query radius, or the ray length, plus the largest body ([border-exchange.md](border-exchange.md#the-margin)). In debug builds the grid and the BVH panic if asked to look farther, counting the largest body this server holds. The index is not checked: it lists only what is within the margin. Checking it before the first tick is planned ([#112](https://github.com/UnbrokenTechnology/latchengine/issues/112)). To follow one known entity at any distance, see [globally visible entities](border-exchange.md#planned-globally-visible-entities).
+- A range counts from the point the query asks about. With several servers that point must be where the entity is: one that asks about a point 40 m ahead looks 40 m farther than its range says, and nothing notices. The index and a game's own views have no range: they list only what this server has. To follow one known entity at any distance, see [globally visible entities](border-exchange.md#planned-globally-visible-entities).
 - A grid search whose radius covers more than about two cells per entity scans everything instead, and allocates.
 - A ray has 2^30 steps between its ends; a hit is the first step inside a shape. An odd diameter counts 5 micrometers short in radius.
 
@@ -85,7 +89,7 @@ Mixed sizes (one body in 1,000 has a radius of 5 to 20 m):
 
 Allocations: none in 20 rebuilds of all three views once warm, and a 50-tick game allocates as often with views as without (`tests/query_views_allocate_nothing.rs`, inside a rayon pool).
 
-Tests: `tests/query_views_match_brute_force.rs` (each view against a loop, several seeds) and `tests/query_views_in_ticks.rs` (threads, storage order, two servers, rollback).
+Tests: `tests/query_views_match_brute_force.rs` (each view against a loop, several seeds) `tests/query_views_in_ticks.rs` (threads, storage order, two servers, rollback) and `tests/world_limits.rs` (what is refused).
 
 ## 1. Core Idea: Query Accelerators (QAs)
 A **QA** is a read-only structure (per tick) built from the **current** world buffer and consumed by systems to answer queries without per-entity searches/allocations.

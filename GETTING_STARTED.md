@@ -155,10 +155,13 @@ See [solid levels](docs/solid-level.md) for boxes, ramps, spheres and upright ca
 
 ## Ask what is near and what a ray hits
 
-Declare the view, then ask it. Nothing needs registering for places and bodies.
+Declare the view, then ask it. Nothing needs registering for places and bodies. Name each kind of looking and how far it goes at most.
 
 ```rust
-use latch_core::ecs::query::{Bvh, Ray, SpatialGrid};
+use latch_core::{define_range, distance, ecs::query::{Bvh, Ray, SpatialGrid}};
+
+define_range!(Hearing, 20 METERS);
+define_range!(Sight, 50 METERS);
 
 System::new("look")
     .reads::<Position>()
@@ -168,13 +171,15 @@ System::new("look")
     .each(|chunk| {
         let grid = chunk.query::<Position, SpatialGrid>()?;
         let bvh = chunk.query::<Position, Bvh>()?;
-        // grid.for_each_near(place, 300_000, |near| ...);   centers within 3 m
-        // bvh.first_hit(&Ray::between(from, to));           Option<RayHit>
+        // grid.for_each_near(place, Hearing::full(), |near| ...);              centers within 20 m
+        // grid.for_each_near(place, distance!(Hearing, 3 METERS), |near| ...); centers within 3 m
+        // grid.for_each_near(place, Hearing::up_to(units), |near| ...);        from game data, at most 20 m
+        // bvh.first_hit(&Ray::within::<Sight>(from, to));                      Option<RayHit>
         Ok(())
     })
 ```
 
-Put such a system before the ones that move things. More: [query views](docs/query_accelerator_design.md#0-what-is-built).
+A range beyond 60 m does not compile until the game [states the limits of its world](docs/border-exchange.md#the-margin). Put such a system before the ones that move things. More: [query views](docs/query_accelerator_design.md#0-what-is-built).
 
 ## Drive the host yourself
 
