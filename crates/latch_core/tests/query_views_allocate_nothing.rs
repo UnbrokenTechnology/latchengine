@@ -37,6 +37,8 @@ fn count(f: impl FnOnce()) -> usize {
     COUNT.load(Relaxed) - before
 }
 
+latch_core::define_range!(Look, 10 METERS);
+
 fn schedule(look: bool) -> Schedule {
     let mut system = System::new("move").reads::<Velocity>().writes::<Position>();
     if look {
@@ -59,10 +61,10 @@ fn schedule(look: bool) -> Schedule {
                 };
                 chunk
                     .query::<Position, SpatialGrid>()?
-                    .for_each_near(*p, 30_000, |_| seen += 1);
+                    .for_each_near(*p, latch_core::distance!(Look, 0.3 METERS), |_| seen += 1);
                 let bvh = chunk.query::<Position, Bvh>()?;
-                bvh.for_each_near(*p, 10_000, |_| seen += 1);
-                seen += bvh.first_hit(&Ray::between(*p, ahead)).map_or(0, |_| 1);
+                bvh.for_each_near(*p, latch_core::distance!(Look, 0.1 METERS), |_| seen += 1);
+                seen += bvh.first_hit(&Ray::within::<Look>(*p, ahead)).map_or(0, |_| 1);
                 seen += chunk.query::<Faction, InvertedIndex>()?.get(1000).len() as i32 & 1;
             }
             p.x += v.x + (seen & 1);

@@ -194,6 +194,7 @@ impl Neighbors for BorderExchange {
 
     fn exchange(&mut self, sim: &mut Simulation) -> Result<(), SimError> {
         let tick = sim.tick_number();
+        self.territory.check_margin(sim)?;
         let start = Instant::now();
         let Self {
             territory,
@@ -258,7 +259,6 @@ impl Neighbors for BorderExchange {
         let own = std::iter::once(self.me);
         let nodes = own.chain(self.peers.iter().map(|peer| peer.node));
         sim.set_ghost_batches(nodes.map(|node| &self.packets[node].copies))?;
-        sim.set_copy_margin(Some(self.territory.margin()));
         sent.receiving += start.elapsed();
         self.traffic.count(|t| {
             t.exchanges += sent.exchanges;

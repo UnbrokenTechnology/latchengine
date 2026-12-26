@@ -59,10 +59,12 @@ impl Territory {
     /// Cells of 192 m, and entities placed by `Position` or `LevelBox`.
     ///
     /// `margin` (engine units) is how far from an entity its systems look
-    /// or feel anything at the start of a tick. For bodies that collide it
-    /// is `RegionResolver::copy_distance` for the widest and the fastest
-    /// body in the world. Too small a margin makes the servers differ from
-    /// one server. Only query views notice, in debug builds.
+    /// or feel anything at the start of a tick: at least `MARGIN` of the
+    /// game's [`WorldLimits`](latch_core::ecs::query::WorldLimits) if a
+    /// system queries a view, or the first step is refused. For bodies that
+    /// collide it is `RegionResolver::copy_distance` for the widest and the
+    /// fastest body in the world, which nobody checks. Too small a margin
+    /// makes the servers differ from one server.
     pub fn new(owners: AuthorityMap, margin: u32) -> Self {
         Self {
             grid: CellGrid::default(),
@@ -95,8 +97,15 @@ impl Territory {
         (self.grid.side(), self.margin)
     }
 
-    pub(crate) fn margin(&self) -> u32 {
-        self.margin.unsigned_abs()
+    /// Do the copies reach as far as the systems of the game look?
+    pub(crate) fn check_margin(&self, sim: &Simulation) -> Result<(), SimError> {
+        let margin = self.margin.unsigned_abs();
+        match sim.limits().map(|limits| limits.margin()) {
+            Some(needed) if margin < needed => {
+                Err(ExchangeError::MarginTooSmall { margin, needed }.into())
+            }
+            _ => Ok(()),
+        }
     }
 
     /// The server an entity at this place belongs to.
@@ -310,6 +319,12 @@ pub enum ExchangeError {
         ours: (i32, i32),
         theirs: (i32, i32),
     },
+    #[error(
+        "the border margin is {margin} units, but the systems of this game need {needed}: give \
+         Territory::new the MARGIN of its WorldLimits, or state smaller ones with \
+         Schedule::with_limits"
+    )]
+    MarginTooSmall { margin: u32, needed: u32 },
     #[error("{node:?} sent a packet out of turn at tick {tick}")]
     OutOfTurn { node: NodeId, tick: u64 },
     #[error("no word from {node:?} for {millis} ms at tick {tick}")]

@@ -9,6 +9,11 @@ use latch_core::ecs::{EntityBuilder, World};
 use latch_core::{Key, LevelBox, Position};
 use std::collections::BTreeMap;
 
+// As far as a range can go.
+latch_core::define_world_limits!(Whole { look: 21474.8 METERS, widest_body: 21474.8 METERS });
+latch_core::define_range!(Anywhere, 21474.8 METERS in Whole);
+const FARTHEST: i32 = Anywhere::full().units();
+
 const SEEDS: [u64; 4] = [1, 2, 3, 0xDEAD_BEEF];
 
 fn build<T: latch_core::ecs::Component, V: QueryView<T>>(mut view: V, world: &World) -> V {
@@ -31,7 +36,7 @@ fn an_empty_world_has_no_answers() {
     assert!(
         grid.is_empty()
             && grid
-                .nearest(Position::default(), i32::MAX, |_| true)
+                .nearest(Position::default(), Anywhere::full(), |_| true)
                 .is_none()
     );
 }
@@ -47,9 +52,10 @@ fn grid_finds_what_a_loop_finds() {
                 let grid: SpatialGrid = build::<Position, _>(SpatialGrid::new(cell), &world);
                 assert_eq!(grid.len(), things.len());
                 for point in points(seed, &things, reach) {
-                    for radius in [-1, 0, 50_000, 250_000, i32::MAX] {
+                    for radius in [-1, 0, 50_000, 250_000, FARTHEST] {
                         let mut found = Vec::new();
-                        grid.for_each_near(point, radius, |n| found.push(n));
+                        let distance = Anywhere::up_to(radius);
+                        grid.for_each_near(point, distance, |n| found.push(n));
                         // By cell (z, y, x), then key.
                         let cell_of =
                             |v: i32| (i64::from(v) - i64::from(i32::MIN)) / i64::from(cell);
@@ -71,7 +77,7 @@ fn grid_finds_what_a_loop_finds() {
                             .filter(|n| n.key.0 % 2 == 0)
                             .min_by_key(|n| (n.distance_squared, n.key));
                         assert_eq!(
-                            grid.nearest(point, radius, |k| k.0 % 2 == 0),
+                            grid.nearest(point, distance, |k| k.0 % 2 == 0),
                             closest.copied()
                         );
                         found_any += expected.len();
@@ -99,9 +105,9 @@ fn bvh_finds_what_a_loop_finds() {
                 assert_eq!(bvh.len(), n);
                 let points = points(seed, &things, reach);
                 for &point in &points {
-                    for radius in [-1, 0, 50_000, 250_000, i32::MAX] {
+                    for radius in [-1, 0, 50_000, 250_000, FARTHEST] {
                         let mut found = Vec::new();
-                        bvh.for_each_near(point, radius, |n| found.push(n));
+                        bvh.for_each_near(point, Anywhere::up_to(radius), |n| found.push(n));
                         let expected = if radius < 0 {
                             vec![]
                         } else {
@@ -128,7 +134,9 @@ fn bvh_finds_what_a_loop_finds() {
                     )
                 });
                 for (a, b) in ends.map(|(&a, &b)| (a, b)).chain(along_axis) {
-                    let ray = Ray::between(a, b);
+                    let ray = Ray::within::<Anywhere>(a, b);
+                    // `b`, or as far toward it as the range goes.
+                    let b = ray.at(Ray::STEPS);
                     let expected = on_ray(&things, a, b);
                     bvh.hits(&ray, &mut hits);
                     let found: Vec<_> = hits.iter().map(|h| (h.step, h.key)).collect();
@@ -206,7 +214,7 @@ fn rays_meet_turned_boxes_where_they_should() {
                     .spawn(EntityBuilder::new().with(level_box).with(Key(5)))
                     .unwrap();
                 let bvh: Bvh = build::<Position, _>(Bvh::default(), &world);
-                let hit = bvh.first_hit(&Ray::between(position(a), position(b)));
+                let hit = bvh.first_hit(&Ray::within::<Anywhere>(position(a), position(b)));
 
                 let slab = |grow: f64| slab(center, size.map(|s| s / 2. + grow), angles, a, b);
                 match (slab(-1e-4), slab(1e-4)) {
@@ -230,7 +238,8 @@ fn rays_meet_turned_boxes_where_they_should() {
                 for (reach, found) in [(away - 1e-4, away == 0.), (away + 1e-4, true)] {
                     if reach >= 0. {
                         let mut count = 0;
-                        bvh.for_each_near(position(a), (reach * 1e5) as i32, |_| count += 1);
+                        let reach_units = Anywhere::up_to((reach * 1e5) as i32);
+                        bvh.for_each_near(position(a), reach_units, |_| count += 1);
                         assert_eq!(count == 1, found, "distance {away}, reach {reach}");
                     }
                 }
@@ -294,6 +303,6 @@ fn a_ray_aimed_at_an_entity_without_a_size_passes_through() {
     let bvh: Bvh = build::<Position, _>(Bvh::default(), &world);
     // From the one to the other, and through both.
     for (from, to) in [(0, 100_000), (-5, 200_000)] {
-        assert_eq!(bvh.first_hit(&Ray::between(at(from), at(to))), None);
+        assert_eq!(bvh.first_hit(&Ray::within::<Anywhere>(at(from), at(to))), None);
     }
 }

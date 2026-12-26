@@ -3,7 +3,7 @@
 use super::compiled_system::CompiledSystem;
 use super::system::SystemCode;
 use super::{DeclaredStream, Key, ScheduleError, System};
-use crate::ecs::query::QueryViews;
+use crate::ecs::query::{Limits, QueryViews, WorldLimits};
 use crate::ecs::{Component, ComponentId};
 
 /// Systems that run together: none writes a component another one in the
@@ -97,6 +97,17 @@ impl Schedule {
             stages,
             views,
         })
+    }
+
+    /// State how far the systems of this game look and how wide its bodies
+    /// are ([`define_world_limits!`](crate::define_world_limits)). Without
+    /// it they are the [standard](crate::ecs::query::StandardLimits) ones.
+    ///
+    /// A wider body cannot be spawned, and a server that gets too few
+    /// copies of its neighbors' entities refuses to start.
+    pub fn with_limits<L: WorldLimits>(mut self) -> Self {
+        self.views.stated = Some(Limits::of::<L>());
+        self
     }
 
     /// Number of stages (parallel groups) per tick.

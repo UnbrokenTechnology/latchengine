@@ -1,3 +1,5 @@
+use super::Key;
+use crate::ecs::query::in_meters;
 use crate::ecs::{ColumnError, ComponentId};
 use thiserror::Error;
 
@@ -43,4 +45,9 @@ pub enum AccessError {
     },
     #[error("system '{system}': {source}")]
     Column { system: String, source: ColumnError },
+    #[error(
+        "the body of {key:?} is {} wide, but the widest of this game is {}. State the limits of \
+         its world with Schedule::with_limits", in_meters(*width), in_meters(*widest)
+    )]
+    BodyTooWide { key: Key, width: i64, widest: i64 },
 }

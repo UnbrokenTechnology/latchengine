@@ -16,16 +16,21 @@ impl EntityRecord {
     /// The value of `T`, if the entity has it.
     pub fn get<T: Component + Copy>(&self) -> Option<T> {
         let (_, bytes) = self.components.iter().find(|(id, _)| *id == T::id())?;
-        if bytes.len() != std::mem::size_of::<T>() || crate::ecs::raw_codec(T::id()).is_err() {
-            return None;
-        }
-        // SAFETY: `bytes` holds exactly `size_of::<T>()` initialized bytes
-        // and `read_unaligned` needs no alignment. `T` has a raw codec:
-        // plain data with no declared padding, so no field owns a resource
-        // a forged copy could double-free. What remains on the caller (as
-        // for every component reached by raw bytes, see `ecs::layout`): a
-        // component carried raw must be valid for every bit pattern (no
-        // `bool`, `char`, enum or reference fields).
-        Some(unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast::<T>()) })
+        value_of(bytes)
     }
+}
+
+/// The `T` these bytes are, if there are as many as it has.
+pub(crate) fn value_of<T: Component + Copy>(bytes: &[u8]) -> Option<T> {
+    if bytes.len() != std::mem::size_of::<T>() || crate::ecs::raw_codec(T::id()).is_err() {
+        return None;
+    }
+    // SAFETY: `bytes` holds exactly `size_of::<T>()` initialized bytes
+    // and `read_unaligned` needs no alignment. `T` has a raw codec:
+    // plain data with no declared padding, so no field owns a resource
+    // a forged copy could double-free. What remains on the caller (as
+    // for every component reached by raw bytes, see `ecs::layout`): a
+    // component carried raw must be valid for every bit pattern (no
+    // `bool`, `char`, enum or reference fields).
+    Some(unsafe { std::ptr::read_unaligned(bytes.as_ptr().cast::<T>()) })
 }

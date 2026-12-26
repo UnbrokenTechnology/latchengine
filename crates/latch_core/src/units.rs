@@ -15,6 +15,20 @@ pub struct UnitError {
     max: f64,
 }
 
+/// Meters written in the code of a game, for macros such as `define_range!`.
+/// What is not above 0 or too large does not compile.
+#[doc(hidden)]
+pub const fn fixed_meters(meters: f64) -> i32 {
+    let units = meters * UNITS_PER_METER as f64;
+    assert!(units >= 0.5, "a distance must be above 0 METERS");
+    assert!(
+        units < i32::MAX as f64,
+        "a distance must be below 21474.8 METERS"
+    );
+    // To the nearest unit: 1.15 * 100,000 is a little below 115,000.
+    (units + 0.5) as i32
+}
+
 fn convert(
     axis: &'static str,
     value: f64,

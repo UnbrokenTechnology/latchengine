@@ -1,5 +1,5 @@
 use super::radix_sort::{sort_runs, SortScratch};
-use super::{CopyMargin, Located, Near, QueryView, ViewSource};
+use super::{Distance, Limits, Located, LookRange, Near, QueryView, ViewSource};
 use crate::collision::DisjointWriter;
 use crate::ecs::ColumnError;
 use crate::{Key, Position};
@@ -28,7 +28,7 @@ pub struct SpatialGrid {
     bits: [u32; 3],
     /// Do two cells share a place?
     shared: bool,
-    margin: CopyMargin,
+    limits: Option<Limits>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -51,7 +51,7 @@ impl SpatialGrid {
             hi: [0; 3],
             bits: [0; 3],
             shared: false,
-            margin: CopyMargin::default(),
+            limits: None,
         }
     }
 
@@ -64,14 +64,23 @@ impl SpatialGrid {
         self.items.is_empty()
     }
 
-    /// Call `f` for every entity whose center is within `radius` of `point`
+    /// Call `f` for every entity whose center is within `distance` of `point`
     /// (the one that asks is among them), by cell (z, y, x), then key. The
     /// order is the same on every server.
     ///
-    /// A radius of many cells is slow; if it covers more cells than there
+    /// A distance of many cells is slow; if it covers more cells than there
     /// are entities, all are looked at and memory is allocated.
-    pub fn for_each_near(&self, point: Position, radius: i32, mut f: impl FnMut(Near)) {
-        self.margin.check(i64::from(radius));
+    pub fn for_each_near<R: LookRange>(
+        &self,
+        point: Position,
+        distance: Distance<R>,
+        f: impl FnMut(Near),
+    ) {
+        Limits::check_look(self.limits, R::LIMIT);
+        self.visit(point, distance.units(), f);
+    }
+
+    fn visit(&self, point: Position, radius: i32, mut f: impl FnMut(Near)) {
         if radius < 0 || self.items.is_empty() {
             return;
         }
@@ -106,16 +115,16 @@ impl SpatialGrid {
         }
     }
 
-    /// The entity whose center is closest to `point`, at most `radius` away,
+    /// The entity whose center is closest to `point`, at most `distance` away,
     /// among those `accept` lets through. The smallest key of several.
-    pub fn nearest(
+    pub fn nearest<R: LookRange>(
         &self,
         point: Position,
-        radius: i32,
+        distance: Distance<R>,
         accept: impl Fn(Key) -> bool,
     ) -> Option<Near> {
         let mut best: Option<Near> = None;
-        self.for_each_near(point, radius, |near| {
+        self.for_each_near(point, distance, |near| {
             let rank = |n: &Near| (n.distance_squared, n.key);
             if best.is_none_or(|b| rank(&near) < rank(&b)) && accept(near.key) {
                 best = Some(near);
@@ -233,7 +242,7 @@ fn place_of(cell: [u32; 3], bits: [u32; 3]) -> u32 {
 
 impl<T: Located> QueryView<T> for SpatialGrid {
     fn build(&mut self, source: &ViewSource<'_>) -> Result<(), ColumnError> {
-        self.margin = source.margin();
+        self.limits = source.limits();
         source.gather::<T, _>(&mut self.items, |rows, out| {
             let places = rows.read::<T>()?.unwrap_or(&[]);
             for ((item, place), &key) in out.iter_mut().zip(places).zip(rows.keys()?) {

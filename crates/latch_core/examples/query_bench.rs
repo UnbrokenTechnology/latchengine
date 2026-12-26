@@ -171,6 +171,10 @@ fn bodies(world: &World) -> Vec<Body> {
     all
 }
 
+// A direction is up to 1.42 times as long as its longer side.
+latch_core::define_world_limits!(Open { look: 80 METERS, widest_body: 40 METERS });
+latch_core::define_range!(Look, 80 METERS in Open);
+
 /// 50 m, in one of 64 flat or slightly tilted directions.
 fn ray(from: Position, i: usize) -> Ray {
     let around = (i * 37 % 64) as i32 - 32;
@@ -185,7 +189,7 @@ fn ray(from: Position, i: usize) -> Ray {
         y: from.y + (i % 5) as i32 * METER / 4,
         z: from.z + dz * far,
     };
-    Ray::between(from, to)
+    Ray::within::<Look>(from, to)
 }
 
 fn per_body(all: &[Body], ask: impl Fn(usize, &Body) -> u64 + Sync) -> u64 {
@@ -221,14 +225,16 @@ fn run(n: usize, mixed: bool) {
         near = report.time("grid: centers within 1 m", || {
             per_body(&all, |_, b| {
                 let mut count = 0;
-                grid.for_each_near(b.at, METER, |_| count += 1);
+                grid.for_each_near(b.at, latch_core::distance!(Look, 1 METERS), |_| count += 1);
                 count
             })
         });
         touching = report.time("BVH: surfaces within 0.5 m", || {
             per_body(&all, |_, b| {
                 let mut count = 0;
-                bvh.for_each_near(b.at, METER / 2, |_| count += 1);
+                bvh.for_each_near(b.at, latch_core::distance!(Look, 0.5 METERS), |_| {
+                    count += 1
+                });
                 count
             })
         });
