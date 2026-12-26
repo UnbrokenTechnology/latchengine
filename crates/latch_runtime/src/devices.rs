@@ -1,7 +1,7 @@
 //! Collect local events once and publish immutable samples to any number of actors.
 use crate::{Camera, Controls, Intent, KeyCode, Locomotion, Source, WireIntent};
 use latch_net::seat::{Inlet, Seat};
-use latch_net::transport::SeatGoal;
+use latch_net::transport::SeatGoals;
 
 /// Seats and shortcuts share one numbering, in the order they were made:
 /// it is their seat number on the wire.
@@ -116,30 +116,23 @@ impl Devices {
     }
     /// What every seat wanted in ticks that ran since the last `sample`:
     /// only what was held then and still is. Ask before the next `sample`.
-    pub(crate) fn held(&self, yaw: f32) -> Vec<SeatGoal> {
-        let shortcuts = self.shortcuts.iter().map(|s| SeatGoal {
-            seat: s.number,
-            goal: vec![u8::from(s.down && s.sampled)],
-        });
-        let seats = self.seats.iter().map(|(controls, number, _)| SeatGoal {
-            seat: *number,
-            goal: controls.held(yaw).encode().to_vec(),
-        });
-        shortcuts.chain(seats).collect()
+    pub(crate) fn held(&self, yaw: f32, goals: &mut SeatGoals) {
+        for s in &self.shortcuts {
+            goals.push(s.number, &[u8::from(s.down && s.sampled)]);
+        }
+        for (controls, number, _) in &self.seats {
+            goals.push(*number, &controls.held(yaw).encode());
+        }
     }
     /// What every seat wants now, to send to the server.
-    pub(crate) fn sample(&mut self, yaw: f32) -> Vec<SeatGoal> {
-        let shortcuts = self.shortcuts.iter().map(|s| SeatGoal {
-            seat: s.number,
-            goal: vec![u8::from(s.down || s.tapped)],
-        });
-        let mut goals: Vec<_> = shortcuts.collect();
+    pub(crate) fn sample(&mut self, yaw: f32, goals: &mut SeatGoals) {
+        for s in &self.shortcuts {
+            goals.push(s.number, &[u8::from(s.down || s.tapped)]);
+        }
         self.publish(yaw);
-        goals.extend(self.seats.iter().map(|(_, number, seat)| SeatGoal {
-            seat: *number,
-            goal: seat.get().encode().to_vec(),
-        }));
-        goals
+        for (_, number, seat) in &self.seats {
+            goals.push(*number, &seat.get().encode());
+        }
     }
     pub(crate) fn poll(&mut self, pads: &mut gilrs::Gilrs) {
         while let Some(event) = pads.next_event() {

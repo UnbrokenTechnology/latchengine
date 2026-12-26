@@ -1,6 +1,6 @@
 use super::*;
 use crate::history::{PresentationHistory, Sample};
-use crate::walking::{Event, Fit, Pose, Terrain, Travel, Walker, TURN_RATE};
+use crate::walking::{make_room, Event, Fit, Pose, Terrain, Travel, Walker, TURN_RATE};
 use latch_core::Body;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -14,6 +14,8 @@ pub(super) struct Walkers {
     figures: BTreeMap<Key, (Figure, f64, Fit)>,
     still: HashSet<Key>,
     tracks: HashMap<Key, Track>,
+    /// Memory of walkers that went out of sight.
+    unused: Vec<Box<Walker>>,
     events: Vec<(Key, Event)>,
     history: PresentationHistory,
 }
@@ -105,9 +107,11 @@ impl Scene {
             }
             let (Some(body), Some(position)) = (state.get::<Body>(key), state.get::<Position>(key))
             else {
-                walking.tracks.remove(&key);
+                let gone = walking.tracks.remove(&key);
+                walking.unused.extend(gone.and_then(|track| track.actor));
                 continue;
             };
+            make_room(&mut walking.tracks);
             let track = walking.tracks.entry(key).or_default();
 
             let entity = state.local_entity(key);
@@ -155,7 +159,7 @@ impl Scene {
             };
             track.height = centre.y;
             if detail == 0. && track.detail[0] == 0. {
-                track.actor = None;
+                walking.unused.extend(track.actor.take());
                 track.shift = [0.; 2];
                 track.returning = false;
                 continue;
@@ -164,14 +168,21 @@ impl Scene {
                 .get::<FallReturn>(key)
                 .is_some_and(|rule| rule.pending(position));
             let actor = track.actor.get_or_insert_with(|| {
-                Box::new(match walking.figures.get(&key) {
+                let actor = match walking.figures.get(&key) {
                     Some((_, length, fit)) => {
                         let mut actor = Walker::with_legs(*length).unwrap();
                         actor.fit(*fit);
                         actor
                     }
                     None => Walker::default(),
-                })
+                };
+                match walking.unused.pop() {
+                    Some(mut memory) => {
+                        *memory = actor;
+                        memory
+                    }
+                    None => Box::new(actor),
+                }
             });
             actor.still = walking.still.contains(&key);
             let travel = if warp {
@@ -203,7 +214,13 @@ impl Scene {
             };
         }
         if !same_tick {
-            walking.tracks.retain(|_, track| track.tick == Some(tick));
+            walking.tracks.retain(|_, track| {
+                let keep = track.tick == Some(tick);
+                if !keep {
+                    walking.unused.extend(track.actor.take());
+                }
+                keep
+            });
         }
         let limit = walking.tracks.len() * 16;
         if walking.events.len() > limit {

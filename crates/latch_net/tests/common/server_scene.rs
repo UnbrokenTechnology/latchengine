@@ -6,7 +6,7 @@ use latch_core::{Game, Key, LevelBox, Position};
 use latch_net::intents::{ai, Sources, WireIntent};
 use latch_net::seat::Seat;
 use latch_net::server::Authority;
-use latch_net::transport::{InputPacket, SeatGoal, ServerEnd};
+use latch_net::transport::{InputPacket, SeatGoals, ServerEnd};
 
 pub const HERO: Key = Key(1);
 pub const BOT: Key = Key(2);
@@ -76,12 +76,15 @@ pub fn script(seed: u64) -> Vec<Locomotion> {
 }
 
 pub fn packet(tick: u64, goal: Locomotion) -> InputPacket {
+    packet_of(tick, 0, &goal.encode())
+}
+
+pub fn packet_of(tick: u64, seat: u32, goal: &[u8]) -> InputPacket {
+    let mut goals = SeatGoals::default();
+    goals.push(seat, goal);
     InputPacket {
         tick,
         shown: 0,
-        goals: vec![SeatGoal {
-            seat: 0,
-            goal: goal.encode().to_vec(),
-        }],
+        goals: goals.into(),
     }
 }

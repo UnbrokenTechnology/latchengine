@@ -130,10 +130,9 @@ fn inputs_outside_the_window_are_refused_and_change_nothing() {
 
     // Too far ahead, no such seat, not a goal.
     let mut link = Scripted::default();
-    let mut lost = packet(3, walk);
-    lost.goals[0].seat = 7;
-    let mut broken = packet(3, walk);
-    broken.goals[0].goal.push(0);
+    let [x, z, jump] = walk.encode();
+    let lost = packet_of(3, 7, &walk.encode());
+    let broken = packet_of(3, 0, &[x, z, jump, 0]);
     let far = packet(INPUT_AHEAD_TICKS + 1, walk);
     link.arrivals.insert(0, vec![far, lost, broken]);
     let mut authority = authority(link);

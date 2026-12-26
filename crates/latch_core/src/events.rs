@@ -3,7 +3,10 @@ use crate::{
     scheduler::{AccessError, Chunk, Simulation},
     Key,
 };
-use std::{any::Any, mem::MaybeUninit, sync::Arc};
+use std::{any::Any, mem::MaybeUninit};
+
+mod large;
+use large::Large;
 
 /// Use a stable, namespaced kind, independent of component numbers and type names.
 pub trait Event: Copy + Send + Sync + 'static {
@@ -23,7 +26,7 @@ pub struct EventId {
 }
 
 /// Small event values (32 bytes) are kept inside; larger ones are shared by
-/// every copy.
+/// every copy, in memory that is used again.
 #[derive(Clone)]
 pub struct Occurred {
     pub id: EventId,
@@ -37,7 +40,7 @@ pub struct Occurred {
 enum Payload {
     Landing(crate::feedback::Landed),
     Small(Small),
-    Large(Arc<dyn Any + Send + Sync>),
+    Large(Large),
 }
 
 type Room = [MaybeUninit<u64>; 4];
@@ -81,7 +84,7 @@ impl Occurred {
             system,
             data: match Small::new(event) {
                 Some(small) => Payload::Small(small),
-                None => Payload::Large(Arc::new(event)),
+                None => Payload::Large(Large::new(event)),
             },
         }
     }
@@ -89,7 +92,7 @@ impl Occurred {
         match &self.data {
             Payload::Landing(landing) => landing,
             Payload::Small(small) => (small.read)(&small.room),
-            Payload::Large(event) => event.as_ref(),
+            Payload::Large(event) => event.get(),
         }
     }
     pub fn get<E: Event>(&self) -> Option<&E> {

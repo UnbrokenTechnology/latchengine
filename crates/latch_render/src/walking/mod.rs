@@ -6,6 +6,7 @@ use glam::DVec3 as V;
 use latch_core::time::TICK_DURATION;
 pub(crate) use legs::{Fit, TURN_RATE};
 pub use legs::{Leg, Pose};
+pub(crate) use terrain::make_room;
 pub use terrain::{Flight, Terrain};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

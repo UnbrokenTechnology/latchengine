@@ -32,7 +32,7 @@ pub use winit::keyboard::KeyCode;
 
 mod cues;
 mod footsteps;
-pub use cues::{Cue, Cues};
+pub use cues::{Cue, Cues, Text};
 pub use footsteps::Footfall;
 pub use latch_audio::{Group, Output, Play, Priority, Tone, Volumes};
 pub use latch_core::{

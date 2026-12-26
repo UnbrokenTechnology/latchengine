@@ -17,19 +17,80 @@ use latch_render::{
 use std::{
     any::Any,
     borrow::Cow,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, VecDeque},
+    fmt::{self, Write},
 };
 
 const LATE_TICKS: u64 = 8;
 const HISTORY_LIMIT: usize = 16_384;
 const FULL_LANDING_MPS: f32 = 7.;
 
+/// What a cue says. Made from a string, or from `format_args!`: then nothing
+/// is allocated for up to 64 bytes.
+#[derive(Clone)]
+pub struct Text(Words);
+#[derive(Clone)]
+enum Words {
+    Whole(Cow<'static, str>),
+    Short(Short),
+}
+#[derive(Clone)]
+struct Short {
+    bytes: [u8; 64],
+    len: usize,
+}
+impl Write for Short {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        let end = self.len + text.len();
+        let room = self.bytes.get_mut(self.len..end).ok_or(fmt::Error)?;
+        room.copy_from_slice(text.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+impl Text {
+    pub fn as_str(&self) -> &str {
+        match &self.0 {
+            Words::Whole(text) => text,
+            // Whole strings were written.
+            Words::Short(text) => std::str::from_utf8(&text.bytes[..text.len]).unwrap_or_default(),
+        }
+    }
+}
+impl From<&'static str> for Text {
+    fn from(text: &'static str) -> Self {
+        Self(Words::Whole(text.into()))
+    }
+}
+impl From<String> for Text {
+    fn from(text: String) -> Self {
+        Self(Words::Whole(text.into()))
+    }
+}
+impl From<Cow<'static, str>> for Text {
+    fn from(text: Cow<'static, str>) -> Self {
+        Self(Words::Whole(text))
+    }
+}
+impl From<fmt::Arguments<'_>> for Text {
+    fn from(text: fmt::Arguments<'_>) -> Self {
+        let mut short = Short {
+            bytes: [0; 64],
+            len: 0,
+        };
+        match short.write_fmt(text) {
+            Ok(()) => Self(Words::Short(short)),
+            Err(_) => text.to_string().into(),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Cue {
     pub sound: Option<Tone>,
     pub group: Group,
     pub strength: f32,
-    pub text: Option<Cow<'static, str>>,
+    pub text: Option<Text>,
     pub broadcast: bool,
 }
 impl Default for Cue {
@@ -57,9 +118,31 @@ impl Cue {
         self.broadcast = true;
         self
     }
-    pub fn message(mut self, text: impl Into<Cow<'static, str>>) -> Self {
+    pub fn message(mut self, text: impl Into<Text>) -> Self {
         self.text = Some(text.into());
         self
+    }
+}
+
+/// Event IDs in order. New ones come at or near the end.
+#[derive(Default)]
+struct Ids(VecDeque<EventId>);
+impl Ids {
+    fn contains(&self, id: &EventId) -> bool {
+        self.0.binary_search(id).is_ok()
+    }
+    fn insert(&mut self, id: EventId) {
+        if let Err(place) = self.0.binary_search(&id) {
+            self.0.insert(place, id);
+        }
+    }
+    fn remove(&mut self, id: &EventId) {
+        if let Ok(place) = self.0.binary_search(id) {
+            self.0.remove(place);
+        }
+    }
+    fn from(&self, first: &EventId) -> impl Iterator<Item = &EventId> {
+        self.0.range(self.0.partition_point(|id| id < first)..)
     }
 }
 
@@ -67,13 +150,13 @@ type Rule = Box<dyn Fn(Key, &dyn Any) -> (Key, Cue)>;
 pub struct Cues {
     pub(crate) steps: Footsteps,
     rules: BTreeMap<&'static str, Rule>,
-    heard: BTreeSet<EventId>,
+    heard: Ids,
     /// The tick presented last, and the span of ticks last run again
     /// (first tick, tick that was the latest when it began).
     shown: Option<u64>,
     again: Option<(u64, u64)>,
     /// Events of that span that happened again in the new run.
-    confirmed: BTreeSet<EventId>,
+    confirmed: Ids,
     history: PresentationHistory,
     restarting: bool,
     retired: Option<EventId>,
@@ -85,17 +168,17 @@ impl Default for Cues {
         let mut cues = Self {
             steps: Default::default(),
             rules: BTreeMap::new(),
-            heard: BTreeSet::new(),
+            heard: Ids::default(),
             shown: None,
             again: None,
-            confirmed: BTreeSet::new(),
+            confirmed: Ids::default(),
             history: Default::default(),
             restarting: false,
             retired: None,
             output: None,
             volumes: Volumes::default(),
         };
-        cues.on::<Collected>(|pickup| Cue::pickup().message(format!("+{}", pickup.points)));
+        cues.on::<Collected>(|pickup| Cue::pickup().message(format_args!("+{}", pickup.points)));
         cues.on::<Footfall>(step_sound);
         cues.on::<Jumped>(|_| Cue::sound(Tone::JUMP));
         cues.on::<Returned>(|_| Cue::sound(Tone::RETURN).message("Back at start"));
@@ -153,9 +236,14 @@ impl Cues {
             self.confirmed.insert(id);
             return false;
         }
+        // Neither this function nor `moved` looks further back than this.
+        let oldest = self.history.latest_tick().saturating_sub(2 * LATE_TICKS);
+        while self.heard.0.front().is_some_and(|old| old.tick < oldest) {
+            self.heard.0.pop_front();
+        }
         self.heard.insert(id);
-        if self.heard.len() > HISTORY_LIMIT {
-            self.retired = self.heard.pop_first();
+        if self.heard.0.len() > HISTORY_LIMIT {
+            self.retired = self.heard.0.pop_front();
         }
         true
     }
@@ -174,7 +262,7 @@ impl Cues {
             occurrence: 0,
         };
         self.heard
-            .range(first..)
+            .from(&first)
             .take_while(|old| old.tick <= to && old.tick <= id.tick + LATE_TICKS)
             .find(|old| {
                 (old.entity, old.kind, old.occurrence) == (id.entity, id.kind, id.occurrence)
@@ -196,10 +284,10 @@ impl Cues {
         if self.history.observe(state) == Sample::Fresh {
             self.steps = Default::default();
             self.retired = None;
-            self.heard.clear();
+            self.heard.0.clear();
             self.shown = None;
             self.again = None;
-            self.confirmed.clear();
+            self.confirmed.0.clear();
         }
     }
 
@@ -209,7 +297,7 @@ impl Cues {
         let tick = state.tick_number().saturating_sub(1);
         if let Some(last) = self.shown.filter(|&last| tick <= last) {
             self.again = Some((tick, last));
-            self.confirmed.clear();
+            self.confirmed.0.clear();
         }
         self.shown = Some(tick);
         self.hear(state, scene, state.events());
@@ -224,7 +312,7 @@ impl Cues {
             return;
         };
         self.again = Some((first, last));
-        self.confirmed.clear();
+        self.confirmed.0.clear();
         for (_, events) in ticks.iter() {
             self.hear(state, scene, events);
         }
@@ -282,7 +370,7 @@ impl Cues {
         let (subject, cue) = self.rules[id.kind](id.entity, payload);
         if cue.broadcast || scene.followed() == Some(subject) {
             if let Some(text) = cue.text {
-                scene.hud.message(&text, state.tick_number());
+                scene.hud.message(text.as_str(), state.tick_number());
             }
         }
         if let (Some(output), Some(tone)) = (&mut self.output, cue.sound) {
@@ -371,8 +459,36 @@ fn late_events_and_capacity_have_a_permanent_cutoff() {
     for entity in 0..20000 {
         assert!(cues.first(event(20, entity)));
     }
-    assert_eq!(cues.heard.len(), 16384);
+    assert_eq!(cues.heard.0.len(), 16384);
     for entity in 0..20000 {
         assert!(!cues.first(event(20, entity)));
+    }
+}
+
+#[test]
+fn a_text_of_any_length_is_whole() {
+    for length in [0, 5, 63, 64, 65, 300] {
+        let text = "é".repeat(length / 2) + if length % 2 == 1 { "x" } else { "" };
+        assert_eq!(Text::from(format_args!("{text}")).as_str(), text);
+        assert_eq!(Text::from(text.clone()).as_str(), text);
+    }
+}
+
+#[test]
+fn only_events_that_can_come_again_are_remembered() {
+    let mut cues = Cues::default();
+    let mut game = crate::Game::new();
+    for tick in 0..200 {
+        game.step().unwrap();
+        cues.history.observe(game.simulation());
+        let id = |tick| EventId {
+            tick,
+            entity: Key(1),
+            kind: Jumped::KIND,
+            occurrence: 0,
+        };
+        assert!(cues.first(id(tick)));
+        assert!(!cues.first(id(tick.saturating_sub(LATE_TICKS))));
+        assert!(cues.heard.0.len() <= 2 * LATE_TICKS as usize + 1);
     }
 }

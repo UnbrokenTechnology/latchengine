@@ -128,12 +128,23 @@ impl Face {
 }
 
 use glam::IVec3;
-use std::{collections::HashMap, sync::RwLock};
+use std::{
+    collections::HashMap,
+    sync::{
+        atomic::{AtomicU64, Ordering::Relaxed},
+        RwLock,
+    },
+};
 
 // Include one neighbouring cell on each side: even at maximum tread depth
 // the approach, three adjacent steps and the rounded ends fit in the halo.
 const CELL: f64 = 4.;
 const MAX_CELLS_PER_BOX: i64 = 512;
+/// A cell nobody asked about for this many ticks (about four seconds) gives
+/// its memory to the next one, so walking on and on does not fill the memory.
+const IDLE_TICKS: u64 = 256;
+/// How often to look for such cells.
+const SWEEP_TICKS: u64 = 16;
 fn cell(point: V) -> IVec3 {
     (point / CELL).floor().as_ivec3()
 }
@@ -144,6 +155,70 @@ fn cells(low: IVec3, high: IVec3) -> impl Iterator<Item = IVec3> {
     })
 }
 
+/// Have room for one more, and for the traces that removed entries leave: at
+/// more than half its room a table grows although few entries are in use.
+pub(crate) fn make_room<K: Eq + std::hash::Hash, V>(table: &mut HashMap<K, V>) {
+    let needed = 2 * (table.len() + 1);
+    if table.capacity() < needed {
+        table.reserve(needed);
+    }
+}
+
+/// The analysed cells, and the memory of those that are no longer valid.
+#[derive(Default)]
+struct Patches {
+    known: HashMap<IVec3, Patch>,
+    spare: Vec<Patch>,
+    /// The most boxes and the most flights of any patch.
+    most: [usize; 2],
+    /// Lists used while a patch is made.
+    nearby: Vec<usize>,
+    order: Vec<usize>,
+    sorted: Vec<Face>,
+}
+impl Patches {
+    /// Let go of the other cells and keep their memory.
+    fn keep(&mut self, mut test: impl FnMut(&IVec3, &mut Patch) -> bool) {
+        self.known.retain(|key, patch| {
+            let keep = test(key, patch);
+            if !keep {
+                self.spare.push(std::mem::take(patch));
+            }
+            keep
+        });
+    }
+
+    /// Memory for a patch of `count` boxes: the smallest that is enough, or
+    /// else the largest there is.
+    fn spare(&mut self, count: usize) -> Patch {
+        let fit = |patch: &Patch| {
+            let room = patch.capacity();
+            (
+                room < count,
+                if room < count {
+                    usize::MAX - room
+                } else {
+                    room
+                },
+            )
+        };
+        let best = (0..self.spare.len()).min_by_key(|&i| fit(&self.spare[i]));
+        let Some(best) = best else {
+            return Patch::default();
+        };
+        let mut patch = self.spare.swap_remove(best);
+        // Memory that is used again grows once and not step by step.
+        if patch.capacity() < count {
+            patch.index.reserve(self.most[0]);
+            patch.faces.clear();
+            patch.faces.reserve(self.most[0]);
+        }
+        patch.flights.clear();
+        patch.flights.reserve(self.most[1]);
+        patch
+    }
+}
+
 /// Spatially cached analysis of the solid level. Long floors are kept once
 /// instead of allocating a grid proportional to the volume of the room.
 #[derive(Default)]
@@ -152,13 +227,21 @@ pub struct Terrain {
     boxes: Vec<LevelBox>,
     buckets: HashMap<IVec3, Vec<usize>>,
     large: Vec<usize>,
-    patches: RwLock<HashMap<IVec3, Patch>>,
+    /// Lists of `buckets` that became empty.
+    unused: Vec<Vec<usize>>,
+    /// Counts the calls of `refresh`, one per tick.
+    now: u64,
+    patches: RwLock<Patches>,
 }
 
 impl Terrain {
     pub fn new(boxes: impl IntoIterator<Item = LevelBox>) -> Self {
         let mut terrain = Self::default();
-        terrain.update(boxes);
+        let mut length = 0;
+        for shape in boxes {
+            terrain.set(length, shape);
+            length += 1;
+        }
         terrain
     }
 
@@ -178,36 +261,37 @@ impl Terrain {
             update(&mut self.large);
         } else {
             for key in cells(low, high) {
-                let entries = self.buckets.entry(key).or_default();
+                make_room(&mut self.buckets);
+                let unused = &mut self.unused;
+                let new = || unused.pop().unwrap_or_default();
+                let entries = self.buckets.entry(key).or_insert_with(new);
                 update(entries);
                 if entries.is_empty() {
-                    self.buckets.remove(&key);
+                    self.unused.extend(self.buckets.remove(&key));
                 }
             }
         }
         let patches = self.patches.get_mut().unwrap();
-        if !patches.is_empty() {
-            patches.retain(|key, _| {
-                !key.cmpge(low - IVec3::ONE).all() || !key.cmple(high + IVec3::ONE).all()
-            });
-        }
+        patches.keep(|key, _| {
+            !key.cmpge(low - IVec3::ONE).all() || !key.cmple(high + IVec3::ONE).all()
+        });
     }
 
-    fn update(&mut self, boxes: impl IntoIterator<Item = LevelBox>) {
-        let mut length = 0;
-        for (index, shape) in boxes.into_iter().enumerate() {
-            length = index + 1;
-            if let Some(&old) = self.boxes.get(index) {
-                if old == shape {
-                    continue;
-                }
-                self.index_box(index, old, false);
-                self.boxes[index] = shape;
-            } else {
-                self.boxes.push(shape);
+    /// The box at this place in the list is now `shape`.
+    fn set(&mut self, index: usize, shape: LevelBox) {
+        if let Some(&old) = self.boxes.get(index) {
+            if old == shape {
+                return;
             }
-            self.index_box(index, shape, true);
+            self.index_box(index, old, false);
+            self.boxes[index] = shape;
+        } else {
+            self.boxes.push(shape);
         }
+        self.index_box(index, shape, true);
+    }
+
+    fn truncate(&mut self, length: usize) {
         while self.boxes.len() > length {
             let old = self.boxes.pop().unwrap();
             self.index_box(self.boxes.len(), old, false);
@@ -215,6 +299,12 @@ impl Terrain {
     }
 
     pub(crate) fn refresh(&mut self, state: &Simulation) {
+        self.now += 1;
+        if self.now % SWEEP_TICKS == 0 {
+            let oldest = self.now.saturating_sub(IDLE_TICKS);
+            let patches = self.patches.get_mut().unwrap();
+            patches.keep(|_, patch| *patch.used.get_mut() >= oldest);
+        }
         let world = state.world();
         let ids = world.archetypes_with(LevelBox::id());
         let columns = ids
@@ -231,46 +321,65 @@ impl Terrain {
         self.revisions.clear();
         self.revisions
             .extend(columns.clone().map(|column| column.revision()));
-        let pages: Vec<_> = columns
-            .map(|column| column.pages_read_typed::<LevelBox>().unwrap())
-            .collect();
-        self.update(
-            pages
-                .iter()
-                .flat_map(|column| column.pages().iter().flat_map(|page| page.iter().copied())),
-        );
+        let mut length = 0;
+        for column in columns {
+            let column = column.pages_read_typed::<LevelBox>().unwrap();
+            for &shape in column.pages().iter().flat_map(|page| page.iter()) {
+                self.set(length, shape);
+                length += 1;
+            }
+        }
+        self.truncate(length);
     }
 
     fn query<T>(&self, point: V, read: impl FnOnce(&Patch) -> T) -> T {
         let key = cell(point);
-        if let Some(patch) = self.patches.read().unwrap().get(&key) {
+        if let Some(patch) = self.patches.read().unwrap().known.get(&key) {
+            patch.used.store(self.now, Relaxed);
             return read(patch);
         }
         let mut patches = self.patches.write().unwrap();
-        let patch = patches.entry(key).or_insert_with(|| {
-            let mut indices = Vec::new();
-            for neighbour in cells(key - IVec3::ONE, key + IVec3::ONE) {
-                if let Some(entries) = self.buckets.get(&neighbour) {
-                    indices.extend_from_slice(entries);
-                }
+        if !patches.known.contains_key(&key) {
+            let mut nearby = std::mem::take(&mut patches.nearby);
+            self.nearby(key, &mut nearby);
+            patches.most[0] = patches.most[0].max(nearby.len());
+            let mut patch = patches.spare(nearby.len());
+            let (order, sorted) = {
+                let lists = &mut *patches;
+                (&mut lists.order, &mut lists.sorted)
+            };
+            patch.rebuild(nearby.iter().map(|&index| self.boxes[index]), order, sorted);
+            patches.most[1] = patches.most[1].max(patch.flights.len());
+            *patch.used.get_mut() = self.now;
+            patches.nearby = nearby;
+            make_room(&mut patches.known);
+            patches.known.insert(key, patch);
+        }
+        read(&patches.known[&key])
+    }
+
+    /// The boxes in or next to this cell, in order.
+    fn nearby(&self, key: IVec3, indices: &mut Vec<usize>) {
+        indices.clear();
+        for neighbour in cells(key - IVec3::ONE, key + IVec3::ONE) {
+            if let Some(entries) = self.buckets.get(&neighbour) {
+                indices.extend_from_slice(entries);
             }
-            for &index in &self.large {
-                let bounds = Solid::new(index as u64, self.boxes[index]).bounds();
-                if cell(bounds.lo / SCALE - V::splat(EPS))
-                    .cmple(key + IVec3::ONE)
+        }
+        for &index in &self.large {
+            let bounds = Solid::new(index as u64, self.boxes[index]).bounds();
+            if cell(bounds.lo / SCALE - V::splat(EPS))
+                .cmple(key + IVec3::ONE)
+                .all()
+                && cell(bounds.hi / SCALE + V::splat(EPS))
+                    .cmpge(key - IVec3::ONE)
                     .all()
-                    && cell(bounds.hi / SCALE + V::splat(EPS))
-                        .cmpge(key - IVec3::ONE)
-                        .all()
-                {
-                    indices.push(index);
-                }
+            {
+                indices.push(index);
             }
-            indices.sort_unstable();
-            indices.dedup();
-            Patch::new(indices.into_iter().map(|index| self.boxes[index]))
-        });
-        read(patch)
+        }
+        indices.sort_unstable();
+        indices.dedup();
     }
 
     pub fn flight(&self, bottom: V) -> Option<Flight> {
@@ -298,28 +407,42 @@ impl Terrain {
     }
 }
 
+#[derive(Default)]
 struct Patch {
     index: Index,
     faces: Vec<Face>,
     flights: Vec<Flight>,
+    /// `Terrain::now` when somebody last asked.
+    used: AtomicU64,
 }
 impl Patch {
-    pub fn new(boxes: impl IntoIterator<Item = LevelBox>) -> Self {
-        let boxes: Vec<_> = boxes.into_iter().collect();
-        let solids: Vec<_> = boxes
-            .iter()
-            .enumerate()
-            .map(|(i, &b)| Solid::new(i as u64, b))
-            .collect();
-        let faces = solids.iter().map(Face::top).collect();
-        let mut result = Self {
-            index: Index::new(solids),
-            faces,
+    /// How many boxes fit without asking for memory.
+    fn capacity(&self) -> usize {
+        self.index.capacity().min(self.faces.capacity())
+    }
 
-            flights: vec![],
-        };
-        result.find_flights();
-        result
+    /// Analyse these boxes, in the memory of this patch.
+    fn rebuild(
+        &mut self,
+        boxes: impl Iterator<Item = LevelBox> + Clone,
+        order: &mut Vec<usize>,
+        sorted: &mut Vec<Face>,
+    ) {
+        let solids = boxes.enumerate().map(|(i, b)| Solid::new(i as u64, b));
+        self.faces.clear();
+        self.faces.extend(solids.clone().map(|s| Face::top(&s)));
+        self.index.rebuild(solids);
+        self.flights.clear();
+        // By height, and at the same height in the order of the boxes.
+        order.clear();
+        order.extend(0..self.faces.len());
+        order.sort_unstable_by(|&a, &b| {
+            let height = |i: usize| self.faces[i].centre.y;
+            height(a).total_cmp(&height(b)).then(a.cmp(&b))
+        });
+        sorted.clear();
+        sorted.extend(order.iter().map(|&i| self.faces[i]));
+        self.find_flights(sorted);
     }
 
     pub(super) fn surface(&self, p: V, above: f64, below: f64) -> Option<(f64, V)> {
@@ -350,10 +473,8 @@ impl Patch {
 
     // Start with a real footprint and extend in each horizontal direction.
     // Adjacency is tested along the face axes, never on world AABBs.
-    fn find_flights(&mut self) {
-        let mut sorted = self.faces.clone();
-        sorted.sort_by(|a, b| a.centre.y.total_cmp(&b.centre.y));
-        for &base in &sorted {
+    fn find_flights(&mut self, sorted: &[Face]) {
+        for &base in sorted {
             if !base.flat() {
                 continue;
             }
@@ -460,6 +581,85 @@ impl Patch {
                     });
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn stairs(x: f64, steps: usize) -> impl Iterator<Item = LevelBox> {
+        (0..steps).map(move |i| {
+            let i = i as f64;
+            let centre = [x + i * 0.3, i * 0.18 - 0.05, 0.];
+            LevelBox::metres(centre, [0.3, 0.1, 3.]).unwrap()
+        })
+    }
+    fn floor() -> LevelBox {
+        LevelBox::metres([0., -0.1, 0.], [80., 0.1, 80.]).unwrap()
+    }
+    fn answers(terrain: &Terrain) -> Vec<(Option<Flight>, Option<f64>)> {
+        let points = (-60..60).flat_map(|x| (-3..12).map(move |y| (x, y)));
+        points
+            .map(|(x, y)| {
+                let p = V::new(f64::from(x) * 0.25, f64::from(y) * 0.18, 0.3);
+                (terrain.flight(p), terrain.floor(p, 0.31, 0.31))
+            })
+            .collect()
+    }
+
+    /// Stairs that move, grow and shrink: cells analysed in used memory say
+    /// the same as those of a level seen for the first time.
+    #[test]
+    fn used_memory_changes_no_answer() {
+        let mut moving = Terrain::default();
+        let (mut flights, mut used) = (0, 0);
+        for (x, steps) in [(0., 9), (-7.3, 4), (3.1, 12), (0., 9), (11., 0), (2., 5)] {
+            let boxes = || std::iter::once(floor()).chain(stairs(x, steps));
+            let mut length = 0;
+            for shape in boxes() {
+                moving.set(length, shape);
+                length += 1;
+            }
+            moving.truncate(length);
+            used += moving.patches.get_mut().unwrap().spare.len();
+            let seen = answers(&moving);
+            assert_eq!(seen, answers(&Terrain::new(boxes())), "{steps} at {x}");
+            flights += seen.iter().filter(|(flight, _)| flight.is_some()).count();
+        }
+        assert!(flights > 50 && used > 20, "{flights} flights, {used} used");
+    }
+
+    /// Which flight is found first depends on it.
+    #[test]
+    fn faces_of_one_height_stay_in_order() {
+        let tile = |i: i32| {
+            let height = f64::from(i % 3) * 0.2;
+            LevelBox::metres([f64::from(i) * 0.4, height, 0.], [0.3, 0.1, 3.]).unwrap()
+        };
+        let (mut order, mut sorted) = (Vec::new(), Vec::new());
+        let boxes = (0..60).map(tile);
+        Patch::default().rebuild(boxes, &mut order, &mut sorted);
+        let mut expected: Vec<usize> = (0..60).collect();
+        expected.sort_by_key(|i| i % 3);
+        assert_eq!(order, expected);
+    }
+
+    /// Somebody who walks on for ever: old cells hold the new ones.
+    #[test]
+    fn cells_nobody_asks_about_are_used_again() {
+        let game = latch_core::Game::new();
+        let mut terrain = Terrain::default();
+        for tick in 0..20_000 {
+            terrain.refresh(game.simulation());
+            // One that is asked about stays.
+            let known = &terrain.patches.get_mut().unwrap().known;
+            assert!(tick == 0 || known.contains_key(&IVec3::ZERO));
+            terrain.floor(V::new(f64::from(tick) * 0.1, 0., 0.), 0.3, 0.3);
+            terrain.floor(V::ZERO, 0.3, 0.3);
+            let patches = terrain.patches.get_mut().unwrap();
+            assert!(patches.known.len() + patches.spare.len() < 12);
         }
     }
 }
