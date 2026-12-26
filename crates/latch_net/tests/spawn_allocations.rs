@@ -74,6 +74,15 @@ impl Event for Gone {
     const KIND: &'static str = "spawn_allocations.Gone";
 }
 
+/// Too large to be kept in place: its memory is shared by all copies.
+#[derive(Clone, Copy, Debug)]
+struct Wreck {
+    parts: [i32; 30],
+}
+impl Event for Wreck {
+    const KIND: &'static str = "spawn_allocations.Wreck";
+}
+
 const LIFE: i32 = 12;
 /// When guns shoot.
 #[derive(Clone)]
@@ -147,6 +156,7 @@ fn armed(guns: std::ops::Range<i32>, apart: i32, fire: Fire) -> Simulation {
                 shot.ticks_left -= 1;
                 if shot.ticks_left == 0 {
                     c.emit(row, Gone)?;
+                    c.emit(row, Wreck { parts: [at.x; 30] })?;
                     c.despawn(row)?;
                 }
             }

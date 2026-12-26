@@ -2,17 +2,13 @@
 
 use crate::intents::Sources;
 use crate::seat::Inlet;
-use crate::transport::{InputPacket, ServerEnd, StatePacket, TickEvents};
+use crate::transport::{InputPacket, Outbox, ServerEnd, StatePacket, TickEvents};
 use latch_core::scheduler::{SimError, Simulation};
 use latch_core::Game;
-use std::{collections::VecDeque, sync::Arc};
 
 /// How far ahead of the next tick an input may be stamped: 64 ticks, about
 /// one second. A client cannot fill the server's memory with the future.
 pub const INPUT_AHEAD_TICKS: u64 = 64;
-
-/// A client that holds on to more states than this keeps their memory.
-const MOST_LISTS: usize = 64;
 
 type Observer = Box<dyn FnMut(u64, &Simulation) + Send>;
 
@@ -32,8 +28,8 @@ pub struct Authority {
     acknowledged: Option<u64>,
     refused: u64,
     observer: Option<Observer>,
-    /// The lists sent with the last states, the newest last.
-    corrected: VecDeque<Arc<TickEvents>>,
+    /// The lists sent with the last states.
+    corrected: Outbox<TickEvents>,
 }
 
 impl Authority {
@@ -53,7 +49,7 @@ impl Authority {
             acknowledged: None,
             refused: 0,
             observer: None,
-            corrected: VecDeque::new(),
+            corrected: Outbox::default(),
         }
     }
 
@@ -76,7 +72,7 @@ impl Authority {
 
     /// Send the state as it is, for a client that has none yet.
     pub fn publish(&mut self) {
-        Self::corrected(&mut self.corrected);
+        self.corrected.start();
         self.send();
     }
 
@@ -88,7 +84,8 @@ impl Authority {
     pub fn step(&mut self) -> Result<(), SimError> {
         self.take_inputs();
         let new = self.game.next_tick();
-        let corrected = Self::corrected(&mut self.corrected);
+        // For the events of the ticks that run again.
+        let corrected = self.corrected.start();
         let observer = &mut self.observer;
         self.sources.step_observed(&mut self.game, |tick, state| {
             if tick < new {
@@ -102,26 +99,10 @@ impl Authority {
         Ok(())
     }
 
-    /// An empty list for the events of the ticks that run again, in memory
-    /// no client reads any more.
-    fn corrected(lists: &mut VecDeque<Arc<TickEvents>>) -> &mut TickEvents {
-        // The oldest is let go of first.
-        let free = lists.front_mut().is_some_and(|l| Arc::get_mut(l).is_some());
-        let list = if free { lists.pop_front() } else { None };
-        while lists.len() >= MOST_LISTS {
-            lists.pop_front();
-        }
-        lists.push_back(list.unwrap_or_default());
-        let list = lists.back_mut().and_then(Arc::get_mut);
-        let list = list.expect("held by nobody else");
-        list.clear();
-        list
-    }
-
     fn send(&mut self) {
         if let Some(link) = &mut self.link {
             let state = self.game.publish();
-            let corrected = self.corrected.back().cloned().unwrap_or_default();
+            let corrected = self.corrected.last();
             if link.send(StatePacket { state, corrected }).is_err() {
                 self.link = None;
             }
@@ -152,9 +133,9 @@ impl Authority {
             self.refused += packet.goals.len() as u64;
             return;
         }
-        for goal in &packet.goals {
-            let seat = self.seats.get(goal.seat as usize);
-            match seat.map(|seat| seat.receive(tick, &goal.goal)) {
+        for (seat, goal) in packet.goals.iter() {
+            let seat = self.seats.get(seat as usize);
+            match seat.map(|seat| seat.receive(tick, goal)) {
                 // The seat may have changed hands since `tick`, so its
                 // source need not be asked again by itself. The tick is
                 // open: this cannot be refused.

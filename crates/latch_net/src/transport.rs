@@ -11,7 +11,7 @@
 
 use latch_core::events::Occurred;
 use latch_core::scheduler::{EntityBatch, Proposal, StateFrame, TickInputs};
-use std::{sync::Arc, time::Duration};
+use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 /// What the local players of one client want at one tick.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,16 +20,44 @@ pub struct InputPacket {
     /// The newest state this client has shown (`StateFrame::tick`): the
     /// state a later transport can send its next difference against.
     pub shown: u64,
-    pub goals: Vec<SeatGoal>,
+    /// Shared, so that the client can use its memory again once the server
+    /// has read it.
+    pub goals: Arc<SeatGoals>,
 }
 
-/// The goal of one local player, or of one shortcut key. The server decides
-/// which actor a seat drives.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SeatGoal {
-    pub seat: u32,
-    /// In the seat's wire format, checked by the server.
-    pub goal: Vec<u8>,
+/// The goals of the local players and shortcut keys of one client. The server
+/// decides which actor a seat drives.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SeatGoals {
+    /// Each seat, and where its goal ends.
+    seats: Vec<(u32, usize)>,
+    bytes: Vec<u8>,
+}
+
+impl SeatGoals {
+    /// Add a goal in the seat's wire format, which the server checks.
+    pub fn push(&mut self, seat: u32, goal: &[u8]) {
+        self.bytes.extend_from_slice(goal);
+        self.seats.push((seat, self.bytes.len()));
+    }
+
+    pub fn len(&self) -> usize {
+        self.seats.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.seats.is_empty()
+    }
+
+    /// Each seat with its goal, in the order they were added.
+    pub fn iter(&self) -> impl Iterator<Item = (u32, &[u8])> {
+        let mut start = 0;
+        self.seats.iter().map(move |&(seat, end)| {
+            let goal = &self.bytes[start..end];
+            start = end;
+            (seat, goal)
+        })
+    }
 }
 
 /// The state after a tick.
@@ -57,12 +85,6 @@ impl TickEvents {
         self.ticks.push((tick, self.events.len()));
     }
 
-    /// Hold nothing, and keep the memory.
-    pub fn clear(&mut self) {
-        self.ticks.clear();
-        self.events.clear();
-    }
-
     pub fn first_tick(&self) -> Option<u64> {
         self.ticks.first().map(|&(tick, _)| tick)
     }
@@ -74,6 +96,74 @@ impl TickEvents {
             start = end;
             (tick, events)
         })
+    }
+}
+
+/// A list sent again and again with other contents.
+pub trait Resent: Default {
+    /// How much it holds, in each of its two parts.
+    fn size(&self) -> [usize; 2];
+    /// Hold nothing, and have room for this much.
+    fn empty(&mut self, room: [usize; 2]);
+}
+impl Resent for TickEvents {
+    fn size(&self) -> [usize; 2] {
+        [self.ticks.len(), self.events.len()]
+    }
+    fn empty(&mut self, [ticks, events]: [usize; 2]) {
+        self.ticks.clear();
+        self.ticks.reserve(ticks);
+        self.events.clear();
+        self.events.reserve(events);
+    }
+}
+impl Resent for SeatGoals {
+    fn size(&self) -> [usize; 2] {
+        [self.seats.len(), self.bytes.len()]
+    }
+    fn empty(&mut self, [seats, bytes]: [usize; 2]) {
+        self.seats.clear();
+        self.seats.reserve(seats);
+        self.bytes.clear();
+        self.bytes.reserve(bytes);
+    }
+}
+
+/// A receiver that holds on to more lists than this keeps their memory.
+const MOST_LISTS: usize = 64;
+
+/// The lists sent last. One that no receiver holds any more is filled again.
+#[derive(Default)]
+pub struct Outbox<T> {
+    /// The newest last.
+    lists: VecDeque<Arc<T>>,
+    /// The most any list held: they take turns, so each needs that room.
+    most: [usize; 2],
+}
+impl<T: Resent> Outbox<T> {
+    /// An empty list to fill and then send with [`last`](Self::last).
+    pub fn start(&mut self) -> &mut T {
+        if let Some(last) = self.lists.back() {
+            let [a, b] = last.size();
+            self.most = [self.most[0].max(a), self.most[1].max(b)];
+        }
+        // The oldest is let go of first.
+        let oldest = self.lists.front_mut();
+        let free = oldest.is_some_and(|list| Arc::get_mut(list).is_some());
+        let list = if free { self.lists.pop_front() } else { None };
+        while self.lists.len() >= MOST_LISTS {
+            self.lists.pop_front();
+        }
+        self.lists.push_back(list.unwrap_or_default());
+        let list = self.lists.back_mut().and_then(Arc::get_mut);
+        let list = list.expect("held by nobody else");
+        list.empty(self.most);
+        list
+    }
+
+    /// The list started last.
+    pub fn last(&self) -> Arc<T> {
+        self.lists.back().cloned().unwrap_or_default()
     }
 }
 
@@ -131,4 +221,36 @@ pub trait PeerEnd: Send {
     fn send(&mut self, packet: PeerPacket) -> Result<(), Disconnected>;
     /// The next packet, or `None` if none came for as long as `patience`.
     fn receive(&mut self, patience: Duration) -> Result<Option<PeerPacket>, Disconnected>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fill(outbox: &mut Outbox<SeatGoals>, count: u32) -> Arc<SeatGoals> {
+        let goals = outbox.start();
+        assert!(goals.is_empty());
+        (0..count).for_each(|seat| goals.push(seat, &[seat as u8; 3]));
+        outbox.last()
+    }
+
+    /// A list somebody still reads is left alone; one that came back has the
+    /// room of the longest.
+    #[test]
+    fn lists_are_filled_again_when_nobody_reads_them() {
+        let mut outbox = Outbox::default();
+        let held = fill(&mut outbox, 2);
+        let copy = (*held).clone();
+        drop(fill(&mut outbox, 1));
+        drop(fill(&mut outbox, 50));
+        assert_eq!(outbox.lists.len(), 3);
+        assert_eq!(*held, copy);
+        assert_eq!(held.iter().last(), Some((1, &[1u8; 3][..])));
+        drop(held);
+        for _ in 0..3 {
+            let list = fill(&mut outbox, 1);
+            assert!(list.seats.capacity() >= 50 && list.bytes.capacity() >= 150);
+        }
+        assert_eq!(outbox.lists.len(), 3);
+    }
 }

@@ -27,6 +27,16 @@ impl Index {
             build(&mut self.nodes, &mut self.boxes, 0);
         }
     }
+    /// How many solids fit without asking for memory.
+    pub fn capacity(&self) -> usize {
+        self.boxes.capacity().min(self.nodes.capacity().div_ceil(2))
+    }
+    /// Have room for this many solids.
+    pub fn reserve(&mut self, count: usize) {
+        self.boxes.reserve(count.saturating_sub(self.boxes.len()));
+        let nodes = 2 * count;
+        self.nodes.reserve(nodes.saturating_sub(self.nodes.len()));
+    }
     /// Around everything in it.
     #[cfg(test)]
     pub(crate) fn bounds(&self) -> Bounds {

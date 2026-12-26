@@ -4,8 +4,8 @@ use latch_core::{
     scheduler::{Simulation, View, ROLLBACK_TICKS},
     time::MAX_TICKS_PER_FRAME,
 };
-use latch_net::transport::{ClientEnd, InputPacket, StatePacket};
-use std::{collections::VecDeque, time::Instant};
+use latch_net::transport::{ClientEnd, InputPacket, Outbox, SeatGoals, StatePacket};
+use std::{collections::VecDeque, ops::Range, time::Instant};
 
 /// A client that plays on a server. It holds no `Game`: it sends what its
 /// devices ask for, stamped with a tick, and shows the states it receives.
@@ -19,6 +19,7 @@ pub struct Player {
     link: Box<dyn ClientEnd>,
     /// The tick after the last one an input was sent for.
     next_input: Option<u64>,
+    goals: Outbox<SeatGoals>,
     waiting: VecDeque<StatePacket>,
     connected: bool,
     clock: PlayoutClock,
@@ -41,6 +42,7 @@ impl Player {
             view: View::new(),
             link: Box::new(link),
             next_input: None,
+            goals: Outbox::default(),
             waiting: VecDeque::new(),
             connected: true,
             clock: PlayoutClock::default(),
@@ -109,21 +111,28 @@ impl Player {
             return;
         }
         let yaw = self.scene.camera.heading();
-        // What was held is known only until the next sample is taken.
-        let held = self.devices.held(yaw);
-        let goals = self.devices.sample(yaw);
-        for tick in from.max(next.saturating_sub(ROLLBACK_TICKS))..=next {
-            let packet = InputPacket {
-                tick,
-                shown: self.view.tick().unwrap_or(0),
-                goals: if tick < next { &held } else { &goals }.clone(),
-            };
+        let shown = self.view.tick().unwrap_or(0);
+        let oldest = from.max(next.saturating_sub(ROLLBACK_TICKS));
+        if oldest < next {
+            // Known only until the next sample is taken.
+            self.devices.held(yaw, self.goals.start());
+            self.send(oldest..next, shown);
+        }
+        self.devices.sample(yaw, self.goals.start());
+        self.send(next..next + 1, shown);
+        self.next_input = Some(next + 1);
+    }
+
+    /// Send the goals started last, for each of these ticks.
+    fn send(&mut self, ticks: Range<u64>, shown: u64) {
+        for tick in ticks {
+            let goals = self.goals.last();
+            let packet = InputPacket { tick, shown, goals };
             if self.link.send(packet).is_err() {
                 // States that came before the end are still to be received.
                 break;
             }
         }
-        self.next_input = Some(next + 1);
     }
 
     fn show(&mut self, packet: &StatePacket) -> Result<()> {

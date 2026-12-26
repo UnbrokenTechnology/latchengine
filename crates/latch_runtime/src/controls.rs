@@ -20,7 +20,8 @@ enum DeviceInput {
     Stick(usize, usize),
 }
 
-type Active = Vec<(DeviceInput, Binding, i8)>;
+type Input = (DeviceInput, Binding, i8);
+type Active = Vec<Input>;
 
 pub struct Controls {
     keys: Vec<(KeyCode, Binding)>,
@@ -83,7 +84,7 @@ impl Controls {
         }
     }
     fn strength(&self, action: Binding) -> i8 {
-        strength(&self.active, action)
+        strength(self.active.iter().copied(), action)
     }
     /// Replace the keyboard bindings for this action. Each key has one meaning.
     pub fn bind_key(&mut self, action: Binding, key: KeyCode) {
@@ -228,18 +229,14 @@ impl Controls {
     /// that is new, or gone, says nothing about those ticks. Ask before
     /// `tick`, which takes the next sample.
     pub(crate) fn held(&self, yaw: f32) -> Locomotion {
-        let held: Active = self
-            .active
-            .iter()
-            .filter_map(|&(source, action, now)| {
-                let before = self
-                    .sampled
-                    .iter()
-                    .find(|(s, a, _)| (*s, *a) == (source, action))?;
-                Some((source, action, now.min(before.2)))
-            })
-            .collect();
-        let of = |action| strength(&held, action);
+        let held = self.active.iter().filter_map(|&(source, action, now)| {
+            let before = self
+                .sampled
+                .iter()
+                .find(|(s, a, _)| (*s, *a) == (source, action))?;
+            Some((source, action, now.min(before.2)))
+        });
+        let of = |action| strength(held.clone(), action);
         let jump = if of(Jump) > 0 {
             crate::Jump::SUSTAIN
         } else {
@@ -278,8 +275,8 @@ impl Controls {
     }
 }
 
-fn strength(active: &Active, action: Binding) -> i8 {
-    let strengths = active.iter().filter(|(_, a, _)| *a == action).map(|t| t.2);
+fn strength(active: impl Iterator<Item = Input>, action: Binding) -> i8 {
+    let strengths = active.filter(|(_, a, _)| *a == action).map(|t| t.2);
     strengths.max().unwrap_or(0)
 }
 

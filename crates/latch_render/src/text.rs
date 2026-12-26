@@ -83,12 +83,14 @@ impl Label {
 #[derive(Default)]
 pub struct Hud {
     pub labels: Vec<Label>,
+    /// A message and the tick it goes away. Kept without text after that.
     notice: Option<(Label, u64)>,
     world_id: Option<(u64, u64)>,
 }
 impl Hud {
     pub fn notice(&self) -> Option<&str> {
-        self.notice.as_ref().map(|(label, _)| label.text())
+        let text = self.notice.as_ref().map(|(label, _)| label.text());
+        text.filter(|text| !text.is_empty())
     }
     pub fn message(&mut self, text: &str, tick: u64) {
         let (label, end) = self
@@ -104,7 +106,9 @@ impl Hud {
                 .as_ref()
                 .is_some_and(|(_, end)| state.tick_number() >= *end)
         {
-            self.notice = None;
+            if let Some((label, _)) = &mut self.notice {
+                label.set("");
+            }
         }
         self.world_id = Some(state.local_world_id());
         for label in &mut self.labels {
@@ -223,4 +227,22 @@ fn missing_glyph_and_bound_label() {
     label.refresh(game.simulation());
     assert_eq!(label.text(), "Score  1");
     assert_ne!(label.revision, revision);
+}
+
+#[test]
+fn a_message_goes_away_and_the_next_one_shows() {
+    let mut game = latch_core::Game::new();
+    let mut hud = Hud::default();
+    hud.refresh(game.simulation());
+    for text in ["+1", "+1", "Back at start"] {
+        hud.message(text, game.simulation().tick_number());
+        for _ in 0..NOTICE_TICKS {
+            assert_eq!(hud.notice(), Some(text));
+            assert_eq!(hud.visible().count(), 1);
+            game.step().unwrap();
+            hud.refresh(game.simulation());
+        }
+        assert_eq!(hud.notice(), None);
+        assert_eq!(hud.visible().count(), 0);
+    }
 }
