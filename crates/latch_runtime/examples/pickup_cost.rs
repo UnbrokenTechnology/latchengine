@@ -5,7 +5,7 @@ use latch_runtime::{Game, Key, Pickup, Position, Result, Score};
 use std::time::Instant;
 
 fn point(index: u64) -> Result<Position> {
-    Ok(Position::metres(
+    Ok(Position::meters(
         2. * (index % 100) as f64,
         1.,
         2. * (index / 100) as f64,
@@ -18,7 +18,7 @@ fn measure(players: u64) -> Result<()> {
     }
     for index in 0..players {
         let mut between = point(index * 10000 / players)?;
-        between.x += latch_core::units::UNITS_PER_METRE;
+        between.x += latch_core::units::UNITS_PER_METER;
         game.spawn(
             Key(index),
             EntityBuilder::new().with(between).with(Score::default()),

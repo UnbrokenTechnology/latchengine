@@ -34,8 +34,8 @@ Measured cost of the memory access alone, with the same integer contact kernel f
 
 | Layout | Rows in spatial order | Rows shuffled |
 |---|---:|---:|
-| Rewrite in place, compact neighbour lists | 92 ms | 186 ms |
-| Two full buffers swapped each pass, neighbours copied next to each contact | 102 ms | 137 ms |
+| Rewrite in place, compact neighbor lists | 92 ms | 186 ms |
+| Two full buffers swapped each pass, neighbors copied next to each contact | 102 ms | 137 ms |
 | Scratch buffer per region of 32 × 32 grains | 64 ms | 67 ms |
 
 The copy into scratch buffers pays for itself because a region's data then lies close together in memory, whatever the order of the rows. Sources: [PR #85](https://github.com/UnbrokenTechnology/latchengine/pull/85).
@@ -114,7 +114,7 @@ Idea, not built: "sub-tick processing for graph coloring" at borders for cross-e
 |---|---|---|
 | Integer positions, 1 unit = 10 µm; game logic and component values in whole numbers, floating point only inside relation resolvers and at the GPU | **Decided**, partly met: state is whole numbers, and resolvers use floating point with exact operations, proven to give the same bits ([same-bits.md](same-bits.md)); some settings of the solvers (`linear_damping`, `tangent_friction`) are still floats | [#36](https://github.com/UnbrokenTechnology/latchengine/issues/36) |
 | Region resolver: copy a region into a buffer, iterate, write back; no crash past one page | **Built** | [PR #42](https://github.com/UnbrokenTechnology/latchengine/pull/42) |
-| No tunnelling, without a terminal velocity | **Built** as swept contacts: nothing tunnels at any speed the `i16` velocity allows | [PR #43](https://github.com/UnbrokenTechnology/latchengine/pull/43), `collision/sweep_toi.rs`, `tests/region_resolver_tunnelling.rs` |
+| No tunneling, without a terminal velocity | **Built** as swept contacts: nothing tunnels at any speed the `i16` velocity allows | [PR #43](https://github.com/UnbrokenTechnology/latchengine/pull/43), `collision/sweep_toi.rs`, `tests/region_resolver_tunneling.rs` |
 | Stop solving settled grains, so cost follows the surface, not the volume | **Built** as sleeping; locked sleeping makes a sleeping pile one body (off by default) | [locked-sleeping.md](locked-sleeping.md), [#55](https://github.com/UnbrokenTechnology/latchengine/issues/55), [#57](https://github.com/UnbrokenTechnology/latchengine/issues/57) |
 | Mark resting entities instead of reordering them, because game logic still runs on them | **Built**: each grain carries a rest counter; rows are not moved | `collision/rest_state.rs`, [locked-sleeping.md](locked-sleeping.md) |
 | Same result on several servers as on one | **Built** for the order-free solver. The default solver breaks ties by `Key`, but each server cuts its own regions, so shared borders need the order-free solver | [order-free-solver.md](order-free-solver.md), [system-scheduler.md, Collision order](system-scheduler.md#collision-order) |
@@ -129,7 +129,7 @@ Idea, not built: "sub-tick processing for graph coloring" at borders for cross-e
 Alternatives compared, none chosen:
 - Velocity-first impulse solvers (fix approach speeds, move last), as in [Box2D](https://box2d.org/files/ErinCatto_SequentialImpulses_GDC2006.pdf), against the position-based "move, then push apart" family that Latch uses.
 - Speculative contacts: limit the approach speed of near pairs so they at most touch by the end of the tick ([Catto, GDC 2013](https://box2d.org/files/ErinCatto_ContinuousCollision_GDC2013.pdf)).
-- Passes that read only the previous pass (Jacobi): a push travels one neighbour per pass, so border copies K neighbours deep give an exact answer for K passes. Passes that read values updated in the same pass (Gauss-Seidel) can carry a push through a whole line in one pass.
+- Passes that read only the previous pass (Jacobi): a push travels one neighbor per pass, so border copies K neighbors deep give an exact answer for K passes. Passes that read values updated in the same pass (Gauss-Seidel) can carry a push through a whole line in one pass.
 - Start each tick from last tick's answer (warm starting) to need fewer passes for resting piles.
 
 ## Rendering effects

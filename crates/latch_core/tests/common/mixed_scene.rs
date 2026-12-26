@@ -231,7 +231,7 @@ fn next_height(diameter: i32) -> i32 {
 /// A row of touching spheres along x with very different sizes, each about
 /// 1.3 times as heavy as the next (36,000 : 1 from end to end). A push gets
 /// stronger on its way to the light end, so it stays visible a long way.
-/// They are metres big, so that a step in one tick is far shorter than the
+/// They are meters big, so that a step in one tick is far shorter than the
 /// smallest. Returns the scene and the x of the gap before sphere `second`.
 pub fn unequal_queue(count: u64, second: u64) -> (MixedScene, i32) {
     const SIZES: [i32; 5] = [200_000, 600_000, 300_000, 900_000, 160_000];

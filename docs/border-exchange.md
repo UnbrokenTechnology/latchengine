@@ -22,12 +22,12 @@ Nothing else changes: `Game::step`, `Sources`, `Authority` and `Server` work as 
 | `Territory` | `latch_net::territory` | Who owns an entity, and who needs a copy of it |
 | `BorderExchange` | `latch_net::exchange` | The protocol, for any number of servers |
 | `PeerEnd` | `latch_net::transport` | The connection between two servers. `in_process::peers()` is the only implementation |
-| `Neighbours` | `latch_core::scheduler` | The seam: what `Game` asks of the other servers before each tick |
+| `Neighbors` | `latch_core::scheduler` | The seam: what `Game` asks of the other servers before each tick |
 | `EntityBatch` | `latch_core::scheduler` | Many entities as whole columns |
 
 ## The rule
 
-- **An entity belongs to the server of the cell its centre is in**, decided at each tick boundary from its position. A position exactly on a border belongs to the cell with the larger number.
+- **An entity belongs to the server of the cell its center is in**, decided at each tick boundary from its position. A position exactly on a border belongs to the cell with the larger number.
 - **A server gets a copy of everything within `margin` of any of its cells.** It owns nothing outside its cells, so it has everything within the margin of everything it owns. The copies are the scheduler's border copies: a second world, read only, sent anew every tick.
 - **Hand-over: snapshot, transfer, resume, inside one boundary.** The old owner copies the entity, removes it and sends it. The new owner has it before the tick starts. So in every tick each entity has exactly one owner. The old owner also works out who needs copies (itself included), so one round of packets is enough.
 - **Servers run in step.** A server waits for the packets of the others before it runs a tick. It still never waits for a client.
@@ -38,13 +38,13 @@ Per tick each server sends every other one: one proposal (new ticks only), one b
 
 ## The margin
 
-The game must say how far its systems look from an entity, at the start of a tick. **With too small a margin the result differs from one server, and only query views notice: in debug builds they panic when asked to look farther.** For colliding bodies it is `RegionResolver::copy_distance(widest, fastest step)`, which needs the [order-free solver](order-free-solver.md#two-servers). For `Game::new()` characters touch only level boxes, so a few metres are enough. A system with [query views](query_accelerator_design.md#0-what-is-built) looks as far as its largest search radius or longest ray, plus the size of the largest body it may find. Level boxes count with their whole extent: a floor over many cells is copied to every server near any part of it.
+The game must say how far its systems look from an entity, at the start of a tick. **With too small a margin the result differs from one server, and only query views notice: in debug builds they panic when asked to look farther.** For colliding bodies it is `RegionResolver::copy_distance(widest, fastest step)`, which needs the [order-free solver](order-free-solver.md#two-servers). For `Game::new()` characters touch only level boxes, so a few meters are enough. A system with [query views](query_accelerator_design.md#0-what-is-built) looks as far as its largest search radius or longest ray, plus the size of the largest body it may find. Level boxes count with their whole extent: a floor over many cells is copied to every server near any part of it.
 
 ## What is refused
 
-These stop the step with an error instead of giving a wrong result: an entity with no component that says where it is (`Territory::placed_by` adds one), a cell whose owner is not among the servers, servers with another cell size, margin, seed or tick, packets out of turn, and a server that says nothing for 5 s (`with_patience`). `Game::advance` is refused: a game with neighbours is stepped.
+These stop the step with an error instead of giving a wrong result: an entity with no component that says where it is (`Territory::placed_by` adds one), a cell whose owner is not among the servers, servers with another cell size, margin, seed or tick, packets out of turn, and a server that says nothing for 5 s (`with_patience`). `Game::advance` is refused: a game with neighbors is stepped.
 
-A server that ends ends the others: their `step` returns `NeighbourGone`, and `Server::stop` returns the game with `neighbour_gone` set. Taking over its cells is a later part of [#27](https://github.com/UnbrokenTechnology/latchengine/issues/27).
+A server that ends ends the others: their `step` returns `NeighborGone`, and `Server::stop` returns the game with `neighbor_gone` set. Taking over its cells is a later part of [#27](https://github.com/UnbrokenTechnology/latchengine/issues/27).
 
 ## What it costs
 

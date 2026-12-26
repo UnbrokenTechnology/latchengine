@@ -147,7 +147,7 @@ fn a_checkpoint_restores_the_ai_and_scheduled_change_across_death() {
 }
 
 #[test]
-fn pre_spawn_reservations_wait_for_ownership_and_can_be_cancelled() {
+fn pre_spawn_reservations_wait_for_ownership_and_can_be_canceled() {
     let mut owner = world(|_| false, false);
     owner.spawn(ENEMY, actor()).unwrap();
     let mut sim = world(|_| false, false);

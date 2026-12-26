@@ -21,7 +21,7 @@
 //!   difference *as long as no body of the outermost layer is struck*.
 //!   [`Active::widen`] checks exactly that after the solve and, if it does
 //!   not hold, grows the set and the tick is solved again.
-//! * What cannot be checked afterwards is given enough steps beforehand:
+//! * What cannot be checked afterward is given enough steps beforehand:
 //!   the impact estimate (`impact_reach + 1` from everything that moves, if
 //!   it can run at all: all its searches start at awake bodies and go
 //!   `impact_reach` steps), the support wave (`iterations` from everything

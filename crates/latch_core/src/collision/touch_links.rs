@@ -5,7 +5,7 @@ use super::join_sets::JoinSets;
 use super::region_partition::RegionPartition;
 use rayon::prelude::*;
 
-/// Join every two grains whose centres are within `touch` units: in
+/// Join every two grains whose centers are within `touch` units: in
 /// `touching` whatever their state, and in `locked` when both sleep with the
 /// same velocity. Only start-of-tick positions are read.
 pub(crate) fn link_touching(

@@ -6,7 +6,7 @@ use latch_core::{
     events::{Event, EventId, Occurred},
     feedback::{Collected, Jumped, Landed, Pickup, Returned},
     scheduler::Simulation,
-    units::UNITS_PER_METRE,
+    units::UNITS_PER_METER,
 };
 use latch_net::transport::TickEvents;
 use latch_render::{
@@ -185,7 +185,7 @@ impl Default for Cues {
         cues.on::<Landed>(|landing| {
             let mut cue = Cue::sound(Tone::LAND);
             // A normal full-height jump is close to 7 m/s at contact.
-            cue.strength = (landing.metres_per_second() / FULL_LANDING_MPS).clamp(0., 1.);
+            cue.strength = (landing.meters_per_second() / FULL_LANDING_MPS).clamp(0., 1.);
             cue
         });
         cues
@@ -386,7 +386,7 @@ impl Cues {
                 (source.z, listener.z),
             ]
             .map(|(source, listener)| {
-                (i64::from(source) - i64::from(listener)) as f32 / UNITS_PER_METRE as f32
+                (i64::from(source) - i64::from(listener)) as f32 / UNITS_PER_METER as f32
             });
             let mut play = Play::spatial(
                 tone,
@@ -403,11 +403,11 @@ impl Cues {
 }
 
 pub(crate) fn pickup_shapes(scene: &mut Scene) {
-    for (height, size, colour) in [(0., 0.41, 0xff8617), (0.055, 0.39, 0xffe344)] {
+    for (height, size, color) in [(0., 0.41, 0xff8617), (0.055, 0.39, 0xffe344)] {
         scene
             .repeat_static::<Pickup>(
-                Position::metres(0., height, 0.).unwrap(),
-                Shape::cuboid((size, size, size), colour).rotated(32., 22., 45.),
+                Position::meters(0., height, 0.).unwrap(),
+                Shape::cuboid((size, size, size), color).rotated(32., 22., 45.),
             )
             .expect("valid pickup shape");
     }
@@ -434,7 +434,7 @@ impl Client {
             .find(|&key| !simulation.contains(key))
             .expect("pickup key space exhausted");
         self.game
-            .spawn(key, Pickup { points }.at(Position::metres(x, y, z)?))?;
+            .spawn(key, Pickup { points }.at(Position::meters(x, y, z)?))?;
         Ok(key)
     }
 }

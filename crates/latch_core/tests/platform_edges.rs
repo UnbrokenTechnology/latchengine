@@ -11,7 +11,7 @@ use latch_core::{
 fn character() -> (Body, Motor) {
     let mut game = Game::new();
     let key = Key(1);
-    game.spawn_character(key, Position::metres(0., 0.9, 0.).unwrap())
+    game.spawn_character(key, Position::meters(0., 0.9, 0.).unwrap())
         .unwrap();
     (game.get(key).unwrap(), game.get(key).unwrap())
 }
@@ -86,7 +86,7 @@ fn platform_edges() {
             ("post", 0.1, 0.1, false),
             ("wall", 0.02, 4., false),
         ] {
-            let shape = LevelBox::metres(
+            let shape = LevelBox::meters(
                 [
                     -width / 2.,
                     height / 2.,
@@ -99,7 +99,7 @@ fn platform_edges() {
             let world = Index::new([Solid::new(0, shape)]);
             let scene = Scene::new(&world);
             for cm in -1..=32 {
-                // The extra sample is on the centreline of a narrow support.
+                // The extra sample is on the centerline of a narrow support.
                 let offset = if cm < 0 {
                     -width / 2.
                 } else {
@@ -111,7 +111,7 @@ fn platform_edges() {
                     offset
                 };
                 let mut start =
-                    Position::metres(outward, height + 0.58, if corner { outward } else { 0. })
+                    Position::meters(outward, height + 0.58, if corner { outward } else { 0. })
                         .unwrap();
                 let distance_squared =
                     f64::from(start.x.max(0)).powi(2) + f64::from(start.z.max(0)).powi(2);
@@ -129,12 +129,12 @@ fn platform_edges() {
                         rest = scene.advance(rest.position, rest.velocity, rest.body);
                     }
                     drift |= rest.position != start;
-                    let centre = glam::DVec3::new(
+                    let center = glam::DVec3::new(
                         f64::from(rest.position.x),
                         f64::from(rest.position.y),
                         f64::from(rest.position.z),
                     );
-                    if detached == 0 && surface.contact(centre, 58000., 32000.).gap > 1. {
+                    if detached == 0 && surface.contact(center, 58000., 32000.).gap > 1. {
                         detached = tick;
                     }
                     if !rest.body.is_supported() && leave == 0 {
@@ -153,7 +153,7 @@ fn platform_edges() {
                 let mut along = true;
                 let mut walk = first;
                 for _ in 0..20 {
-                    // Move parallel to the edge, from the corner towards
+                    // Move parallel to the edge, from the corner toward
                     // the straight face. Reverse to stay on the short post.
                     let travel = if walk.position.z <= -2000 && depth < 1. {
                         2000
@@ -193,12 +193,12 @@ fn platform_edges() {
 #[test]
 fn walk_off_starts_one_grace_window() {
     let (body, motor) = character();
-    let shape = LevelBox::metres([-2., -0.5, 0.], [4., 1., 4.]).unwrap();
+    let shape = LevelBox::meters([-2., -0.5, 0.], [4., 1., 4.]).unwrap();
     let world = Index::new([Solid::new(1, shape)]);
     let scene = Scene::new(&world);
     for step in [100, 1600, 4800, 6400, 9600] {
         let mut motion = scene.advance(
-            Position::metres(-0.01, 0.9, 0.).unwrap(),
+            Position::meters(-0.01, 0.9, 0.).unwrap(),
             Velocity::default(),
             body,
         );
@@ -237,17 +237,17 @@ fn walk_off_starts_one_grace_window() {
 #[test]
 fn descending_from_a_perch_measures_drop_from_the_top() {
     let (body, _) = character();
-    let rim = LevelBox::metres([-1., -0.5, 0.], [2., 1., 2.]).unwrap();
+    let rim = LevelBox::meters([-1., -0.5, 0.], [2., 1., 2.]).unwrap();
     // Start 22.5 cm over the rim, already below the level of the top.
     // One 6 m/s tick takes the foot just clear of the original platform.
-    let start = Position::metres(
+    let start = Position::meters(
         0.225,
         0.58 + (0.32_f64.powi(2) - 0.225_f64.powi(2)).sqrt(),
         0.,
     )
     .unwrap();
     for (drop, expected) in [(0.3, true), (0.30001, false), (0.31, false)] {
-        let floor = LevelBox::metres([1., -drop - 0.5, 0.], [2., 1., 2.]).unwrap();
+        let floor = LevelBox::meters([1., -drop - 0.5, 0.], [2., 1., 2.]).unwrap();
         let world = Index::new([Solid::new(1, rim), Solid::new(2, floor)]);
         let moved = Scene::new(&world).advance(start, Velocity::new(9600, 0, 0), body);
         assert_eq!(
@@ -260,11 +260,11 @@ fn descending_from_a_perch_measures_drop_from_the_top() {
 
 #[test]
 fn fragmented_tread_uses_the_same_evidence_across_copies() {
-    let upper = LevelBox::metres([1., 0.1, 0.], [2., 0.2, 2.]).unwrap();
+    let upper = LevelBox::meters([1., 0.1, 0.], [2., 0.2, 2.]).unwrap();
     let pieces = (0..2500)
         .map(|part| {
             let center = -f64::from(2 * part + 1) / 100_000.;
-            let tile = LevelBox::metres([center, -0.01, 0.], [0.00002, 0.02, 2.]).unwrap();
+            let tile = LevelBox::meters([center, -0.01, 0.], [0.00002, 0.02, 2.]).unwrap();
             (part as u64 + 1, tile)
         })
         .collect::<Vec<_>>();
@@ -289,8 +289,8 @@ fn fragmented_tread_uses_the_same_evidence_across_copies() {
     );
     let gap = build(None, 1250);
     let body = Body::capsule(0.3, 1.8).unwrap();
-    let start = Position::metres(-0.31, 0.9, 0.).unwrap();
-    let base = LevelBox::metres([-1.025, -0.01, 0.], [1.95, 0.02, 2.]).unwrap();
+    let start = Position::meters(-0.31, 0.9, 0.).unwrap();
+    let base = LevelBox::meters([-1.025, -0.01, 0.], [1.95, 0.02, 2.]).unwrap();
     let approach = Index::new([Solid::new(0, upper), Solid::new(9999, base)]);
     let step = Scene::new(&approach).advance(start, Velocity::new(5000, 0, 0), body);
     // Establish the steep contact on a complete floor before replacing it.
@@ -298,7 +298,7 @@ fn fragmented_tread_uses_the_same_evidence_across_copies() {
         Solid::new(0, upper),
         Solid::new(
             9999,
-            LevelBox::metres([-1., -0.01, 0.], [2., 0.02, 2.]).unwrap(),
+            LevelBox::meters([-1., -0.01, 0.], [2., 0.02, 2.]).unwrap(),
         ),
     ]);
     let edge = Scene::new(&floor).advance(start, Velocity::new(5000, 0, 0), body);

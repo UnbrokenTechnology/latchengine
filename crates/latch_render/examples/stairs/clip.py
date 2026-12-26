@@ -91,7 +91,7 @@ def eye(data, d, h, yaw):
         forward = (a-x)*cs + (c-z)*sn
         return ((c-z)*cs - (a-x)*sn, (b-y)*cp+forward*sp, forward*cp-(b-y)*sp)
 
-    def polygon(verts, colour):
+    def polygon(verts, color):
         pts = list(map(project, verts))
         out = []
         for a, b in zip(pts[-1:]+pts[:-1], pts):
@@ -101,7 +101,7 @@ def eye(data, d, h, yaw):
             if b[2] >= 0.08:
                 out.append(b)
         if len(out) >= 3:
-            draw.polygon([(W/2+255*u/r, H/2-255*v/r) for u, v, r in out], fill=colour)
+            draw.polygon([(W/2+255*u/r, H/2-255*v/r) for u, v, r in out], fill=color)
 
     draw.rectangle((0, H/2-255*math.tan(pitch), W, H), fill="#acc4b8")
     for n in sorted(range(-24, 34), key=lambda i: -abs((i+0.5)*d-x)):
@@ -109,9 +109,9 @@ def eye(data, d, h, yaw):
         top = h*min(10, max(n+1, 0))
         if 0 <= n < 10:
             polygon([(a, top-h, -1.5), (a, top-h, 1.5), (a, top, 1.5), (a, top, -1.5)], "#526d7a")
-        for v, u, colour in [(a, b, "#d1dcda" if n % 2 else "#c4d3d1"),
+        for v, u, color in [(a, b, "#d1dcda" if n % 2 else "#c4d3d1"),
                               (a, a+0.026, "#eba849" if 0 <= n < 10 else "#acbebb")]:
-            polygon([(v, top, -1.5), (v, top, 1.5), (u, top, 1.5), (u, top, -1.5)], colour)
+            polygon([(v, top, -1.5), (v, top, 1.5), (u, top, 1.5), (u, top, -1.5)], color)
         for sign in [-1, 1]:
             edge = 1.48*sign
             low = h*max(0, min(10, n+1))

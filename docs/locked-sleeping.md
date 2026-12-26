@@ -6,13 +6,13 @@ Switch it on with `ResolverConfig { lock_sleeping: true, .. }`. It is off by def
 
 ## The idea
 
-Without it, a sleeping grain is an obstacle fixed in the world. Take the floor away and every grain wakes and is solved against its neighbours. With it, a sleeping grain is locked to its sleeping neighbours: the group is one body that follows one velocity.
+Without it, a sleeping grain is an obstacle fixed in the world. Take the floor away and every grain wakes and is solved against its neighbors. With it, a sleeping grain is locked to its sleeping neighbors: the group is one body that follows one velocity.
 
 ## The rules
 
 | | Rule |
 |---|---|
-| **Lock** | A grain sleeps as before (`SleepParams`: 30 ticks in a row of moving at most 1/50 diameter and overlapping at most 1/20). Sleeping grains whose centres are within 1 1/20 diameters, with the same velocity, form one cluster. |
+| **Lock** | A grain sleeps as before (`SleepParams`: 30 ticks in a row of moving at most 1/50 diameter and overlapping at most 1/20). Sleeping grains whose centers are within 1 1/20 diameters, with the same velocity, form one cluster. |
 | **Support** | A cluster is held while a chain of touching grains, asleep or awake, leads from it to a wall face that gravity pushes against (the floor). Side walls hold nothing: they have no friction here. |
 | **Fall** | Without support, or once it moves, every grain of the cluster gets gravity and moves by the same whole number of units. No distance inside changes, and nothing inside is solved. |
 | **Stop** | If a grain of the block would meet something solid during the tick (a wall, or a grain that stands on one), the whole block moves up to it, loses its velocity (contacts here never bounce), and **all its grains wake**. Awake grains that touch the block and move along with it stop too. |

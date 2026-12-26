@@ -108,7 +108,7 @@ fn lap(clock: &mut Instant) -> u64 {
 }
 
 /// One order-free tick of `world` without border copies or wake boxes,
-/// timed step by step. Call `World::swap_buffers` afterwards, as after
+/// timed step by step. Call `World::swap_buffers` afterward, as after
 /// `RegionResolver::run`. With `split` the solve is run four more times to
 /// tell its parts apart (their time is not in the other fields).
 pub fn profiled_tick<G: GrainComponents>(

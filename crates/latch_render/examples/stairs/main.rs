@@ -16,13 +16,13 @@ struct Sample {
 }
 
 fn slab(x: f64, end: f64, y: f64) -> LevelBox {
-    LevelBox::metres([(x + end) / 2., y - 0.02, 0.], [end - x, 0.04, 10.]).unwrap()
+    LevelBox::meters([(x + end) / 2., y - 0.02, 0.], [end - x, 0.04, 10.]).unwrap()
 }
 fn course(name: &str) -> Vec<LevelBox> {
     if name == "flat" {
         return vec![slab(-5., 8., 0.)];
     }
-    if name == "kerb" {
+    if name == "curb" {
         return vec![slab(-4., 0., 0.), slab(0., 4., 0.19)];
     }
     if name == "spiral" {
@@ -30,7 +30,7 @@ fn course(name: &str) -> Vec<LevelBox> {
             .map(|i| {
                 let t = (i as f64 + 0.5) * 0.125;
                 let h = 0.2 * (i + 1).clamp(0, 10) as f64;
-                LevelBox::metres(
+                LevelBox::meters(
                     [2. * t.sin(), h - 0.02, 2. * (1. - t.cos())],
                     [0.36, 0.04, 1.2],
                 )
@@ -55,7 +55,7 @@ fn course(name: &str) -> Vec<LevelBox> {
     if name == "ramp" {
         let angle: f64 = f64::atan2(h, d);
         boxes.push(
-            LevelBox::metres(
+            LevelBox::meters(
                 [4. * d + 0.02 * angle.sin(), 5. * h - 0.02 * angle.cos(), 0.],
                 [10. * h.hypot(d), 0.04, 10.],
             )
@@ -84,7 +84,7 @@ fn generate(name: &str, mode: &str, speed: f64) -> String {
     let scene = Scene::new(&index);
     let mut body = Body::capsule(0.3, 1.8).unwrap();
     let down = mode == "down";
-    let mut p = Position::metres(
+    let mut p = Position::meters(
         if down { 3.9 } else { -0.9 },
         0.9 + if down { 1.8 } else { 0. },
         0.,
@@ -98,7 +98,7 @@ fn generate(name: &str, mode: &str, speed: f64) -> String {
     };
     match mode {
         "spiral" => {
-            p = Position::metres(-0.85135, 0.9, 0.18837).unwrap();
+            p = Position::meters(-0.85135, 0.9, 0.18837).unwrap();
             for i in -4..12 {
                 let a = (i as f64 + 0.5) * 0.125;
                 let b = a + 0.125;

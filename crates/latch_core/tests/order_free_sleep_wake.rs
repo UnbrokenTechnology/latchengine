@@ -149,7 +149,7 @@ fn sleepers_far_from_what_moves_are_not_searched() {
 }
 
 /// A sphere rolls into a sleeper: the sleeper is struck and moves, and it
-/// is awake afterwards. Sleepers it does not reach stay asleep.
+/// is awake afterward. Sleepers it does not reach stay asleep.
 #[test]
 fn a_contact_wakes_a_sleeper() {
     let (mut sim, _) = simulation();
@@ -223,7 +223,7 @@ fn an_outside_impulse_wakes_a_sleeper_and_those_it_hits() {
     ticks(&mut sim, 60);
     let after = state(&sim);
     assert!(after[&pushed].0.x > before[&pushed].0.x);
-    assert!(after[&hit].0.x > before[&hit].0.x, "the neighbour was not moved: {:?}", after[&hit]);
+    assert!(after[&hit].0.x > before[&hit].0.x, "the neighbor was not moved: {:?}", after[&hit]);
     // The field far away never noticed.
     assert_eq!(after[&field_key(-FIELD, -FIELD)], before[&field_key(-FIELD, -FIELD)]);
 }
@@ -232,7 +232,7 @@ fn an_outside_impulse_wakes_a_sleeper_and_those_it_hits() {
 fn script() -> Vec<(u64, Key, Vel)> {
     let vel = |x: i16, z: i16| Vel { x, y: 0, z, ..Vel::ZERO };
     vec![
-        // A field sphere is rolled into its neighbours.
+        // A field sphere is rolled into its neighbors.
         (4, field_key(-FIELD, 5), vel(400, 0)),
         // The support of a column is pushed out.
         (12, block_key(0, 0, 0), vel(-300, -300)),

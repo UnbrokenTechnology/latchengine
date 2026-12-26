@@ -7,7 +7,7 @@
 //! before it left, pushes are summed as integers, and ties go by [`Key`]. So
 //!
 //! * any order of entities, relations or threads gives the same bits, and
-//! * influence travels one neighbour per pass. A server that holds copies of
+//! * influence travels one neighbor per pass. A server that holds copies of
 //!   the entities within the copy distance (including impacts) computes exactly
 //!   what one server holding everything would, for every entity it owns.
 //!

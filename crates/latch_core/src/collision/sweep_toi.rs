@@ -4,10 +4,10 @@ use super::vec3::{dot, scale, add};
 
 /// When and where two spheres first touch while moving linearly over the
 /// tick. `s` is the start offset of A from B, `q` the displacement of A
-/// relative to B over the tick, `reach` the centre distance of touching
+/// relative to B over the tick, `reach` the center distance of touching
 /// (sum of radii).
 ///
-/// Returns `(t, centre offset at t)`, with `t` in `[0, 1]`; `t = 0` when
+/// Returns `(t, center offset at t)`, with `t` in `[0, 1]`; `t = 0` when
 /// they already touch or overlap at the start. `None` when they never come
 /// within `reach` during the tick.
 #[inline]

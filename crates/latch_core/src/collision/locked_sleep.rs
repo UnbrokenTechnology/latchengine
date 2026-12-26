@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
 /// Decides, before the solve, how the sleeping grains move this tick.
 ///
 /// - **Lock**: sleeping grains (at rest for `SleepParams::ticks` ticks) whose
-///   centres are within diameter + `rest_overlap` form one cluster.
+///   centers are within diameter + `rest_overlap` form one cluster.
 /// - **Fall**: a cluster with no chain of touching grains down to a wall
 ///   that carries weight has lost its support. From that tick on all its
 ///   grains get gravity and move by the same whole number of units.
@@ -59,7 +59,7 @@ pub(crate) struct LockedMotion {
 }
 
 impl LockedSleep {
-    /// Centre distance up to which two grains count as touching.
+    /// Center distance up to which two grains count as touching.
     pub fn touch(params: &SphereParams) -> i32 {
         params
             .diameter

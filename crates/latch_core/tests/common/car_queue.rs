@@ -13,7 +13,7 @@ pub const CARS: usize = 40;
 pub const CAR: i32 = 400_000;
 /// 20 m/s: the fastest the velocity type allows is 20.5 m/s.
 pub const RAM_SPEED: i16 = 32_000;
-/// Where the road ends on both sides, as limits on car centres.
+/// Where the road ends on both sides, as limits on car centers.
 pub const ROAD: i32 = 104 * 100_000;
 
 /// Start position of car `n`. Car 0 is the one that rams the others; it

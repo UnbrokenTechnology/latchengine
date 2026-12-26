@@ -28,7 +28,7 @@ use rayon::prelude::*;
 ///
 /// Reads the current buffer (positions at the start of the tick) and writes
 /// every row of the next buffer once (positions at the end); call
-/// `World::swap_buffers` afterwards. Runs on the current rayon pool (wrap
+/// `World::swap_buffers` afterward. Runs on the current rayon pool (wrap
 /// the call in `ThreadPool::install` to choose the thread count); the result
 /// is bit-identical for any thread count.
 pub struct RegionResolver {
@@ -97,7 +97,7 @@ impl RegionResolver {
         &self.clusters
     }
 
-    /// Wake every sleeping grain whose centre is in `area` next tick, and the
+    /// Wake every sleeping grain whose center is in `area` next tick, and the
     /// grains resting on them. Call it when something the resolver does not
     /// see changes there (a grain despawned, a body moved). Grains of a moving
     /// locked cluster are not woken: they rest on nothing.
@@ -153,10 +153,10 @@ impl RegionResolver {
         self.run_order_free::<G>(world, Some(copies))
     }
 
-    /// How far (centre to centre, in units) from its own spheres a server
+    /// How far (center to center, in units) from its own spheres a server
     /// needs border copies in `order_free` mode, if no sphere is wider than
     /// `largest` and none moves farther than `max_step` in a tick: each pass
-    /// reaches one neighbour, and two neighbours start at most their two
+    /// reaches one neighbor, and two neighbors start at most their two
     /// radii, the margin and both steps apart. Allow three times the impact
     /// reach plus one for identifying strikes and exchanging estimates.
     ///

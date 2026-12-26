@@ -2,7 +2,7 @@
 
 use super::grain_envelope::keep_in_envelope;
 use super::region_buffer::RegionBuffer;
-use super::sphere_kernel::{respond, separate_starts, ContactModel, Mover, Neighbour};
+use super::sphere_kernel::{respond, separate_starts, ContactModel, Mover, Neighbor};
 use super::vec3::{add, offset, sub};
 use super::wall_clamp::clamp_to_walls;
 use super::SphereParams;
@@ -47,8 +47,8 @@ impl RegionBuffer {
     /// Halo grains keep their predicted paths.
     ///
     /// Sweeps alternate direction (symmetric Gauss-Seidel; the last one runs
-    /// forward, bottom-up) and neighbour lists are in hashed order, so no
-    /// sideways direction is favoured.
+    /// forward, bottom-up) and neighbor lists are in hashed order, so no
+    /// sideways direction is favored.
     pub fn solve(&mut self, params: &SphereParams, iterations: usize) {
         let model = contact_model(params);
         let envelope = params.contact_margin as f32 * 0.5;
@@ -86,8 +86,8 @@ impl RegionBuffer {
         }
     }
 
-    fn neighbour(&self, i: usize, j: usize) -> Neighbour {
-        Neighbour {
+    fn neighbor(&self, i: usize, j: usize) -> Neighbor {
+        Neighbor {
             rel_start: offset(self.start[i], self.start[j]),
             shift: self.shift[j],
             off: self.off[j],
@@ -106,7 +106,7 @@ impl RegionBuffer {
     fn separate(&mut self, i: usize, model: &ContactModel, params: &SphereParams, envelope: f32) {
         let mut mover = self.mover(i);
         for n in self.list(i) {
-            let nb = self.neighbour(i, self.nbrs[n] as usize);
+            let nb = self.neighbor(i, self.nbrs[n] as usize);
             separate_starts(&mut mover, &nb, model);
         }
         // The shift stays in the envelope and the walls, like an end point.
@@ -119,7 +119,7 @@ impl RegionBuffer {
         let mut mover = self.mover(i);
         let range = self.list(i);
         let mut visit = |n: usize| {
-            let nb = self.neighbour(i, self.nbrs[n] as usize);
+            let nb = self.neighbor(i, self.nbrs[n] as usize);
             respond(&mut mover, &nb, model, last);
         };
         if backward {

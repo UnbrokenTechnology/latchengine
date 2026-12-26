@@ -51,7 +51,7 @@ fn impact(kind: &str, n: i32, mass: u32, speed: i16, passes: usize) -> MixedRun 
     params.sleep = SleepParams::for_diameter(2000);
     params.walls.min[1] = 0;
     params.tangent_friction = latch_core::Fraction::NONE;
-    // Equal radii keep the line of centres horizontal on the floor.
+    // Equal radii keep the line of centers horizontal on the floor.
     for b in &mut scene.balls {
         b.pos.swap(1, 2);
         b.body.diameter = 2000;
@@ -346,7 +346,7 @@ fn the_last_copy_can_decide_which_strike_claims_a_contact() {
         let second = first + 2 * reach;
         // The leftmost body alone belongs to server A. Both strikes can
         // reach the middle weight. The right one wins ties by key unless
-        // its own neighbour is already pushing it.
+        // its own neighbor is already pushing it.
         let scene = MixedScene::of(
             (0..=hops)
                 .map(|i| {

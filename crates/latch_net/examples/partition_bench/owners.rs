@@ -15,9 +15,9 @@ pub enum Rule {
     /// The ring with bounded loads: a server above 125% of the mean passes
     /// cells on to the next one on the ring with room.
     RingShed,
-    /// Ranges on the Hilbert curve; two neighbours compare their loads and
+    /// Ranges on the Hilbert curve; two neighbors compare their loads and
     /// the heavier sheds cells at their common end (Steven's description).
-    RangeNeighbours,
+    RangeNeighbors,
     /// The same ranges and moves, but every border knows the load of the
     /// whole curve and heads for its even share.
     RangeTotals,
@@ -27,7 +27,7 @@ impl Rule {
     pub const ALL: [Self; 4] = [
         Self::Ring,
         Self::RingShed,
-        Self::RangeNeighbours,
+        Self::RangeNeighbors,
         Self::RangeTotals,
     ];
 
@@ -35,7 +35,7 @@ impl Rule {
         match self {
             Self::Ring => "ring",
             Self::RingShed => "ring+shed",
-            Self::RangeNeighbours => "hilbert neighbours",
+            Self::RangeNeighbors => "hilbert neighbors",
             Self::RangeTotals => "hilbert totals",
         }
     }
@@ -46,7 +46,7 @@ const POINTS: u64 = 128;
 /// Share of the mean load that may cross one border (or leave one server of
 /// the ring) per tick, in percent. One cell may always go.
 pub const BUDGET: u64 = 5;
-/// Neighbours leave a difference below this share of the mean alone.
+/// Neighbors leave a difference below this share of the mean alone.
 const EVEN: u64 = 2;
 
 fn hash(value: u64, salt: u64) -> u64 {
@@ -110,7 +110,7 @@ impl Owners {
 
         let mut of: Vec<u16> = first.iter().map(|&p| ring[p]).collect();
         let mut cuts = vec![0; servers + 1];
-        if matches!(rule, Rule::RangeNeighbours | Rule::RangeTotals) {
+        if matches!(rule, Rule::RangeNeighbors | Rule::RangeTotals) {
             let total: u64 = load.iter().map(|&n| u64::from(n)).sum();
             let (mut server, mut before) = (0, 0u64);
             for (at, &c) in curve.iter().enumerate() {
@@ -153,8 +153,8 @@ impl Owners {
         match self.rule {
             Rule::Ring => {}
             Rule::RingShed => self.pass_on(cells, loads.to_vec(), mean, budget),
-            Rule::RangeNeighbours => {
-                // Every server talks to one neighbour per tick, in turns.
+            Rule::RangeNeighbors => {
+                // Every server talks to one neighbor per tick, in turns.
                 for border in (1..self.servers).filter(|b| (*b as u64 + tick).is_multiple_of(2)) {
                     let (left, right) = (loads[border - 1], loads[border]);
                     let gap = left.abs_diff(right);
@@ -172,7 +172,7 @@ impl Owners {
                     let share = total * border as u64 / self.servers as u64;
                     let off = before.abs_diff(share);
                     if off * 100 > mean * EVEN {
-                        // Only what the two neighbours held before this tick.
+                        // Only what the two neighbors held before this tick.
                         let ends = (old[border - 1].max(self.cuts[border - 1]), old[border + 1]);
                         self.shift(border, before < share, 2 * off, budget, ends, cells);
                     }

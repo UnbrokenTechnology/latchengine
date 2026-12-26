@@ -34,15 +34,15 @@ struct Cast {
 }
 
 /// A keyboard player, a remote player with a pickup in its path, and a bot
-/// that walks towards wherever the remote player is.
+/// that walks toward wherever the remote player is.
 fn cast() -> Result<Cast> {
     let mut room = Room::new(16., 8., 8.)?;
     room.platform((0., -0.25, 0.), (16., 0.5, 8.), 0x69db84)?;
     let hero = room.walking_player(0xffad26)?;
     let settings = CharacterSettings::default();
     let half = settings.height / 2.;
-    let peer = room.controlled_player_at(Position::metres(2., half, 2.)?, settings)?;
-    let bot = room.controlled_player_at(Position::metres(-3., half, -2.)?, settings)?;
+    let peer = room.controlled_player_at(Position::meters(2., half, 2.)?, settings)?;
+    let bot = room.controlled_player_at(Position::meters(-3., half, -2.)?, settings)?;
     let mut client = room.client;
     client.pickup((3.3, 0.9, 2.))?;
     let remote = Remote::<Locomotion>::default();

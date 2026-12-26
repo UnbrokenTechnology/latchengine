@@ -31,7 +31,7 @@ fn walls_moved(walls: BoxWalls, by: [i32; 3]) -> BoxWalls {
 /// at the upper end and on every axis at the lower one.
 const CORNERS: [[i32; 3]; 2] = [[EDGE - 50_000; 3], [-EDGE + 50_000; 3]];
 
-/// A mixed pile falls in a corner of the world as it does at its centre, to
+/// A mixed pile falls in a corner of the world as it does at its center, to
 /// the last unit: nothing in it knows how far out it is.
 #[test]
 fn mixed_piles_are_alike_everywhere_in_the_world() {
@@ -203,10 +203,10 @@ fn the_greatest_mass_ratio_pushes_without_noticing() {
 #[test]
 fn a_tall_column_stands() {
     const HIGH: i32 = 200;
-    for heavier_upwards in [false, true] {
+    for heavier_upward in [false, true] {
         let mut world = World::new();
         for i in 0..HIGH {
-            let mass = if heavier_upwards { 1 + 5 * i as u32 } else { 1 };
+            let mass = if heavier_upward { 1 + 5 * i as u32 } else { 1 };
             spawn!(world, Key(i as u64), Pos { x: 0, y: DIAMETER / 2 + i * DIAMETER, z: 0 }, Vel::ZERO, SphereBody { diameter: DIAMETER, mass });
         }
         let params = SphereParams { walls: box_walls(DIAMETER, DIAMETER / 2), gravity: [0, -200, 0], ..params(DIAMETER / 2) };
@@ -222,15 +222,15 @@ fn a_tall_column_stands() {
         let states = states_by_key(&world);
         let gaps: Vec<i32> = (1..HIGH as u64).map(|k| states[&Key(k)].0.y - states[&Key(k - 1)].0.y).collect();
         let (worst, moving) = (gaps.iter().min().unwrap(), states.values().filter(|(_, v)| v.y != 0).count());
-        println!("column, heavier upwards {heavier_upwards}: closest {lowest}, at the end {worst} of {DIAMETER}, {moving} moving");
+        println!("column, heavier upward {heavier_upward}: closest {lowest}, at the end {worst} of {DIAMETER}, {moving} moving");
         assert!(lowest > DIAMETER / 2 && *worst > DIAMETER * 6 / 10, "closest {lowest}, at the end {worst}");
     }
 }
 
-/// A chain of 40 links of 25 m each, a kilometre long, with the greatest
+/// A chain of 40 links of 25 m each, a kilometer long, with the greatest
 /// mass at its end, swings without stretching.
 #[test]
-fn a_kilometre_of_chain_holds_the_greatest_mass() {
+fn a_kilometer_of_chain_holds_the_greatest_mass() {
     for ball in [1, u32::MAX - 1] {
         let mut scene = chain(40, 2_500_000, ball, [1.0, 0.0, 0.0]);
         for b in &mut scene.balls {

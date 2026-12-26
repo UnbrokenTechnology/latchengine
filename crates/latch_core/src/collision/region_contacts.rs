@@ -102,7 +102,7 @@ impl RegionBuffer {
 }
 
 /// Fixed pseudo-random key of a solver row (an odd-multiplier hash), so
-/// neighbour order carries no direction.
+/// neighbor order carries no direction.
 #[inline]
 fn scramble(row: u32) -> u32 {
     row.wrapping_mul(0x9E37_79B9).rotate_right(13)

@@ -16,16 +16,16 @@ impl Default for Walker {
     }
 }
 impl Walker {
-    pub fn new(metres_per_second: f64, radius_metres: f64) -> Result<Self, WalkerError> {
-        if metres_per_second < 0. || radius_metres <= 0. {
+    pub fn new(meters_per_second: f64, radius_meters: f64) -> Result<Self, WalkerError> {
+        if meters_per_second < 0. || radius_meters <= 0. {
             return Err(WalkerError::Size);
         }
-        let radius = Position::metres(radius_metres, 0., 0.)?.x;
+        let radius = Position::meters(radius_meters, 0., 0.)?.x;
         if radius == 0 {
             return Err(WalkerError::Size);
         }
         Ok(Self {
-            speed: Velocity::metres_per_second(metres_per_second, 0., 0.)?.x,
+            speed: Velocity::meters_per_second(meters_per_second, 0., 0.)?.x,
             radius,
         })
     }
@@ -53,7 +53,7 @@ pub enum WalkerError {
     Bounds,
 }
 pub fn flat_motor(width: f64, depth: f64) -> Result<System, WalkerError> {
-    let half = Position::metres(width * 0.5, 0., depth * 0.5)?;
+    let half = Position::meters(width * 0.5, 0., depth * 0.5)?;
     if half.x <= 0 || half.z <= 0 {
         return Err(WalkerError::Bounds);
     }

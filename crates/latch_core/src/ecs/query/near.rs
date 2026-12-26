@@ -4,8 +4,8 @@ use crate::{Key, Position};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Near {
     pub key: Key,
-    /// Its centre.
+    /// Its center.
     pub position: Position,
-    /// From the point to its centre, in engine units, squared.
+    /// From the point to its center, in engine units, squared.
     pub distance_squared: u128,
 }

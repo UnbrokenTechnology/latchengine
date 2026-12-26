@@ -26,11 +26,11 @@ impl Client {
         }
     }
     pub fn place(&mut self, (x, y, z): (f64, f64, f64), shape: Shape) -> Result<()> {
-        self.scene.place(Position::metres(x, y, z)?, shape)?;
+        self.scene.place(Position::meters(x, y, z)?, shape)?;
         Ok(())
     }
     pub fn attach(&mut self, key: Key, (x, y, z): (f64, f64, f64), shape: Shape) -> Result<()> {
-        self.scene.attach(key, Position::metres(x, y, z)?, shape)?;
+        self.scene.attach(key, Position::meters(x, y, z)?, shape)?;
         Ok(())
     }
     /// Step the game in the caller's loop, without a server: for tests and

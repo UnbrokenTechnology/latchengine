@@ -122,6 +122,11 @@ Not services: networking, server hosting, input sources and recordings are in `l
 - Telemetry: Explicit opt-in, PII-safe
 - Server: mTLS between nodes, server-authoritative, state-hash validation
 
+## Language
+
+- **American English** everywhere: code, comments, messages, and docs (`color`, `center`, `neighbor`, `meters`)
+- **Exception**: names defined by an outside format or library, such as `PrimaryColour` in `.ass` subtitle files
+
 ## Quality Gates
 
 - **Compatibility enforcement**: Editor hides disallowed features, CI fails on violations

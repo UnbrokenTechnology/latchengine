@@ -1,5 +1,5 @@
 //! Events too large to be kept in place. Every copy of one shares a block
-//! of memory, and a block that nobody reads any more holds the next event.
+//! of memory, and a block that nobody reads anymore holds the next event.
 use super::Event;
 use std::{
     alloc::{alloc, handle_alloc_error, Layout},

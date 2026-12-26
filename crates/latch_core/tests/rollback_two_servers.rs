@@ -45,13 +45,13 @@ fn stream(seed: u64) -> Vec<Intent> {
                 continue;
             }
             used.push(walker);
-            // Hard towards the border, so that walkers cross it.
-            let towards = if walker % 2 == 0 { 8 } else { -8 };
+            // Hard toward the border, so that walkers cross it.
+            let toward = if walker % 2 == 0 { 8 } else { -8 };
             out.push(Intent {
                 tick,
                 walker,
                 thrust: Thrust {
-                    x: if next(3) == 0 { -towards } else { towards },
+                    x: if next(3) == 0 { -toward } else { toward },
                     y: next(17) as i32 - 8,
                 },
                 late: next(ROLLBACK_TICKS + 1),

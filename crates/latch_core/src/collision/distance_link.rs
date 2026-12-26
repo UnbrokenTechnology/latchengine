@@ -6,7 +6,7 @@ use crate::scheduler::Key;
 /// Component id reserved for [`DistanceLink`], next to `SphereBody`'s.
 pub const DISTANCE_LINK_COMPONENT_ID: u32 = 0x7FFF_0002;
 
-/// Keeps the centres of the spheres `a` and `b` `length` apart, like a
+/// Keeps the centers of the spheres `a` and `b` `length` apart, like a
 /// weightless rod with a ball joint at each end. Linked spheres do not
 /// collide with each other. Needs `ResolverConfig::order_free`.
 ///
@@ -19,7 +19,7 @@ pub const DISTANCE_LINK_COMPONENT_ID: u32 = 0x7FFF_0002;
 pub struct DistanceLink {
     pub a: Key,
     pub b: Key,
-    /// Centre to centre, in engine units.
+    /// Center to center, in engine units.
     pub length: u32,
     /// Always 0; keeps the component free of padding bytes.
     pub reserved: u32,

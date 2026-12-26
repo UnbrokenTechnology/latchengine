@@ -123,7 +123,7 @@ impl Bvh {
         self.round.near(at, radius, |leaf| f(near(at, leaf)));
     }
 
-    /// Copies are chosen by their centre, so the widest body counts too.
+    /// Copies are chosen by their center, so the widest body counts too.
     /// Level boxes are copied by their whole extent and do not.
     fn check_margin(&self, looks: i64) {
         self.margin.check(looks + i64::from(self.widest));

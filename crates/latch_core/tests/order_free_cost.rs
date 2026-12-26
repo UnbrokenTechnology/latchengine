@@ -36,7 +36,7 @@ fn mixed_cost() {
     time(&mut run);
     if std::env::var_os("SETTLE").is_some() {
         // Keep a few independent falling bodies above the pile to exercise
-        // neighbour search even when the entire bed has fallen asleep.
+        // neighbor search even when the entire bed has fallen asleep.
         for b in scene.balls.iter_mut().take(20) {
             b.pos[1] += 100_000_000;
         }

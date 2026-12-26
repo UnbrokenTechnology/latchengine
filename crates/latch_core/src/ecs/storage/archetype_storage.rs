@@ -1104,7 +1104,7 @@ impl ArchetypeStorage {
     /// Remove the rows `gidxs` from the sidecar and every column with one
     /// swap-remove rule (highest row first, global last row moves into the hole).
     ///
-    /// `gidxs` are ascending, each once. Afterwards `moves` holds one
+    /// `gidxs` are ascending, each once. Afterward `moves` holds one
     /// `(from, to)` per surviving entity whose row changed, with its row
     /// before and after the whole batch, in ascending `to` order.
     pub fn free_bulk_swap_remove(

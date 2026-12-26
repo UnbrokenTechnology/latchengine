@@ -6,7 +6,7 @@ The grid, the BVH and the inverted index are built and wired into the scheduler 
 
 | View | Question | Calls |
 |---|---|---|
-| `SpatialGrid` (the default) | what is near, by centre | `for_each_near`, `nearest` |
+| `SpatialGrid` (the default) | what is near, by center | `for_each_near`, `nearest` |
 | `Bvh` | what does this ray hit; what is near, by surface, when sizes differ | `first_hit`, `first_hit_where`, `hits`, `for_each_near` |
 | `InvertedIndex` | who has this value (faction, team) | `get`, `values` |
 
@@ -43,13 +43,13 @@ A game can write its own view with the `QueryView<T>` trait.
 **Limits.**
 - With several servers, the border margin must cover the query radius, or the ray length, plus the largest body ([border-exchange.md](border-exchange.md#the-margin)). In debug builds the grid and the BVH panic if asked to look farther, counting the largest body this server holds. The index is not checked: it lists only what is within the margin. Checking it before the first tick is planned ([#112](https://github.com/UnbrokenTechnology/latchengine/issues/112)). To follow one known entity at any distance, see [globally visible entities](border-exchange.md#planned-globally-visible-entities).
 - A grid search whose radius covers more than about two cells per entity scans everything instead, and allocates.
-- A ray has 2^30 steps between its ends; a hit is the first step inside a shape. An odd diameter counts 5 micrometres short in radius.
+- A ray has 2^30 steps between its ends; a hit is the first step inside a shape. An odd diameter counts 5 micrometers short in radius.
 
 **Not built:** sweep-and-prune, CSR graph, event index, `for_pairs`, swept shapes, incremental updates. Collision and the level index still use their own structures.
 
 ### Cost
 
-Average / median / slowest ms per tick over 60 ticks, after 10 to warm up. Machine: Kevin, Windows x86-64, 24 threads. One body per cubic metre in a layer 4 m high, all moving. "Build" is the whole rebuild; every other row asks one question **per body**, for all bodies, on all threads. The loop over everything runs at 10,000 bodies only.
+Average / median / slowest ms per tick over 60 ticks, after 10 to warm up. Machine: Kevin, Windows x86-64, 24 threads. One body per cubic meter in a layer 4 m high, all moving. "Build" is the whole rebuild; every other row asks one question **per body**, for all bodies, on all threads. The loop over everything runs at 10,000 bodies only.
 
 `cargo run --release -p latch_core --example query_bench`
 
@@ -60,11 +60,11 @@ Alike sizes (radius 0.1 to 0.5 m):
 | grid: build | 0.24 / 0.23 / 0.36 | 0.84 / 0.84 / 0.90 | 3.85 / 3.81 / 4.15 |
 | BVH: build | 0.39 / 0.39 / 0.42 | 1.14 / 1.14 / 1.24 | 8.82 / 8.76 / 9.54 |
 | index: build | 0.20 / 0.20 / 0.24 | 1.19 / 1.18 / 1.26 | 5.02 / 4.99 / 5.50 |
-| grid: centres within 1 m | 0.38 / 0.38 / 0.47 | 2.35 / 2.32 / 2.66 | 31.31 / 30.97 / 35.65 |
+| grid: centers within 1 m | 0.38 / 0.38 / 0.47 | 2.35 / 2.32 / 2.66 | 31.31 / 30.97 / 35.65 |
 | BVH: surfaces within 0.5 m | 0.37 / 0.40 / 0.44 | 3.10 / 3.08 / 3.33 | 43.04 / 42.41 / 54.54 |
 | BVH: first hit of a 50 m ray | 1.61 / 1.59 / 2.37 | 17.35 / 17.25 / 19.09 | 206.35 / 203.27 / 253.87 |
 | index: keys of a faction | 0.05 / 0.05 / 0.11 | 0.07 / 0.07 / 0.09 | 0.27 / 0.27 / 0.35 |
-| loop: centres within 1 m | 5.38 / 4.67 / 6.95 | not run | not run |
+| loop: centers within 1 m | 5.38 / 4.67 / 6.95 | not run | not run |
 | loop: surfaces within 0.5 m | 6.67 / 7.67 / 7.86 | not run | not run |
 | loop: keys of a faction | 1.37 / 1.34 / 1.84 | not run | not run |
 
@@ -75,11 +75,11 @@ Mixed sizes (one body in 1,000 has a radius of 5 to 20 m):
 | grid: build | 0.22 / 0.22 / 0.25 | 0.83 / 0.83 / 0.94 | 4.03 / 4.02 / 4.86 |
 | BVH: build | 0.38 / 0.38 / 0.42 | 1.16 / 1.16 / 1.24 | 8.84 / 8.82 / 9.45 |
 | index: build | 0.21 / 0.21 / 0.23 | 1.17 / 1.17 / 1.23 | 4.99 / 4.96 / 5.48 |
-| grid: centres within 1 m | 0.38 / 0.38 / 0.42 | 2.37 / 2.33 / 2.80 | 32.16 / 31.41 / 38.25 |
+| grid: centers within 1 m | 0.38 / 0.38 / 0.42 | 2.37 / 2.33 / 2.80 | 32.16 / 31.41 / 38.25 |
 | BVH: surfaces within 0.5 m | 0.53 / 0.54 / 0.59 | 4.33 / 4.26 / 4.94 | 61.50 / 61.12 / 72.92 |
 | BVH: first hit of a 50 m ray | 1.65 / 1.54 / 2.19 | 17.13 / 16.85 / 18.86 | 203.95 / 204.79 / 230.70 |
 | index: keys of a faction | 0.05 / 0.05 / 0.08 | 0.07 / 0.07 / 0.14 | 0.24 / 0.24 / 0.45 |
-| loop: centres within 1 m | 6.44 / 6.73 / 7.46 | not run | not run |
+| loop: centers within 1 m | 6.44 / 6.73 / 7.46 | not run | not run |
 | loop: surfaces within 0.5 m | 7.41 / 7.69 / 7.90 | not run | not run |
 | loop: keys of a faction | 1.54 / 1.50 / 1.84 | not run | not run |
 

@@ -60,7 +60,7 @@ pub const DIAMETER: i32 = 2_000;
 pub const GRAVITY: i16 = -50;
 
 /// Walls at `±half_width` in x and z and the floor at y = 0, as limits on
-/// grain centres (one radius inside), no ceiling.
+/// grain centers (one radius inside), no ceiling.
 pub fn box_walls(diameter: i32, half_width: i32) -> BoxWalls {
     let r = diameter / 2;
     BoxWalls { min: [-half_width + r, r, -half_width + r], max: [half_width - r, i32::MAX, half_width - r] }

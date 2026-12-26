@@ -5,7 +5,7 @@ use std::f64::consts::PI;
 pub struct Leg {
     pub hip: V,
     pub knee: V,
-    /// Centre of the sole at ground level.
+    /// Center of the sole at ground level.
     pub foot: V,
     pub planted: bool,
     pub normal: V,

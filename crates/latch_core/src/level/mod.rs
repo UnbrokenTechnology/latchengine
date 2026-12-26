@@ -7,12 +7,12 @@ pub mod motion;
 
 pub use crate::level_system::movement;
 use crate::{
-    units::{UnitError, UNITS_PER_METRE},
+    units::{UnitError, UNITS_PER_METER},
     Position,
 };
 use glam::{DQuat, DVec3};
 
-const SCALE: f64 = UNITS_PER_METRE as f64;
+const SCALE: f64 = UNITS_PER_METER as f64;
 const SPHERE: i16 = 0;
 const CAPSULE: i16 = 1;
 // A rounded foot can take several ticks to move around a tread edge.
@@ -33,7 +33,7 @@ pub enum LevelError {
     Setting,
 }
 
-/// Centre and full dimensions in metres. Orientation is stored once for replay.
+/// Center and full dimensions in meters. Orientation is stored once for replay.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LevelBox {
@@ -51,26 +51,26 @@ crate::define_component!(
 );
 
 impl LevelBox {
-    pub fn metres(
+    pub fn meters(
         [x, y, z]: [f64; 3],
         [width, height, depth]: [f64; 3],
     ) -> Result<Self, LevelError> {
-        let size = Position::metres(width, height, depth)?;
+        let size = Position::meters(width, height, depth)?;
         if size.x <= 0 || size.y <= 0 || size.z <= 0 {
             return Err(LevelError::Dimensions);
         }
         Ok(Self {
-            center: Position::metres(x, y, z)?,
+            center: Position::meters(x, y, z)?,
             size,
             rotation: [0, 0, 0, NORMAL],
         })
     }
-    /// Centre, side lengths and rotation (x, y, z, w) as stored.
+    /// Center, side lengths and rotation (x, y, z, w) as stored.
     pub(crate) fn parts(&self) -> ([i32; 3], [i32; 3], [i32; 4]) {
         let whole = |p: Position| [p.x, p.y, p.z];
         (whole(self.center), whole(self.size), self.rotation)
     }
-    /// The centre, and how far the box reaches from it at most along x, y
+    /// The center, and how far the box reaches from it at most along x, y
     /// and z (more than it does if the box is rotated).
     pub fn extent(&self) -> (Position, [i32; 3]) {
         let half = [self.size.x, self.size.y, self.size.z].map(|side| side / 2 + 1);
@@ -106,7 +106,7 @@ pub struct Ground<Id = u64> {
     pub normal: [i32; 3],
 }
 
-/// Upright collider and its contact state. Pair with Position (the centre)
+/// Upright collider and its contact state. Pair with Position (the center)
 /// and Velocity. All fields are integer component data, including sleep.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,9 +143,9 @@ crate::define_component!(
 );
 
 impl Body {
-    /// Radius in metres. Positive Y is up. Gravity defaults to −9.81 m/s².
+    /// Radius in meters. Positive Y is up. Gravity defaults to −9.81 m/s².
     pub fn sphere(radius: f64) -> Result<Self, LevelError> {
-        let radius = Position::metres(radius, 0., 0.)?.x;
+        let radius = Position::meters(radius, 0., 0.)?.x;
         if radius <= 0 {
             return Err(LevelError::Dimensions);
         }
@@ -166,10 +166,10 @@ impl Body {
         .with_gravity(-9.81)?
         .with_slope_limit(45.)
     }
-    /// Radius and total height in metres, including the rounded ends.
+    /// Radius and total height in meters, including the rounded ends.
     pub fn capsule(radius: f64, height: f64) -> Result<Self, LevelError> {
         let mut b = Self::sphere(radius)?;
-        let half_height = Position::metres(height, 0., 0.)?.x / 2;
+        let half_height = Position::meters(height, 0., 0.)?.x / 2;
         if half_height < b.radius {
             return Err(LevelError::Dimensions);
         }
@@ -177,7 +177,7 @@ impl Body {
         b.kind = CAPSULE;
         b.with_step_height(0.3)
     }
-    /// Signed acceleration along Y in metres per second squared. Zero disables it.
+    /// Signed acceleration along Y in meters per second squared. Zero disables it.
     pub fn with_gravity(mut self, acceleration: f64) -> Result<Self, LevelError> {
         let tick = crate::time::TICK_DURATION.as_secs_f64();
         let units = acceleration * SCALE * (tick * tick);
@@ -188,12 +188,12 @@ impl Body {
         self.rest = 0;
         Ok(self)
     }
-    /// Maximum assisted step in metres for a capsule. Zero disables assistance.
-    pub fn with_step_height(mut self, metres: f64) -> Result<Self, LevelError> {
-        if metres < 0. {
+    /// Maximum assisted step in meters for a capsule. Zero disables assistance.
+    pub fn with_step_height(mut self, meters: f64) -> Result<Self, LevelError> {
+        if meters < 0. {
             return Err(LevelError::Setting);
         }
-        self.step = Position::metres(0., metres, 0.)?.y;
+        self.step = Position::meters(0., meters, 0.)?.y;
         Ok(self)
     }
     /// Steepest ground in degrees from horizontal. Defaults to 45 degrees.
@@ -209,7 +209,7 @@ impl Body {
     pub fn is_supported(self) -> bool {
         self.kind == ON_STEP_EDGE || (self.kind != UNSUPPORTED && self.normal != [0; 3])
     }
-    /// The load-bearing surface, including the paving behind a kerb.
+    /// The load-bearing surface, including the paving behind a curb.
     pub fn tread(self) -> Option<u64> {
         self.is_supported().then_some(self.tread)
     }
@@ -228,7 +228,7 @@ impl Body {
             normal: self.obstacle_normal,
         })
     }
-    /// Authored radius and half height in metres, including rounded ends.
+    /// Authored radius and half height in meters, including rounded ends.
     pub fn dimensions(self) -> (f64, f64) {
         (
             self.radius as f64 / SCALE,

@@ -41,7 +41,7 @@ sim.tick(&inputs)?;
 2. A component looked up on other entities must not be written earlier in the tick. Border copies only have the state at the start of the tick, so such a read would differ between one server and several. Put the reader first (it reads last tick's value) or read only your own rows. A query counts as a lookup of everything its view is built from.
 3. Undeclared access fails the tick (`AccessError`), not silently.
 4. Spawns and despawns are applied at the end of the tick, sorted by key.
-5. Not checkable, so by contract: `each` code depends only on its chunk (it is `Fn`; no statics, atomics or interior mutability), uses no float maths that differ between platforms ([same-bits.md](same-bits.md)), and components have no padding bytes (the hash and snapshots see every byte). `run_world` code reads the current buffer of its declared components, writes the next buffer of its declared writes, never swaps buffers, spawns or despawns, and keeps only scratch state.
+5. Not checkable, so by contract: `each` code depends only on its chunk (it is `Fn`; no statics, atomics or interior mutability), uses no float math that differs between platforms ([same-bits.md](same-bits.md)), and components have no padding bytes (the hash and snapshots see every byte). `run_world` code reads the current buffer of its declared components, writes the next buffer of its declared writes, never swaps buffers, spawns or despawns, and keeps only scratch state.
 
 ## When a component changes
 
@@ -66,7 +66,7 @@ A system can write only entities its simulation owns: write views cover owned ro
 
 ## Collision order
 
-The default solver puts every grain with the selected position and velocity components in one grid. Adding a colour or team leaves contacts, sleep and waking unchanged. The solver checks identities each tick and reuses the mapping from solver rows to storage rows until the identities or layouts change.
+The default solver puts every grain with the selected position and velocity components in one grid. Adding a color or team leaves contacts, sleep and waking unchanged. The solver checks identities each tick and reuses the mapping from solver rows to storage rows until the identities or layouts change.
 
 Within a region, ties go by the rank of each grain's `Key` among the world's grains. Switching to this order can change trajectories in existing saves. With the same keys and solver version, shuffling rows and restoring a snapshot give the same result (see `tests/schedule_collision.rs`). A bare `World` can omit keys or repeat them. Entity IDs then decide ties, so spawn order can still matter.
 
@@ -75,5 +75,5 @@ Different servers can have different sets of grains and region boundaries. Use [
 ## Not done yet
 
 - Spawns from outside the tick are logged and replayed by `Game::spawn` ([rollback.md](rollback.md)). A bare `Simulation::spawn` is not an input: who calls it must log it with the inputs to replay it.
-- Lookups go through a hash map per call (about 50-100 ns); fine for relations, not for spatial queries over many neighbours. Use a query view for those.
+- Lookups go through a hash map per call (about 50-100 ns); fine for relations, not for spatial queries over many neighbors. Use a query view for those.
 - `World::register_system` and `SystemDescriptor` are the older, unchecked registry and are not used by the scheduler.

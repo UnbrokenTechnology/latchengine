@@ -8,10 +8,10 @@ use latch_core::{
 const PLAYER: Key = Key(20);
 const TICK_SECS: f64 = latch_core::time::TICK_DURATION.as_secs_f64();
 fn block(p: [f64; 3], size: [f64; 3]) -> LevelBox {
-    LevelBox::metres(p, size).unwrap()
+    LevelBox::meters(p, size).unwrap()
 }
 fn at([x, y, z]: [f64; 3]) -> Position {
-    Position::metres(x, y, z).unwrap()
+    Position::meters(x, y, z).unwrap()
 }
 fn capsule() -> Body {
     Body::capsule(0.3, 1.8).unwrap()
@@ -23,7 +23,7 @@ fn pos(game: &Game) -> Position {
     game.get(PLAYER).unwrap()
 }
 fn go(game: &mut Game, x: f64, y: f64, z: f64) {
-    game.input(PLAYER, Velocity::metres_per_second(x, y, z).unwrap());
+    game.input(PLAYER, Velocity::meters_per_second(x, y, z).unwrap());
 }
 /// What the player stands on, as a unit vector.
 fn normal(g: &Game) -> [f64; 3] {
@@ -59,7 +59,7 @@ fn gravity_and_ranges() {
     assert!(capsule().with_gravity(f64::NAN).is_err());
     assert!(capsule().with_slope_limit(90.).is_err());
     assert!(capsule().with_step_height(-0.1).is_err());
-    assert!(LevelBox::metres([0.; 3], [1., 1., 0.]).is_err());
+    assert!(LevelBox::meters([0.; 3], [1., 1., 0.]).is_err());
     assert!(floor(0., 0.).rotated([0., f64::INFINITY, 0.]).is_err());
 }
 
@@ -265,8 +265,8 @@ fn removing_support_wakes_sleepers_and_restore_rebuilds_the_index() {
 
 #[derive(Clone, Copy)]
 #[repr(transparent)]
-struct Colour(u32);
-latch_core::define_component!(Colour, "solid_level_test.Colour");
+struct Color(u32);
+latch_core::define_component!(Color, "solid_level_test.Color");
 
 fn server() -> Simulation {
     Simulation::new(Schedule::build(vec![level::movement()]).unwrap(), 7)
@@ -292,13 +292,13 @@ fn populate(sim: &mut Simulation, side: Option<u64>, reversed: bool, paint: bool
                     1. + i as f64 * 0.01,
                     (i % 30) as f64 * 0.1 - 1.5,
                 ]))
-                .with(Velocity::metres_per_second(1., 0., 0.).unwrap())
+                .with(Velocity::meters_per_second(1., 0., 0.).unwrap())
                 .with(shape)
         };
         sim.spawn(
             Key(i),
             if paint && i % 3 == 1 {
-                entity.with(Colour(i as u32))
+                entity.with(Color(i as u32))
             } else {
                 entity
             },
@@ -331,7 +331,7 @@ fn replay(workers: usize, reversed: bool) -> Vec<u64> {
                 }
                 let mut cmd = TickInputs::new();
                 if tick == 120 {
-                    cmd.set(Key(4), Velocity::metres_per_second(0., 3., 0.).unwrap());
+                    cmd.set(Key(4), Velocity::meters_per_second(0., 3., 0.).unwrap());
                 }
                 for s in [&mut all, &mut left, &mut right, &mut plain] {
                     s.tick(&cmd).unwrap();
@@ -353,7 +353,7 @@ fn replay(workers: usize, reversed: bool) -> Vec<u64> {
             for (tick, &hash) in hashes.iter().enumerate() {
                 let mut cmd = TickInputs::new();
                 if tick == 120 {
-                    cmd.set(Key(4), Velocity::metres_per_second(0., 3., 0.).unwrap());
+                    cmd.set(Key(4), Velocity::meters_per_second(0., 3., 0.).unwrap());
                 }
                 all.tick(&cmd).unwrap();
                 assert_eq!(all.state_hash(), hash);
@@ -450,7 +450,7 @@ fn both_shapes_hit_a_thin_oblique_box_from_either_side() {
 }
 
 #[test]
-fn a_colour_change_and_a_partial_sleeper_do_not_hide_a_removed_floor() {
+fn a_color_change_and_a_partial_sleeper_do_not_hide_a_removed_floor() {
     let mut s = server();
     let floor_key = Key(40);
     s.spawn(floor_key, EntityBuilder::new().with(floor(0., 0.)))
@@ -477,7 +477,7 @@ fn a_colour_change_and_a_partial_sleeper_do_not_hide_a_removed_floor() {
                 .with(record.get::<Position>().unwrap())
                 .with(record.get::<Body>().unwrap())
                 .with(Velocity::new(10, 0, 0))
-                .with(Colour(4)),
+                .with(Color(4)),
         )
         .unwrap();
     }

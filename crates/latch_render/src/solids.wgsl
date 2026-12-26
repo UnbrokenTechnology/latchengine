@@ -1,6 +1,6 @@
 struct World {
     view:mat4x4f,light:mat4x4f,eye:vec4f,sun:vec4f,sky:vec4f,ground:vec4f,
-    // sRGB target, metres per shadow texel, ambient strength, reserved
+    // sRGB target, meters per shadow texel, ambient strength, reserved
     settings:vec4f,
 }
 @group(0) @binding(0) var<uniform> world:World;
@@ -9,30 +9,30 @@ struct World {
 
 struct Input {
     @location(0) point:vec3f, @location(1) normal:vec3f,
-    @location(2) centre:vec3f, @location(3) rotation:vec4f,
-    @location(4) size:vec3f, @location(5) colour:vec4f,
+    @location(2) center:vec3f, @location(3) rotation:vec4f,
+    @location(4) size:vec3f, @location(5) color:vec4f,
 }
 struct Output {
     @builtin(position) clip:vec4f, @location(0) point:vec3f,
-    @location(1) normal:vec3f, @location(2) colour:vec3f,
+    @location(1) normal:vec3f, @location(2) color:vec3f,
 }
 fn rotate(q:vec4f,v:vec3f)->vec3f {
     return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);
 }
 fn point(i:Input)->vec3f {
     var p=i.point*i.size;
-    if i.colour.w>0.5 {
+    if i.color.w>0.5 {
         p.y=0.5*(i.normal.y*i.size.x+sign(i.point.y)*(i.size.y-i.size.x));
     }
-    return rotate(i.rotation,p)+i.centre;
+    return rotate(i.rotation,p)+i.center;
 }
 @vertex fn shadow(i:Input)->@builtin(position) vec4f{
     return world.light*vec4f(point(i),1.);
 }
 @vertex fn vertex(i:Input)->Output {
     let p=point(i);
-    let n=rotate(i.rotation,select(normalize(i.normal/i.size),i.normal,i.colour.w>0.5));
-    let c=i.colour.rgb;
+    let n=rotate(i.rotation,select(normalize(i.normal/i.size),i.normal,i.color.w>0.5));
+    let c=i.color.rgb;
     let linear=select(c/12.92,pow((c+0.055)/1.055,vec3f(2.4)),c>vec3f(0.04045));
     return Output(world.view*vec4f(p,1.),p,n,linear);
 }
@@ -64,7 +64,7 @@ fn horizon()->vec3f {return mix(world.sky.rgb,vec3f(1.,0.94,0.85),0.67);}
     let sun=world.sun.w*vec3f(1.,0.91,0.79)*diffuse*lit;
     let v=world.eye.xyz-i.point;
     let rim=pow(1.-clamp(dot(normalize(v),n),0.,1.),4.);
-    let c=i.colour*(ambient*world.settings.z+sun)+rim*vec3f(0.045,0.055,0.065);
+    let c=i.color*(ambient*world.settings.z+sun)+rim*vec3f(0.045,0.055,0.065);
     let d=max(length(v)-9.,0.)*world.sky.w;
     return encode(mix(c,horizon(),1.-exp(-d*d)));
 }

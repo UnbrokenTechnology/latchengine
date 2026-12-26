@@ -16,8 +16,8 @@ pub enum Joint {
     Foot(Side),
 }
 
-/// Shape offsets in metres. Upper body offsets start at the pelvis, limb
-/// offsets at segment centres (+Y toward the hip), foot offsets at the sole.
+/// Shape offsets in meters. Upper body offsets start at the pelvis, limb
+/// offsets at segment centers (+Y toward the hip), foot offsets at the sole.
 /// Local +Z faces forward. Multiple parts can share a joint.
 #[derive(Default)]
 pub struct Figure {
@@ -26,8 +26,8 @@ pub struct Figure {
     spacing: Option<f64>,
 }
 impl Figure {
-    pub fn hip_spacing(&mut self, metres: f64) {
-        self.spacing = Some(metres);
+    pub fn hip_spacing(&mut self, meters: f64) {
+        self.spacing = Some(meters);
     }
     pub(super) fn fit(&self, length: f64) -> Result<crate::walking::Fit, InvalidSize> {
         let mut fit = crate::walking::Fit::new(length);
@@ -85,7 +85,7 @@ impl Figure {
         }
         Err(InvalidSize)
     }
-    pub(super) fn mannequin(length: f64, colour: u32) -> Self {
+    pub(super) fn mannequin(length: f64, color: u32) -> Self {
         let mut figure = Self::default();
         figure.leg_length(length);
         let scale = length as f32;
@@ -93,7 +93,7 @@ impl Figure {
         figure.part(
             Joint::Torso,
             (0., 0.265 * length, 0.),
-            Shape::capsule(0.206 * scale, 0.69 * scale, colour),
+            Shape::capsule(0.206 * scale, 0.69 * scale, color),
         );
         figure.part(
             Joint::Head,
@@ -114,7 +114,7 @@ impl Figure {
             figure.part(
                 Joint::Shin(side),
                 (0., 0., 0.),
-                Shape::capsule(0.065 * scale, 0.63 * scale, colour),
+                Shape::capsule(0.065 * scale, 0.63 * scale, color),
             );
             figure.part(
                 Joint::Foot(side),

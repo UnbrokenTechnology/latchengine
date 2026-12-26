@@ -28,8 +28,8 @@ fn territory() -> Territory {
 /// Walkers on a floor that lies across the border, with a step up on the
 /// far side. All walk east, then half of them back.
 fn furnish(game: &mut Game, here: impl Fn(u64) -> bool) {
-    let floor = LevelBox::metres([1., -0.25, 0.], [30., 0.5, 30.]).unwrap();
-    let step = LevelBox::metres([1.5, 0.1, 0.], [1., 0.2, 30.]).unwrap();
+    let floor = LevelBox::meters([1., -0.25, 0.], [30., 0.5, 30.]).unwrap();
+    let step = LevelBox::meters([1.5, 0.1, 0.], [1., 0.2, 30.]).unwrap();
     let settings = CharacterSettings::default();
     for (n, shape) in [(100, floor), (101, step)] {
         if here(n) {
@@ -39,8 +39,8 @@ fn furnish(game: &mut Game, here: impl Fn(u64) -> bool) {
     for n in 0..WALKERS {
         if here(n) {
             let x = -0.4 * n as f64 - 0.3;
-            let centre = Position::metres(x, settings.height / 2., 2. * n as f64).unwrap();
-            game.spawn(Key(n), settings.at(centre).unwrap()).unwrap();
+            let center = Position::meters(x, settings.height / 2., 2. * n as f64).unwrap();
+            game.spawn(Key(n), settings.at(center).unwrap()).unwrap();
         }
     }
 }
@@ -121,7 +121,7 @@ fn two_running_servers_give_the_game_of_one() {
         let game = &end.authority.game;
         assert_eq!(view.tick(), Some(TICKS));
         assert_eq!(view.state().state_hash(), game.simulation().state_hash());
-        assert!(!end.neighbour_gone);
+        assert!(!end.neighbor_gone);
     }
 }
 
@@ -142,7 +142,7 @@ fn when_one_server_stops_the_other_ends_by_itself() {
             std::thread::sleep(Duration::from_millis(2));
         }
         let left = other.stop().unwrap();
-        assert!(!stopped.neighbour_gone && left.neighbour_gone);
+        assert!(!stopped.neighbor_gone && left.neighbor_gone);
         // Both at the same whole tick, nothing lost on the way.
         let (one, two) = (&stopped.authority.game, &left.authority.game);
         assert_eq!(one.next_tick(), two.next_tick());
@@ -196,7 +196,7 @@ fn follow(
     goals: &[(i32, u64)],
 ) -> (BTreeMap<u64, u64>, u64) {
     let mut game = Game::from_simulation(Simulation::new(following(), 1));
-    let at = |x| EntityBuilder::new().with(Position::metres(x, 0., 0.).unwrap());
+    let at = |x| EntityBuilder::new().with(Position::meters(x, 0., 0.).unwrap());
     if me != Some(1) {
         game.spawn(LEADER, at(-1.).with(Goal::default())).unwrap();
     }

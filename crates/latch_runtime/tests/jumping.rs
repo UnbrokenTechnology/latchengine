@@ -112,9 +112,9 @@ fn death_in_flight_discards_jump_and_brain() -> Result<()> {
         0,
     ));
     let k = Key(1);
-    let centre = Position::metres(0., 0.9, 0.)?;
-    game.spawn_box(Key(0), LevelBox::metres([0., -0.1, 0.], [8., 0.2, 8.])?)?;
-    game.spawn_character(k, centre)?;
+    let center = Position::meters(0., 0.9, 0.)?;
+    game.spawn_box(Key(0), LevelBox::meters([0., -0.1, 0.], [8., 0.2, 8.])?)?;
+    game.spawn_character(k, center)?;
     let mut sources = Sources::default();
     sources.possess(
         k,
@@ -129,16 +129,16 @@ fn death_in_flight_discards_jump_and_brain() -> Result<()> {
     for _ in 0..6 {
         sources.step(&mut game)?;
     }
-    assert!(game.get::<Position>(k).unwrap().y > centre.y);
+    assert!(game.get::<Position>(k).unwrap().y > center.y);
     assert!(game.get::<JumpState>(k).unwrap().buffer_left > 0);
     sources.step(&mut game)?;
     assert!(!game.simulation().contains(k));
-    game.spawn_character(k, centre)?;
+    game.spawn_character(k, center)?;
     for _ in 0..4 {
         sources.step(&mut game)?;
     }
     assert_eq!(sources.slot_count(), 0);
-    assert_eq!(game.get::<Position>(k), Some(centre));
+    assert_eq!(game.get::<Position>(k), Some(center));
     assert_eq!(game.get::<JumpState>(k).unwrap().buffer_left, 0);
     Ok(())
 }

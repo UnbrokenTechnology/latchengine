@@ -53,7 +53,7 @@ pub(crate) struct Side {
 pub(crate) struct PairState {
     pub me: Side,
     pub other: Side,
-    /// Centre distance at which the two touch.
+    /// Center distance at which the two touch.
     pub reach: f32,
     /// This body's (shifted) start minus the other's.
     pub start: [f32; 3],
@@ -183,7 +183,7 @@ impl PairState {
     ///
     /// Every body makes up its own share of what is missing, whatever else
     /// pushes the other one. (When both waited for the one with the most
-    /// neighbours, a small sphere could not get out from under a big one.)
+    /// neighbors, a small sphere could not get out from under a big one.)
     #[inline]
     pub fn places(&self, model: &ContactModel, last: bool) -> PlaceWishes {
         let mut out = PlaceWishes::default();

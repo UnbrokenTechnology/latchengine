@@ -12,7 +12,7 @@ fn dot() -> Shape {
 fn interpolate_motion_but_snap_warps_and_clamp_the_camera() {
     let mut game = Game::new();
     let key = Key(1);
-    game.spawn_mover(key, Velocity::metres_per_second(2.5, 0., 0.).unwrap())
+    game.spawn_mover(key, Velocity::meters_per_second(2.5, 0., 0.).unwrap())
         .unwrap();
     let mut scene = Scene::new(12., 4.5, 12.).unwrap();
     scene.attach(key, Position::default(), dot()).unwrap();
@@ -24,13 +24,13 @@ fn interpolate_motion_but_snap_warps_and_clamp_the_camera() {
     scene.attach(key, Position::default(), dot()).unwrap();
     scene.capture(game.simulation());
     assert_eq!(scene.items[0].motion.at(0.5).x, 0.02);
-    assert!((scene.centre.at(0.5).x - 0.004).abs() < 1e-10);
+    assert!((scene.center.at(0.5).x - 0.004).abs() < 1e-10);
     for x in [5., -5.] {
         scene.mark_teleport(key);
-        game.input(key, Position::metres(x, 0., 0.).unwrap());
+        game.input(key, Position::meters(x, 0., 0.).unwrap());
         game.step().unwrap();
         scene.capture(game.simulation());
-        assert_eq!(scene.centre.at(0.).x, x.signum() * 2.);
+        assert_eq!(scene.center.at(0.).x, x.signum() * 2.);
         assert_eq!(scene.items[0].motion.at(0.).x, x + 0.04);
     }
 }
@@ -67,7 +67,7 @@ fn position_only_steps_short_teleport_and_same_tick_restore() {
     for (i, x) in [1., 2., 3., 11.].into_iter().enumerate() {
         game.inputs_at(i as u64)
             .unwrap()
-            .set(key, Position::metres(x, 0., 0.).unwrap());
+            .set(key, Position::meters(x, 0., 0.).unwrap());
     }
     game.advance_with(std::time::Duration::from_millis(64), |_, state| {
         scene.capture(state)
@@ -80,7 +80,7 @@ fn position_only_steps_short_teleport_and_same_tick_restore() {
     scene.capture(game.simulation());
     assert_eq!(scene.items[0].motion.at(0.).x, 11.);
     assert_eq!(hash, game.simulation().state_hash());
-    game.input(key, Position::metres(11.03, 0., 0.).unwrap());
+    game.input(key, Position::meters(11.03, 0., 0.).unwrap());
     scene.mark_teleport(key);
     game.step().unwrap();
     scene.capture(game.simulation());
@@ -116,12 +116,12 @@ fn cull_only_fully_hidden_shapes() {
     scene.orthographic(Axis::Z);
     for x in [-4.25, 4.2, 4.25001] {
         scene
-            .place(Position::metres(x, 0., 0.).unwrap(), dot())
+            .place(Position::meters(x, 0., 0.).unwrap(), dot())
             .unwrap();
     }
     scene
         .place(
-            Position::metres(0., -2.3, 0.).unwrap(),
+            Position::meters(0., -2.3, 0.).unwrap(),
             Shape::cuboid((1., 0.2, 1.), 0),
         )
         .unwrap();
@@ -130,8 +130,8 @@ fn cull_only_fully_hidden_shapes() {
     let mut bins = Default::default();
     scene.extract(0., &frustum, &frustum, &mut bins);
     assert_eq!(bins[0].len() + bins[1].len(), 3);
-    assert_eq!(bins[1][0].colour, [16, 32, 48, 0]);
-    assert_eq!(bins[0][0].colour, [0; 4]);
+    assert_eq!(bins[1][0].color, [16, 32, 48, 0]);
+    assert_eq!(bins[0][0].color, [0; 4]);
 }
 
 #[test]
@@ -166,11 +166,11 @@ fn supported_height_is_shared_replaceable_and_never_changes_physics() {
         let width = if i == 0 { 2. } else { 0.2 };
         game.spawn_box(
             Key(10 + i),
-            LevelBox::metres([x, 0.3 * i as f64 - 0.1, 0.], [width, 0.2, 4.]).unwrap(),
+            LevelBox::meters([x, 0.3 * i as f64 - 0.1, 0.], [width, 0.2, 4.]).unwrap(),
         )
         .unwrap();
     }
-    let start = Position::metres(-0.9, 0.9, 0.).unwrap();
+    let start = Position::meters(-0.9, 0.9, 0.).unwrap();
     let settings = CharacterSettings {
         speed: 6.,
         return_below: Some(-3.),
@@ -215,12 +215,12 @@ fn supported_height_is_shared_replaceable_and_never_changes_physics() {
     game.restore(&saved).unwrap();
     view.capture(game.simulation());
     assert_eq!(view.items[0].motion.at(0.), xyz(start));
-    assert_eq!(view.centre.at(0.), xyz(start));
+    assert_eq!(view.center.at(0.), xyz(start));
     view.mark_teleport(key);
-    let high = Position::metres(1.9, 3.9, 0.).unwrap();
+    let high = Position::meters(1.9, 3.9, 0.).unwrap();
     game.input(key, high);
     game.step().unwrap();
     view.capture(game.simulation());
     assert_eq!(view.items[0].motion.at(0.), xyz(high));
-    assert_eq!(view.centre.at(0.), xyz(high));
+    assert_eq!(view.center.at(0.), xyz(high));
 }

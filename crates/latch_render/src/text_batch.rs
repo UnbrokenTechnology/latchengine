@@ -237,8 +237,8 @@ fn resized_labels_stay_in_bounds() {
             TopRight,
             BottomLeft,
             BottomRight,
-            Centre,
-            BottomCentre,
+            Center,
+            BottomCenter,
         ] {
             let [x, y, dx, dy] = text::rect(anchor, [max_width, panel_height], size, margin, 0, 1);
             assert!(x >= -1. && x + dx <= 1.001 && y <= 1. && y + dy >= -1.001);
@@ -254,10 +254,10 @@ fn four_scores_stack_inside_the_safe_area() {
         for anchor in [
             TopLeft,
             TopRight,
-            Centre,
+            Center,
             BottomLeft,
             BottomRight,
-            BottomCentre,
+            BottomCenter,
         ] {
             let mut previous: Option<f32> = None;
             for row in 0..4 {

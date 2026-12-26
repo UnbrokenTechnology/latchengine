@@ -8,7 +8,7 @@ use latch_core::{
 };
 
 fn slab(left: f64, right: f64, bottom: f64, top: f64) -> LevelBox {
-    LevelBox::metres(
+    LevelBox::meters(
         [(left + right) / 2., (bottom + top) / 2., 0.],
         [right - left, top - bottom, 40.],
     )
@@ -51,8 +51,8 @@ fn walk(
     } else {
         (-0.65, length + 0.65)
     };
-    let mut p = Position::metres(start, 0.9 + if down { rise } else { 0. }, 0.).unwrap();
-    let mut v = Velocity::metres_per_second(
+    let mut p = Position::meters(start, 0.9 + if down { rise } else { 0. }, 0.).unwrap();
+    let mut v = Velocity::meters_per_second(
         direction * speed * angle.to_radians().cos(),
         0.,
         speed * angle.to_radians().sin(),
@@ -184,20 +184,20 @@ fn ten_steps_keep_the_requested_horizontal_motion() {
 #[test]
 fn separate_parts() {
     let mut failures = 0;
-    for style in ["kerb", "split", "riser"] {
+    for style in ["curb", "split", "riser"] {
         for angle in [0_f64, 30.] {
             let mut boxes = vec![slab(-4., 0., -0.1, 0.)];
             match style {
-                "kerb" => boxes.extend([slab(0., 0.02, 0., 0.2), slab(0.02, 4., 0., 0.19)]),
+                "curb" => boxes.extend([slab(0., 0.02, 0., 0.2), slab(0.02, 4., 0., 0.19)]),
                 "split" => {
                     let seam = 0.45 * angle.to_radians().tan();
                     for z in [seam - 5., seam + 5.] {
-                        boxes.push(LevelBox::metres([2., 0.1, z], [4., 0.2, 10.]).unwrap());
+                        boxes.push(LevelBox::meters([2., 0.1, z], [4., 0.2, 10.]).unwrap());
                     }
                 }
                 _ => boxes.extend([slab(0., 0.01, 0., 0.2), slab(0.01, 4., 0.18, 0.2)]),
             }
-            let h = if style == "kerb" { 0.19 } else { 0.2 };
+            let h = if style == "curb" { 0.19 } else { 0.2 };
             let w = walk(&level(boxes), h, 0.5, 0.3, 3., angle, false);
             println!("parts {style} {angle} {w:?}");
             failures +=
@@ -210,12 +210,12 @@ fn separate_parts() {
 fn assert_blocked(obstacles: Vec<LevelBox>, radius: f64, limit: f64, speed: f64) {
     let index = level(obstacles);
     let scene = Scene::new(&index);
-    let mut p = Position::metres(-0.7, 0.9, 0.).unwrap();
+    let mut p = Position::meters(-0.7, 0.9, 0.).unwrap();
     let mut body = Body::capsule(radius, 1.8)
         .unwrap()
         .with_step_height(limit)
         .unwrap();
-    let mut desired = Velocity::metres_per_second(speed, 0., 0.).unwrap();
+    let mut desired = Velocity::meters_per_second(speed, 0., 0.).unwrap();
     for tick in 0..160 {
         let m = scene.advance(p, desired, body);
         p = m.position;
@@ -256,7 +256,7 @@ fn high_risers_walls_and_low_ceilings_block_repeated_attempts() {
 fn repeated_small_moves_cannot_walk_up_a_steep_ramp() {
     for angle in [46_f64, 60., 80.] {
         let a = angle.to_radians();
-        let ramp = LevelBox::metres(
+        let ramp = LevelBox::meters(
             [
                 2. * a.cos() + 0.05 * a.sin(),
                 2. * a.sin() - 0.05 * a.cos(),
@@ -277,7 +277,7 @@ fn repeated_small_moves_cannot_walk_up_a_steep_ramp() {
 fn a_cliff_does_not_pull_the_capsule_down_like_a_lower_tread() {
     let index = level(vec![slab(-2., 0., -0.1, 0.)]);
     let scene = Scene::new(&index);
-    let p = Position::metres(0.20, 0.6 + (0.3_f64.powi(2) - 0.2_f64.powi(2)).sqrt(), 0.).unwrap();
+    let p = Position::meters(0.20, 0.6 + (0.3_f64.powi(2) - 0.2_f64.powi(2)).sqrt(), 0.).unwrap();
     let v = Velocity::new(5000, 0, 0);
     let body = Body::capsule(0.3, 1.8).unwrap();
     let edge = scene.advance(p, v, body);

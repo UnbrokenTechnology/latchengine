@@ -1,12 +1,12 @@
 //! Convert successful plants into a bounded set of local responses.
 use crate::{Cue, Cues, Event, Key, Landed, Position, Scene, Tone};
-use latch_core::{scheduler::Simulation, units::UNITS_PER_METRE};
+use latch_core::{scheduler::Simulation, units::UNITS_PER_METER};
 use latch_render::walking::Event as Beat;
 
-const EARSHOT_METRES: f64 = 8.;
+const EARSHOT_METERS: f64 = 8.;
 const OTHER_STEP_INTERVAL: u64 = 5;
 
-/// A sole reached support in the drawn pose. Coordinates are world metres.
+/// A sole reached support in the drawn pose. Coordinates are world meters.
 #[derive(Clone, Copy, Debug)]
 pub struct Footfall {
     pub actor: Key,
@@ -45,7 +45,7 @@ impl Cues {
             .and_then(|key| state.get::<Position>(key))
             .unwrap_or_default();
         let listener = [listener.x, listener.y, listener.z]
-            .map(|axis| f64::from(axis) / f64::from(UNITS_PER_METRE));
+            .map(|axis| f64::from(axis) / f64::from(UNITS_PER_METER));
         let mut own = None;
         let mut nearest: Option<(f64, Footfall)> = None;
         for (actor, beat) in scene.footfalls() {
@@ -62,7 +62,7 @@ impl Cues {
                 own = Some(step);
             } else if tick >= self.steps.next_other {
                 let distance = point.distance_squared(listener.into());
-                if distance <= EARSHOT_METRES * EARSHOT_METRES
+                if distance <= EARSHOT_METERS * EARSHOT_METERS
                     && nearest.is_none_or(|(best, other)| (distance, actor) < (best, other.actor))
                 {
                     nearest = Some((distance, step));

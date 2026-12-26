@@ -9,7 +9,7 @@ use crate::{
         LevelBox,
     },
     scheduler::{AccessError, Chunk, Simulation, System, SystemError},
-    units::UNITS_PER_METRE,
+    units::UNITS_PER_METER,
     Key, Position,
 };
 use glam::DVec3;
@@ -25,7 +25,7 @@ pub struct Landed {
     pub impact: i32,
 }
 impl Landed {
-    pub fn metres_per_second(self) -> f32 {
+    pub fn meters_per_second(self) -> f32 {
         self.impact as f32 / crate::units::UNITS_PER_MPS as f32
     }
 }
@@ -127,7 +127,7 @@ impl Simulation {
     }
 }
 
-const REACH: i32 = UNITS_PER_METRE * 9 / 10; // 0.9 metres between centres
+const REACH: i32 = UNITS_PER_METER * 9 / 10; // 0.9 meters between centers
 
 struct Collector {
     key: Key,
@@ -198,14 +198,14 @@ pub fn pickups() -> System {
             if collectors.is_empty() {
                 return Ok(());
             }
-            let diameter = 2. * f64::from(REACH) / f64::from(UNITS_PER_METRE);
+            let diameter = 2. * f64::from(REACH) / f64::from(UNITS_PER_METER);
             index.rebuild(collectors.iter().enumerate().map(|(slot, actor)| {
                 let position = actor.position;
-                let centre = [position.x, position.y, position.z]
-                    .map(|axis| f64::from(axis) / f64::from(UNITS_PER_METRE));
+                let center = [position.x, position.y, position.z]
+                    .map(|axis| f64::from(axis) / f64::from(UNITS_PER_METER));
                 Solid::new(
                     slot as u64,
-                    LevelBox::metres(centre, [diameter; 3])
+                    LevelBox::meters(center, [diameter; 3])
                         .expect("integer position and positive reach"),
                 )
             }));

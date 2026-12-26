@@ -6,9 +6,9 @@ use crate::Fraction;
 /// Motion and contact model for equal spheres. All lengths are in engine units.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SphereParams {
-    /// Centre distance below which two spheres overlap (the diameter).
+    /// Center distance below which two spheres overlap (the diameter).
     pub diameter: i32,
-    /// Limits on grain centres (one radius inside the physical walls).
+    /// Limits on grain centers (one radius inside the physical walls).
     pub walls: BoxWalls,
     /// Added to every awake grain's velocity each tick, in units per tick².
     pub gravity: [i16; 3],

@@ -1,4 +1,4 @@
-//! Client-side walking in metres. Feed one accepted sample per simulation
+//! Client-side walking in meters. Feed one accepted sample per simulation
 //! tick, then interpolate as often as needed. No simulation writes.
 mod legs;
 mod terrain;
@@ -42,7 +42,7 @@ impl Spring {
     }
 }
 
-/// Heights here refer to the bottom of the character. Add an eye or centre
+/// Heights here refer to the bottom of the character. Add an eye or center
 /// offset after interpolation. The eye never inherits gait or pelvis motion.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Frame {
@@ -164,7 +164,7 @@ impl Walker {
             self.spring.offset -= change;
             self.body_spring.offset -= change;
         } else if !airborne && line.is_none() && delta.y.abs() > 0.00002 {
-            // A tilted single plane is continuous. A kerb changes the
+            // A tilted single plane is continuous. A curb changes the
             // supporting plane even if a round foot spends ticks on its lip.
             let slope = |p| {
                 terrain

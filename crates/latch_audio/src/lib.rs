@@ -60,7 +60,7 @@ pub struct Play {
     pub gains: [f32; 2],
 }
 impl Play {
-    /// Source displacement in metres and unit right vector of the listener.
+    /// Source displacement in meters and unit right vector of the listener.
     pub fn spatial(
         tone: Tone,
         group: Group,

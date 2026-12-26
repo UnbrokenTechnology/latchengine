@@ -17,7 +17,7 @@ fn nothing_tunnels_at_any_speed_the_velocity_type_allows() {
 
 #[test]
 #[ignore = "measurement"]
-fn measure_tunnelling_speed() {
+fn measure_tunneling_speed() {
     for target in [Target::Grain, Target::GrainWall, Target::BoxWall] {
         let line: Vec<String> = speeds()
             .into_iter()

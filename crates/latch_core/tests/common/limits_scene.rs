@@ -43,7 +43,7 @@ pub fn spawn_silo(world: &mut World, diameter: i32, cols: usize, layers: usize) 
     half_width
 }
 
-/// True when every grain's centre is inside the box of `params`.
+/// True when every grain's center is inside the box of `params`.
 pub fn all_inside(world: &World, params: &SphereParams) -> bool {
     states_by_entity(world).iter().all(|(_, p, _)| params.walls.contains([p.x, p.y, p.z]))
 }

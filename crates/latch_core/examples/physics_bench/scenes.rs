@@ -36,7 +36,7 @@ pub struct Scene {
 pub enum Order {
     /// Mixed, as after entities came and went.
     Shuffled,
-    /// Neighbours in space are neighbours in memory (cells of two diameters).
+    /// Neighbors in space are neighbors in memory (cells of two diameters).
     Spatial,
 }
 

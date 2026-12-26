@@ -5,12 +5,12 @@ use crate::Position;
 ///
 /// It is made of [`Ray::STEPS`] equal steps. A hit is the first step whose
 /// point lies in the shape, worked out in whole numbers without rounding, so
-/// it is the same on every CPU. A step is at most 40 micrometres long.
+/// it is the same on every CPU. A step is at most 40 micrometers long.
 #[derive(Clone, Copy, Debug)]
 pub struct Ray {
     pub(super) from: [i64; 3],
     pub(super) travel: [i64; 3],
-    /// 2^62 / travel, towards zero; 0 on an axis the ray does not move on.
+    /// 2^62 / travel, toward zero; 0 on an axis the ray does not move on.
     inverse: [i64; 3],
 }
 

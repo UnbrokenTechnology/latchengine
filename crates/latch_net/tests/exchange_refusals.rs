@@ -10,7 +10,7 @@ use latch_core::ecs::query::{Bvh, Ray, SpatialGrid};
 use latch_core::scheduler::{Schedule, SimError, Simulation, System};
 use latch_core::{Game, Key, LevelBox, Position, Velocity};
 use latch_net::authority::AuthorityMap;
-use latch_net::cell::{CellGrid, CELL_METRES};
+use latch_net::cell::{CellGrid, CELL_METERS};
 use latch_net::exchange::BorderExchange;
 use latch_net::in_process::{peers, PeerSide};
 use latch_net::placed::Placed;
@@ -136,14 +136,14 @@ fn a_ray_beyond_the_margin_panics_in_debug_builds() {
 }
 
 #[test]
-fn a_neighbour_that_ends_or_says_nothing_ends_the_wait() {
+fn a_neighbor_that_ends_or_says_nothing_ends_the_wait() {
     let (mine, theirs) = peers();
     let mut alone = game(1);
     let exchange = BorderExchange::new(NodeId(0), two_cells(10), [(NodeId(1), mine)]);
     alone.join(exchange.with_patience(PATIENCE));
     assert!(text(&alone.step()).contains("no word from NodeId(1)"));
     drop(theirs);
-    assert!(matches!(alone.step(), Err(SimError::NeighbourGone)));
+    assert!(matches!(alone.step(), Err(SimError::NeighborGone)));
     // Its state is that of the last whole tick, and it can go on by itself.
     assert_eq!(alone.next_tick(), 0);
     alone.leave().unwrap();
@@ -151,7 +151,7 @@ fn a_neighbour_that_ends_or_says_nothing_ends_the_wait() {
 }
 
 #[test]
-fn a_game_with_neighbours_is_stepped_not_advanced() {
+fn a_game_with_neighbors_is_stepped_not_advanced() {
     let (mine, _theirs) = peers();
     let mut game = game(1);
     game.join(BorderExchange::new(
@@ -160,7 +160,7 @@ fn a_game_with_neighbours_is_stepped_not_advanced() {
         [(NodeId(1), mine)],
     ));
     let result = game.advance(Duration::from_millis(16));
-    assert!(matches!(result, Err(SimError::AdvanceWithNeighbours)));
+    assert!(matches!(result, Err(SimError::AdvanceWithNeighbors)));
 }
 
 /// Older than the window is refused on both sides alike; 16 late counts.
@@ -203,7 +203,7 @@ fn too_late_is_too_late_on_every_server() {
 #[test]
 fn cells_are_squares_of_whole_units() {
     let grid = CellGrid::default();
-    let side = CELL_METRES * 100_000;
+    let side = CELL_METERS * 100_000;
     assert_eq!(grid.side(), side);
     for (x, cell) in [
         (0, 0),
@@ -224,11 +224,11 @@ fn cells_are_squares_of_whole_units() {
 
 #[test]
 fn a_floor_reaches_as_far_as_its_edges() {
-    let floor = LevelBox::metres([10., 0., -5.], [40., 1., 20.]).unwrap();
+    let floor = LevelBox::meters([10., 0., -5.], [40., 1., 20.]).unwrap();
     let place = floor.place();
-    let at = Position::metres(10., 0., -5.).unwrap();
+    let at = Position::meters(10., 0., -5.).unwrap();
     assert_eq!((place.x, place.z), (at.x, at.z));
-    let near = |got: i32, metres: i32| (got - metres * 100_000).unsigned_abs() <= 1;
+    let near = |got: i32, meters: i32| (got - meters * 100_000).unsigned_abs() <= 1;
     assert!(near(place.reach[0], 20) && near(place.reach[1], 10));
     // Turned by 90 degrees its long side lies along z.
     let turned = floor.rotated([0., 90., 0.]).unwrap().place();

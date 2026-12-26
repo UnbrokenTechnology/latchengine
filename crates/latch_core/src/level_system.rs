@@ -143,7 +143,7 @@ impl Game {
     pub fn spawn_box(&mut self, key: Key, shape: LevelBox) -> Result<(), SimError> {
         self.spawn(key, EntityBuilder::new().with(shape))
     }
-    /// Start a sphere or upright capsule at its centre, initially at rest.
+    /// Start a sphere or upright capsule at its center, initially at rest.
     pub fn spawn_body(&mut self, key: Key, center: Position, body: Body) -> Result<(), SimError> {
         self.spawn(
             key,
@@ -167,14 +167,14 @@ impl Game {
 mod tests {
     use super::*;
     use crate::level::geometry::Bounds;
-    use crate::units::UNITS_PER_METRE;
+    use crate::units::UNITS_PER_METER;
     use glam::DVec3;
 
     #[test]
     fn a_static_tree_is_reused_and_only_intersecting_leaves_reach_the_solver() {
         let mut w = World::new();
         for i in 0..1000 {
-            let shape = LevelBox::metres([2. * i as f64, 0., 0.], [1.; 3]).unwrap();
+            let shape = LevelBox::meters([2. * i as f64, 0., 0.], [1.; 3]).unwrap();
             w.spawn(EntityBuilder::new().with(Key(i)).with(shape))
                 .unwrap();
         }
@@ -189,8 +189,8 @@ mod tests {
         tree.index = full;
         let mut hits = Vec::new();
         let area = |x| Bounds {
-            lo: DVec3::new(x * UNITS_PER_METRE as f64, 0., 0.),
-            hi: DVec3::new(x * UNITS_PER_METRE as f64, 0., 0.),
+            lo: DVec3::new(x * UNITS_PER_METER as f64, 0., 0.),
+            hi: DVec3::new(x * UNITS_PER_METER as f64, 0., 0.),
         };
         tree.index.visit(area(1001.), |b| hits.push(b.id()));
         assert!(hits.is_empty());

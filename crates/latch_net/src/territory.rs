@@ -127,9 +127,9 @@ impl Territory {
 
     /// The square within the margin of a place, both ends included.
     fn span(&self, place: Place) -> [(i64, i64); 2] {
-        [(place.x, place.reach[0]), (place.z, place.reach[1])].map(|(centre, reach)| {
-            let (centre, far) = (i64::from(centre), i64::from(reach) + i64::from(self.margin));
-            (centre - far, centre + far)
+        [(place.x, place.reach[0]), (place.z, place.reach[1])].map(|(center, reach)| {
+            let (center, far) = (i64::from(center), i64::from(reach) + i64::from(self.margin));
+            (center - far, center + far)
         })
     }
 

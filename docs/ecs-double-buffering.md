@@ -4,7 +4,7 @@ Every component column has two buffers. Systems read one and write the other, so
 
 ## Why
 
-With a single buffer, an entity that reads its neighbour sees the old or the new value depending on which of the two was processed first:
+With a single buffer, an entity that reads its neighbor sees the old or the new value depending on which of the two was processed first:
 
 ```text
 A first: A reads B (old), writes A; B reads A (new), writes B

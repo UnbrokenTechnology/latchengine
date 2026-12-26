@@ -8,7 +8,7 @@ use latch_core::{
     Body, LevelBox, Position, Velocity,
 };
 
-/// The farthest whole metre of the world.
+/// The farthest whole meter of the world.
 const FAR: f64 = 21_474.;
 /// The longest whole side a box can have.
 const LONG: f64 = 21_474.;
@@ -24,7 +24,7 @@ fn index(boxes: &[LevelBox]) -> Index {
 }
 
 fn at(x: f64, y: f64, z: f64) -> Position {
-    Position::metres(x, y, z).unwrap()
+    Position::meters(x, y, z).unwrap()
 }
 
 /// Let a body fall or move for some ticks, keeping what the level leaves of
@@ -48,21 +48,21 @@ fn stand(index: &Index, start: Position, body: Body) -> Motion {
 }
 
 /// Turned boxes, a slope and a step in a corner of the world do to a walker
-/// what they do at its centre, to the last unit.
+/// what they do at its center, to the last unit.
 #[test]
 fn the_level_is_alike_everywhere_in_the_world() {
     let walk = |[cx, cy, cz]: [f64; 3]| {
         let boxes = [
-            LevelBox::metres([cx, cy - 0.5, cz], [12., 1., 12.]).unwrap(),
-            LevelBox::metres([cx + 2., cy, cz], [3., 0.4, 6.])
+            LevelBox::meters([cx, cy - 0.5, cz], [12., 1., 12.]).unwrap(),
+            LevelBox::meters([cx + 2., cy, cz], [3., 0.4, 6.])
                 .unwrap()
                 .rotated([0., 0., 20.])
                 .unwrap(),
-            LevelBox::metres([cx - 1., cy + 1., cz + 3.], [2., 1., 2.])
+            LevelBox::meters([cx - 1., cy + 1., cz + 3.], [2., 1., 2.])
                 .unwrap()
                 .rotated([25., 40., 10.])
                 .unwrap(),
-            LevelBox::metres([cx - 3., cy + 0.1, cz], [1., 0.2, 6.]).unwrap(),
+            LevelBox::meters([cx - 3., cy + 0.1, cz], [1., 0.2, 6.]).unwrap(),
         ];
         let index = index(&boxes);
         let scene = Scene::new(&index);
@@ -95,10 +95,10 @@ fn the_level_is_alike_everywhere_in_the_world() {
 }
 
 /// The greatest speed there is crosses the whole world in a tick. A wall of a
-/// centimetre stops it, from both sides and across a corner of the world.
+/// centimeter stops it, from both sides and across a corner of the world.
 #[test]
 fn the_highest_speed_does_not_pass_a_thin_wall() {
-    let wall = index(&[LevelBox::metres([0.; 3], [0.01, LONG, LONG]).unwrap()]);
+    let wall = index(&[LevelBox::meters([0.; 3], [0.01, LONG, LONG]).unwrap()]);
     for body in [Body::sphere(0.3), Body::capsule(0.3, 1.8)] {
         let body = body.unwrap().with_gravity(0.).unwrap();
         for side in [-1., 1.] {
@@ -165,14 +165,14 @@ fn the_edge_of_the_world_holds() {
 #[test]
 fn a_ramp_across_the_world_is_flat_to_a_few_units() {
     for degrees in [1_f64, 20., 44.] {
-        let ramp = LevelBox::metres([0.; 3], [LONG, 2., 50.])
+        let ramp = LevelBox::meters([0.; 3], [LONG, 2., 50.])
             .unwrap()
             .rotated([0., 0., degrees])
             .unwrap();
         let index = index(&[ramp]);
         let (sin, cos) = degrees.to_radians().sin_cos();
         for along in [-10_700_f64, -300., 0., 5_000., 10_700.] {
-            // Under the ball's centre, seen square to the ramp.
+            // Under the ball's center, seen square to the ramp.
             let above = |up: f64| at(along * cos - up * sin, along * sin + up * cos, 0.);
             let body = Body::sphere(0.3).unwrap();
             let m = stand(&index, above(1.31), body);
@@ -196,7 +196,7 @@ fn a_ramp_across_the_world_is_flat_to_a_few_units() {
 /// same floor. So does a capsule as high as the world.
 #[test]
 fn the_smallest_and_the_biggest_body_rest() {
-    let floor = index(&[LevelBox::metres([0., -0.5, 0.], [100., 1., 100.]).unwrap()]);
+    let floor = index(&[LevelBox::meters([0., -0.5, 0.], [100., 1., 100.]).unwrap()]);
     for (radius, height) in [
         (0.00001, 0.),
         (0.00001, 1.8),
@@ -228,7 +228,7 @@ fn the_smallest_and_the_biggest_body_rest() {
 fn slope_limits_hold_up_to_the_vertical() {
     for limit in [0.1, 45., 60., 89., 89.9] {
         for (degrees, stands) in [(limit - 0.0005, true), (limit + 0.0005, false)] {
-            let ramp = LevelBox::metres([0.; 3], [40., 2., 40.])
+            let ramp = LevelBox::meters([0.; 3], [40., 2., 40.])
                 .unwrap()
                 .rotated([0., 0., degrees])
                 .unwrap();

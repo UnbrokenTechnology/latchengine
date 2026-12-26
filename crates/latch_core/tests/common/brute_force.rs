@@ -1,6 +1,6 @@
 //! Reference contact count: every pair, no grid.
 
-/// Pairs with centre distance ≤ `reach` (O(n²), for small scenes).
+/// Pairs with center distance ≤ `reach` (O(n²), for small scenes).
 pub fn pairs_within(positions: &[[i32; 3]], reach: i64) -> u64 {
     let reach_sq = reach * reach;
     let mut pairs = 0;

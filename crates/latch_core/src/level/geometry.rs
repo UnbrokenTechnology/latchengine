@@ -21,7 +21,7 @@ impl Bounds {
     }
 }
 
-// One tenth of a nanometre, for reconstructing points on a box face.
+// One tenth of a nanometer, for reconstructing points on a box face.
 pub(super) const FACE_TOLERANCE: f64 = 1e-5;
 
 pub struct Solid {
@@ -39,7 +39,7 @@ pub struct Contact {
 }
 
 impl Solid {
-    /// Centre, orthonormal local axes and half extents in native units.
+    /// Center, orthonormal local axes and half extents in native units.
     pub fn frame(&self) -> (DVec3, DMat3, DVec3) {
         (self.center, self.axes, self.half)
     }
@@ -206,7 +206,7 @@ impl Solid {
 
     // Each closest point defines a separating plane. The whole box lies
     // behind it, so even a thin box cannot be skipped by this advance.
-    /// Sweep along step, returning the fraction travelled and contact.
+    /// Sweep along step, returning the fraction traveled and contact.
     pub fn cast(&self, p: DVec3, step: DVec3, segment: f64, radius: f64) -> Option<(f64, Contact)> {
         // A shared face plane still separates a mover skimming a flush
         // join from the entire next tile. Reject it before iterating toward

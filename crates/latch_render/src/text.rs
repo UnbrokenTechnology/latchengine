@@ -17,8 +17,8 @@ pub enum Anchor {
     TopRight,
     BottomLeft,
     BottomRight,
-    Centre,
-    BottomCentre,
+    Center,
+    BottomCenter,
 }
 fn version() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -95,7 +95,7 @@ impl Hud {
     pub fn message(&mut self, text: &str, tick: u64) {
         let (label, end) = self
             .notice
-            .get_or_insert_with(|| (Label::new(Anchor::BottomCentre, ""), 0));
+            .get_or_insert_with(|| (Label::new(Anchor::BottomCenter, ""), 0));
         label.set(text);
         *end = tick.saturating_add(NOTICE_TICKS);
     }
@@ -199,7 +199,7 @@ pub(crate) fn rect(
     let offset = row * stride;
     let y = match anchor {
         Anchor::TopLeft | Anchor::TopRight => margin + offset,
-        Anchor::Centre => height.saturating_sub(panel_height + stride * (rows - 1)) / 2 + offset,
+        Anchor::Center => height.saturating_sub(panel_height + stride * (rows - 1)) / 2 + offset,
         _ => height.saturating_sub(panel_height + margin + offset),
     };
     [

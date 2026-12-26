@@ -10,7 +10,7 @@ use latch_core::scheduler::Key;
 
 const PASSES: usize = 10;
 
-/// Two spheres that meet a little off centre, in empty space.
+/// Two spheres that meet a little off center, in empty space.
 fn hit(masses: (u32, u32), speed: i16, sleep: SleepParams) -> MixedRun {
     let balls = vec![
         Ball::new(1, [-60_000, 0, 0], 2_000, masses.0).moving([speed, 0, 0]),

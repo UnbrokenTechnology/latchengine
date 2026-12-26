@@ -1,7 +1,7 @@
 //! The cells of the world and how many bodies are where in them: enough to
 //! count, for any owners, exactly what the engine would hand over and copy.
 
-use crate::crowd::{METRE, WORLD};
+use crate::crowd::{METER, WORLD};
 use latch_net::cell::CellGrid;
 use latch_net::CellId;
 
@@ -9,7 +9,7 @@ use latch_net::CellId;
 /// one margin.
 #[derive(Clone, Copy)]
 pub struct Tiles {
-    pub metres: i32,
+    pub meters: i32,
     pub grid: CellGrid,
     /// Cells along one side of the world, a power of two.
     pub across: i32,
@@ -26,12 +26,12 @@ pub fn cell(bin: Bin) -> usize {
 }
 
 impl Tiles {
-    pub fn new(metres: i32, margin: i32) -> Self {
-        let grid = CellGrid::units(metres * METRE);
+    pub fn new(meters: i32, margin: i32) -> Self {
+        let grid = CellGrid::units(meters * METER);
         let across = WORLD / grid.side();
         assert!(across.count_ones() == 1 && across * grid.side() == WORLD);
         Self {
-            metres,
+            meters,
             grid,
             across,
             margin,

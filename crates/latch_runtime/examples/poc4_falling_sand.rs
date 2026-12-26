@@ -103,7 +103,7 @@ impl GrainComponents for SandGrain {
     }
 }
 
-/// The sand contact model (f32 maths for now; fixed point is the target).
+/// The sand contact model (f32 math for now; fixed point is the target).
 fn sand_sphere_params() -> SphereParams {
     let side = UNITS_PER_NDC - PARTICLE_RADIUS;
     SphereParams {

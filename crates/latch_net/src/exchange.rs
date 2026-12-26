@@ -3,7 +3,7 @@
 use crate::territory::{ExchangeError, Sorted, Territory};
 use crate::transport::{PeerEnd, PeerPacket};
 use crate::NodeId;
-use latch_core::scheduler::{EntityBatch, Neighbours, Proposal, SimError, Simulation, TickInputs};
+use latch_core::scheduler::{EntityBatch, Neighbors, Proposal, SimError, Simulation, TickInputs};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -141,7 +141,7 @@ impl BorderExchange {
                 millis: self.patience.as_millis() as u64,
             }
             .into()),
-            Err(_) => Err(SimError::NeighbourGone),
+            Err(_) => Err(SimError::NeighborGone),
         }
     }
 
@@ -152,11 +152,11 @@ impl BorderExchange {
 
     fn send(&mut self, peer: usize, packet: PeerPacket) -> Result<(), SimError> {
         let sent = self.peers[peer].link.send(packet);
-        sent.map_err(|_| SimError::NeighbourGone)
+        sent.map_err(|_| SimError::NeighborGone)
     }
 }
 
-impl Neighbours for BorderExchange {
+impl Neighbors for BorderExchange {
     fn agree(&mut self, mine: Proposal, all: &mut Vec<Proposal>) -> Result<(), SimError> {
         let (tick, ours) = (mine.tick, self.territory.terms());
         for peer in 0..self.peers.len() {

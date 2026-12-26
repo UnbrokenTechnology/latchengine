@@ -48,7 +48,7 @@ pub(crate) struct Groups<'a> {
 }
 
 /// A loose grain that hits a moving cluster frees the members within this
-/// many diameters of the one it hits (its neighbours and theirs).
+/// many diameters of the one it hits (its neighbors and theirs).
 const LOOSENED_DIAMETERS: i64 = 2;
 
 impl ClusterHits {

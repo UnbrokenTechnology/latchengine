@@ -16,16 +16,16 @@ pub const TICKS: u64 = 120;
 /// despawned when reached.
 pub fn authority(link: impl ServerEnd + 'static) -> Authority {
     let mut game = Game::new();
-    let floor = LevelBox::metres([0., -0.25, 0.], [40., 0.5, 40.]).unwrap();
+    let floor = LevelBox::meters([0., -0.25, 0.], [40., 0.5, 40.]).unwrap();
     game.spawn_box(Key(100), floor).unwrap();
     let settings = CharacterSettings::default();
     for (key, x) in [(HERO, 0.), (BOT, -3.)] {
-        let centre = Position::metres(x, settings.height / 2., 0.).unwrap();
-        let body = settings.at(centre).unwrap().with(Score::default());
+        let center = Position::meters(x, settings.height / 2., 0.).unwrap();
+        let body = settings.at(center).unwrap().with(Score::default());
         game.spawn(key, body).unwrap();
     }
     for i in 0..6u32 {
-        let at = Position::metres(1.5 * f64::from(i) - 3., 0.9, 0.8).unwrap();
+        let at = Position::meters(1.5 * f64::from(i) - 3., 0.9, 0.8).unwrap();
         game.spawn(Key(200 + u64::from(i)), Pickup { points: 1 }.at(at))
             .unwrap();
     }

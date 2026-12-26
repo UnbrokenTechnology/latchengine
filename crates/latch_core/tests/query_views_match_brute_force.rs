@@ -64,7 +64,7 @@ fn grid_finds_what_a_loop_finds() {
                         let expected = if radius < 0 {
                             vec![]
                         } else {
-                            centres_near(&things, point, radius)
+                            centers_near(&things, point, radius)
                         };
                         let closest = expected
                             .iter()
@@ -183,21 +183,21 @@ fn rays_meet_turned_boxes_where_they_should() {
         let mut random = Random(seed);
         for turned in [false, true] {
             for _ in 0..3_000 {
-                let mut metres = |lo: i64, hi: i64| f64::from(random.within(lo, hi)) / 1000.;
-                let center = [0; 3].map(|_| metres(-3_000, 3_000));
-                let size = [0; 3].map(|_| metres(50, 8_000));
+                let mut meters = |lo: i64, hi: i64| f64::from(random.within(lo, hi)) / 1000.;
+                let center = [0; 3].map(|_| meters(-3_000, 3_000));
+                let size = [0; 3].map(|_| meters(50, 8_000));
                 let angles = [0; 3].map(|_| {
                     if turned {
-                        metres(-180_000, 180_000)
+                        meters(-180_000, 180_000)
                     } else {
                         0.
                     }
                 });
-                let a = [0; 3].map(|_| metres(-12_000, 12_000));
-                let b = [0; 3].map(|_| metres(-12_000, 12_000));
-                let position = |p: [f64; 3]| Position::metres(p[0], p[1], p[2]).unwrap();
+                let a = [0; 3].map(|_| meters(-12_000, 12_000));
+                let b = [0; 3].map(|_| meters(-12_000, 12_000));
+                let position = |p: [f64; 3]| Position::meters(p[0], p[1], p[2]).unwrap();
 
-                let level_box = LevelBox::metres(center, size)
+                let level_box = LevelBox::meters(center, size)
                     .unwrap()
                     .rotated(angles)
                     .unwrap();

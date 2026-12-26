@@ -18,33 +18,33 @@ pub(crate) struct Mover {
     pub worst_push: f32,
 }
 
-/// A neighbour as the mover sees it.
+/// A neighbor as the mover sees it.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Neighbour {
-    /// Mover's stored start minus the neighbour's stored start.
+pub(crate) struct Neighbor {
+    /// Mover's stored start minus the neighbor's stored start.
     pub rel_start: [f32; 3],
-    /// Neighbour's start shift and displacement.
+    /// Neighbor's start shift and displacement.
     pub shift: [f32; 3],
     pub off: [f32; 3],
-    /// The neighbour's motion this tick is settled (asleep: it stays, or
+    /// The neighbor's motion this tick is settled (asleep: it stays, or
     /// moves with its locked cluster): the mover takes the whole correction
     /// instead of half.
     pub fixed: bool,
-    /// The neighbour belongs to another region (its path here is a guess).
+    /// The neighbor belongs to another region (its path here is a guess).
     pub halo: bool,
-    /// Mover and neighbour are both in flight: nothing holds either of them.
+    /// Mover and neighbor are both in flight: nothing holds either of them.
     pub airborne: bool,
-    /// The neighbour moves faster than the mover this tick (ties broken by row).
+    /// The neighbor moves faster than the mover this tick (ties broken by row).
     pub faster: bool,
-    /// Storage rows of the mover and the neighbour, which pick the normal
-    /// if the two centres coincide.
+    /// Storage rows of the mover and the neighbor, which pick the normal
+    /// if the two centers coincide.
     pub rows: (u32, u32),
 }
 
 /// Contact constants.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ContactModel {
-    /// Centre distance at touch (sum of radii).
+    /// Center distance at touch (sum of radii).
     pub reach: f32,
     /// Share of the tangential relative displacement removed per contact and tick.
     pub friction: f32,
@@ -56,9 +56,9 @@ pub(crate) struct ContactModel {
 }
 
 impl ContactModel {
-    /// The mover's share of a correction along `n` (from the neighbour to
-    /// the mover); the neighbour's own share is one minus it. A fixed
-    /// neighbour leaves all of it to the mover. In a resting contact the
+    /// The mover's share of a correction along `n` (from the neighbor to
+    /// the mover); the neighbor's own share is one minus it. A fixed
+    /// neighbor leaves all of it to the mover. In a resting contact the
     /// upper grain takes more, all of it once the normal is within 60° of
     /// vertical (shock propagation, Guendelman et al. 2003): a stack swept
     /// bottom-up then settles in one sweep instead of needing many. Two
@@ -69,7 +69,7 @@ impl ContactModel {
     /// height rule, so each grain ends on the final position of what it
     /// rests on.
     #[inline]
-    fn share(&self, nb: &Neighbour, n: [f32; 3], q: [f32; 3], shock: bool) -> f32 {
+    fn share(&self, nb: &Neighbor, n: [f32; 3], q: [f32; 3], shock: bool) -> f32 {
         if nb.fixed {
             return 1.0;
         }
@@ -85,7 +85,7 @@ impl ContactModel {
     }
 }
 
-impl Neighbour {
+impl Neighbor {
     #[inline]
     fn unit(&self, v: [f32; 3]) -> [f32; 3] {
         let len = dot(v, v).sqrt();
@@ -93,10 +93,10 @@ impl Neighbour {
     }
 }
 
-/// Move the mover's start out of an overlap with the neighbour's start
+/// Move the mover's start out of an overlap with the neighbor's start
 /// (its share of it). Returns the overlap seen.
 #[inline]
-pub(crate) fn separate_starts(mover: &mut Mover, nb: &Neighbour, model: &ContactModel) -> f32 {
+pub(crate) fn separate_starts(mover: &mut Mover, nb: &Neighbor, model: &ContactModel) -> f32 {
     let s = add(nb.rel_start, sub(mover.shift, nb.shift));
     let dist_sq = dot(s, s);
     if dist_sq >= model.reach * model.reach {
@@ -109,14 +109,14 @@ pub(crate) fn separate_starts(mover: &mut Mover, nb: &Neighbour, model: &Contact
     overlap
 }
 
-/// Where to take the neighbour's end point. A halo grain moving faster
+/// Where to take the neighbor's end point. A halo grain moving faster
 /// than resting may be stopped anywhere along its predicted path by grains
 /// this region does not see, so against it the mover keeps clear of the
 /// nearest point of that whole path (its capsule), not of its predicted end.
-/// A sleeping neighbour's path is known, not guessed. Two grains in flight
-/// that move nearly alike keep doing so: the mover may follow the neighbour.
+/// A sleeping neighbor's path is known, not guessed. Two grains in flight
+/// that move nearly alike keep doing so: the mover may follow the neighbor.
 #[inline]
-fn guessed_end(nb: &Neighbour, s: [f32; 3], mover_off: [f32; 3], model: &ContactModel) -> [f32; 3] {
+fn guessed_end(nb: &Neighbor, s: [f32; 3], mover_off: [f32; 3], model: &ContactModel) -> [f32; 3] {
     if !nb.halo || nb.fixed || dot(nb.off, nb.off) <= model.resting_sq {
         return nb.off;
     }
@@ -126,7 +126,7 @@ fn guessed_end(nb: &Neighbour, s: [f32; 3], mover_off: [f32; 3], model: &Contact
             return nb.off;
         }
     }
-    // Mover's end relative to the neighbour's start, projected on its path.
+    // Mover's end relative to the neighbor's start, projected on its path.
     let end = add(s, mover_off);
     let len_sq = dot(nb.off, nb.off);
     let t = (dot(end, nb.off) / len_sq).clamp(0.0, 1.0);
@@ -136,13 +136,13 @@ fn guessed_end(nb: &Neighbour, s: [f32; 3], mover_off: [f32; 3], model: &Contact
 /// Find when the two paths (from the shifted starts) first touch this tick;
 /// if they do, take the contact normal at that moment and push the mover's
 /// end point out to the plane one `reach` (or the start distance, if they
-/// still overlap at the start) from the neighbour's end along it
+/// still overlap at the start) from the neighbor's end along it
 /// (so the mover stops where it was at impact, keeping any sliding along the
 /// plane); in the final sweep (`last`) shares follow the shock rule and
 /// friction damps the tangential relative displacement. Returns the
 /// correction applied (0 if none).
 #[inline]
-pub(crate) fn respond(mover: &mut Mover, nb: &Neighbour, model: &ContactModel, last: bool) -> f32 {
+pub(crate) fn respond(mover: &mut Mover, nb: &Neighbor, model: &ContactModel, last: bool) -> f32 {
     let s = add(nb.rel_start, sub(mover.shift, nb.shift));
     let nb_off = guessed_end(nb, s, mover.off, model);
     let q = sub(mover.off, nb_off);

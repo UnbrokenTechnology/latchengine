@@ -4,7 +4,7 @@ use crate::{
     level::LevelError,
     scheduler::{SimError, System},
     time::TICK_DURATION,
-    units::{UnitError, UNITS_PER_METRE},
+    units::{UnitError, UNITS_PER_METER},
     Body, Game, Key, Position, Velocity,
 };
 
@@ -68,7 +68,7 @@ impl Locomotion {
         })
     }
     /// Horizontal displacement at the given integer speed. Round length up
-    /// so quantisation cannot make diagonals faster than straight movement.
+    /// so quantization cannot make diagonals faster than straight movement.
     pub fn at_speed(self, speed: i32) -> Velocity {
         let (x, z) = (i64::from(self.move_x), i64::from(self.move_z));
         let norm = 1 + ((x * x + z * z).max(127 * 127) * 1_000_000 - 1).isqrt();
@@ -77,8 +77,8 @@ impl Locomotion {
     }
 }
 
-/// Authored once in metres and seconds. Acceleration and braking are m/s².
-/// Height includes both caps. Position is the centre of the capsule.
+/// Authored once in meters and seconds. Acceleration and braking are m/s².
+/// Height includes both caps. Position is the center of the capsule.
 #[derive(Debug, Clone, Copy)]
 pub struct CharacterSettings {
     pub speed: f64,
@@ -187,7 +187,7 @@ crate::define_component!(
 );
 
 impl CharacterSettings {
-    pub fn at(self, centre: Position) -> Result<EntityBuilder, CharacterError> {
+    pub fn at(self, center: Position) -> Result<EntityBuilder, CharacterError> {
         use CharacterError::Setting;
         let dt = TICK_DURATION.as_secs_f64();
         let ticks = |seconds: f64| {
@@ -197,7 +197,7 @@ impl CharacterSettings {
             }
             Ok(t as u16)
         };
-        let scale = f64::from(UNITS_PER_METRE) * dt * dt;
+        let scale = f64::from(UNITS_PER_METER) * dt * dt;
         let rate = |value: f64| {
             let units = (value * scale).round();
             if value < 0. || !(0.0..=i32::MAX as f64).contains(&units) {
@@ -206,7 +206,7 @@ impl CharacterSettings {
             Ok(units as i32)
         };
         let n = i64::from(ticks(self.time_to_apex)?);
-        let h = i64::from(Position::metres(0., self.jump_height, 0.)?.y);
+        let h = i64::from(Position::meters(0., self.jump_height, 0.)?.y);
         if n == 0 || h <= 0 {
             return Err(Setting("jump height or time to apex"));
         }
@@ -215,7 +215,7 @@ impl CharacterSettings {
         let sum = n * (n + 1) / 2;
         let gravity = (h + sum / 2) / sum;
         let launch = i32::try_from(gravity * (n + 1)).map_err(|_| Setting("jump velocity"))?;
-        let speed = Velocity::metres_per_second(self.speed, self.fall_speed, 0.)?;
+        let speed = Velocity::meters_per_second(self.speed, self.fall_speed, 0.)?;
         if gravity == 0 || gravity > i64::from(speed.y) || self.speed < 0. {
             return Err(Setting("speed or jump arc"));
         }
@@ -235,20 +235,20 @@ impl CharacterSettings {
             buffer: ticks(self.jump_buffer)?,
         };
         let actor = EntityBuilder::new()
-            .with(centre)
+            .with(center)
             .with(Velocity::default())
             .with(body)
             .with(motor)
             .with(JumpState::default())
             .with(Locomotion::default());
         if let Some(y) = self.return_below {
-            let limit = Position::metres(0., y, 0.)?.y;
-            if limit >= centre.y {
+            let limit = Position::meters(0., y, 0.)?.y;
+            if limit >= center.y {
                 return Err(Setting("return height"));
             }
             Ok(actor.with(FallReturn {
                 body,
-                centre,
+                center,
                 limit,
             }))
         } else {
@@ -257,8 +257,8 @@ impl CharacterSettings {
     }
 }
 impl Game {
-    pub fn spawn_character(&mut self, key: Key, centre: Position) -> Result<(), CharacterError> {
-        Ok(self.spawn(key, CharacterSettings::default().at(centre)?)?)
+    pub fn spawn_character(&mut self, key: Key, center: Position) -> Result<(), CharacterError> {
+        Ok(self.spawn(key, CharacterSettings::default().at(center)?)?)
     }
 }
 
@@ -409,13 +409,13 @@ pub fn controller_reporting_takeoff(
 #[derive(Clone, Copy, Debug)]
 pub struct FallReturn {
     body: Body,
-    centre: Position,
+    center: Position,
     limit: i32,
 }
 crate::define_component!(
     FallReturn {
         body,
-        centre,
+        center,
         limit
     },
     "latch.FallReturn"
@@ -444,7 +444,7 @@ pub fn return_after_fall() -> System {
             let velocity = rows.write::<Velocity>()?;
             for (i, p) in rows.write::<Position>()?.iter_mut().enumerate() {
                 if starts[i].pending(*p) {
-                    *p = starts[i].centre;
+                    *p = starts[i].center;
                     body[i] = starts[i].body;
                     jumps[i] = JumpState::default();
                     velocity[i] = Velocity::default();

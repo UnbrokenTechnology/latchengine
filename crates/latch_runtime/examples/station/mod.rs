@@ -96,13 +96,13 @@ pub fn station() -> Result<latch_runtime::Client> {
         panel!((x, -0.45), (0.035, 0.10), 0x7f414e)?;
     }
     for x in [-5.2, 5.2] {
-        for (dx, y, radius, colour) in [
+        for (dx, y, radius, color) in [
             (-0.23, 0.36, 0.25, 0x175263),
             (0.10, 0.56, 0.29, 0x1b6a68),
             (0.28, 0.31, 0.23, 0x26887a),
             (0., 0.22, 0.31, 0x24977b),
         ] {
-            disc!((x + dx, y), radius, colour)?;
+            disc!((x + dx, y), radius, color)?;
         }
         panel!((x, -0.09), (0.66, 0.46), 0xb74651)?;
         panel!((x, 0.12), (0.80, 0.14), 0xff9164)?;

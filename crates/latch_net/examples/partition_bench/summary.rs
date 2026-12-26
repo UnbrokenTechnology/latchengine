@@ -183,7 +183,7 @@ fn cell(rows: &[Vec<f64>], column: &str) -> String {
 }
 
 /// `rows[setup][seed]`.
-pub fn table(setups: &[Setup], metres: &[i32], rows: &[Vec<Vec<f64>>]) {
+pub fn table(setups: &[Setup], meters: &[i32], rows: &[Vec<Vec<f64>>]) {
     println!("| Cells | Servers | Rule | Copies/tick, whole | stay | Handed/tick, whole | stay | kB/tick, stay | Heaviest/mean, stay | lightest | worst | with copies | Ticks to catch up: formed | gone | Over limit, % of ticks | Cells moved | Flaps |");
     println!("|{}", "---|".repeat(17));
     for (setup, rows) in setups.iter().zip(rows) {
@@ -206,7 +206,7 @@ pub fn table(setups: &[Setup], metres: &[i32], rows: &[Vec<Vec<f64>>]) {
         let cells: Vec<String> = columns.iter().map(|c| cell(rows, c)).collect();
         println!(
             "| {} m | {} | {} | {} |",
-            metres[setup.field],
+            meters[setup.field],
             setup.servers,
             label(setup),
             cells.join(" | ")

@@ -89,7 +89,7 @@ pub fn caption(x: i32, y: i32, size: i32, color: Color, text: impl Into<String>)
     Caption { x, y, size, color, text: text.into() }
 }
 
-/// Frames go to ffmpeg as they are drawn; captions are burnt in at the end.
+/// Frames go to ffmpeg as they are drawn; captions are burned in at the end.
 pub struct Video {
     child: Child,
     stdin: ChildStdin,

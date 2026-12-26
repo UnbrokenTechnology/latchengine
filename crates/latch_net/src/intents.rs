@@ -173,7 +173,7 @@ impl<T: Intent> Remote<T> {
 fn same_bytes<T: Intent>(a: &T, b: &T) -> bool {
     let bytes = |value: &T| {
         // SAFETY: `value` is a live `T` of plain data without padding, so
-        // all `size_of::<T>()` bytes are initialised.
+        // all `size_of::<T>()` bytes are initialized.
         unsafe {
             std::slice::from_raw_parts(std::ptr::from_ref(value).cast::<u8>(), size_of::<T>())
         }

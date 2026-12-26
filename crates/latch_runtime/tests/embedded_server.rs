@@ -35,7 +35,7 @@ fn client() -> Result<(Client, Log, Key)> {
     room.platform((0., -0.25, 0.), (16., 0.5, 8.), 0x69db84)?;
     assert_eq!(room.walking_player(0xffad26)?, HERO);
     let settings = CharacterSettings::default();
-    let start = Position::metres(-3., settings.height / 2., -2.)?;
+    let start = Position::meters(-3., settings.height / 2., -2.)?;
     let mut client = room.client;
     let bot = Key(50);
     client.game.spawn(bot, settings.at(start)?)?;
@@ -121,7 +121,7 @@ fn play(late: impl FnMut() -> u64 + Send + 'static) -> Result<Played> {
     }
     player.update(start + Duration::from_millis(16 * TICKS), |_| {})?;
     let moved = authority.game.get::<Position>(bot).unwrap().x;
-    assert!(moved > Position::metres(-1.5, 0., 0.)?.x, "R was held");
+    assert!(moved > Position::meters(-1.5, 0., 0.)?.x, "R was held");
     assert_eq!(authority.refused(), 0);
     assert_eq!(player.state().score(HERO), 1);
     Ok(Played {

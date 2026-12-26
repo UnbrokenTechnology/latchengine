@@ -27,9 +27,9 @@ pub struct Finished {
     /// Ticks of wall time the game was held back because the machine could
     /// not run them in time (see [`Server`]).
     pub slipped: u64,
-    /// Did it end because a neighbouring server ended? Nobody runs that
-    /// server's cells any more, so this one cannot go on alone.
-    pub neighbour_gone: bool,
+    /// Did it end because a neighboring server ended? Nobody runs that
+    /// server's cells anymore, so this one cannot go on alone.
+    pub neighbor_gone: bool,
 }
 
 struct Shared {
@@ -139,7 +139,7 @@ fn run(
     let first = authority.game.next_tick();
     let end = ticks.map_or(u64::MAX, |ticks| first.saturating_add(ticks));
     let start = Instant::now();
-    let (mut slipped, mut neighbour_gone) = (0, false);
+    let (mut slipped, mut neighbor_gone) = (0, false);
     authority.publish();
     while !shared.stop.load(Ordering::Acquire) && authority.game.next_tick() < end {
         let run = authority.game.next_tick() - first;
@@ -156,8 +156,8 @@ fn run(
             slipped += due - run - 1;
         }
         match authority.step() {
-            Err(SimError::NeighbourGone) => {
-                neighbour_gone = true;
+            Err(SimError::NeighborGone) => {
+                neighbor_gone = true;
                 break;
             }
             result => result?,
@@ -171,6 +171,6 @@ fn run(
     Ok(Finished {
         authority,
         slipped,
-        neighbour_gone,
+        neighbor_gone,
     })
 }

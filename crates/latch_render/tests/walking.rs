@@ -8,7 +8,7 @@ use latch_render::{
 fn steps(yaw: f64) -> Vec<LevelBox> {
     let axis = DQuat::from_rotation_y(yaw.to_radians()) * V::X;
     let slab = |x: f64, w: f64, y: f64| {
-        LevelBox::metres((axis * x + V::Y * (y - 0.02)).to_array(), [w, 0.04, 3.])
+        LevelBox::meters((axis * x + V::Y * (y - 0.02)).to_array(), [w, 0.04, 3.])
             .unwrap()
             .rotated([0., yaw, 0.])
             .unwrap()
@@ -44,8 +44,8 @@ fn gaps_walls_misaligned_treads_and_ramps_do_not_bridge() {
     let p = V::new(1.35, 0.9, 0.);
     for replacement in [
         None,
-        Some(LevelBox::metres([1.35, 0.88, 5.], [0.3, 0.04, 2.]).unwrap()),
-        Some(LevelBox::metres([1.35, 0.88, 0.], [0.22, 0.04, 2.]).unwrap()),
+        Some(LevelBox::meters([1.35, 0.88, 5.], [0.3, 0.04, 2.]).unwrap()),
+        Some(LevelBox::meters([1.35, 0.88, 0.], [0.22, 0.04, 2.]).unwrap()),
     ] {
         let mut v = steps(0.);
         v.remove(5);
@@ -53,9 +53,9 @@ fn gaps_walls_misaligned_treads_and_ramps_do_not_bridge() {
         assert!(Terrain::new(v).flight(p).is_none());
     }
     let mut v = steps(0.);
-    v.push(LevelBox::metres([1.35, 1.4, 0.], [0.08, 2.8, 3.]).unwrap());
+    v.push(LevelBox::meters([1.35, 1.4, 0.], [0.08, 2.8, 3.]).unwrap());
     assert!(Terrain::new(v).flight(p).is_none());
-    let t = Terrain::new([LevelBox::metres([0.; 3], [4., 0.1, 2.])
+    let t = Terrain::new([LevelBox::meters([0.; 3], [4., 0.1, 2.])
         .unwrap()
         .rotated([0., 0., 22.])
         .unwrap()]);
@@ -63,10 +63,10 @@ fn gaps_walls_misaligned_treads_and_ramps_do_not_bridge() {
 }
 
 #[test]
-fn kerb_settles_and_discontinuities_are_not_steps() {
+fn curb_settles_and_discontinuities_are_not_steps() {
     let t = Terrain::new([
-        LevelBox::metres([-1., -0.05, 0.], [2., 0.1, 2.]).unwrap(),
-        LevelBox::metres([1., 0.15, 0.], [2., 0.1, 2.]).unwrap(),
+        LevelBox::meters([-1., -0.05, 0.], [2., 0.1, 2.]).unwrap(),
+        LevelBox::meters([1., 0.15, 0.], [2., 0.1, 2.]).unwrap(),
     ]);
     let mut w = Walker::default();
     w.advance(&t, -V::X * 0.01, Travel::Supported);
@@ -139,7 +139,7 @@ fn scene_does_not_write_state_or_duplicate_contacts_across_replay() {
     }
     g.spawn_body(
         k,
-        Position::metres(-0.9, 0.9, 0.).unwrap(),
+        Position::meters(-0.9, 0.9, 0.).unwrap(),
         Body::capsule(0.3, 1.8).unwrap(),
     )
     .unwrap();
@@ -153,7 +153,7 @@ fn scene_does_not_write_state_or_duplicate_contacts_across_replay() {
             s.capture(g.simulation());
         }
         for _ in 0..170 {
-            let mut v = Velocity::metres_per_second(1.2, 0., 0.).unwrap();
+            let mut v = Velocity::meters_per_second(1.2, 0., 0.).unwrap();
             v.y = g.get::<Velocity>(k).unwrap().y;
             g.input(k, v);
             g.step().unwrap();
@@ -178,13 +178,13 @@ fn attached_parts_share_one_plain_beat_and_an_off_switch() {
     let mut s = Scene::new(10., 10., 10.).unwrap();
     g.spawn_box(
         Key(1),
-        LevelBox::metres([0., -0.1, 0.], [10., 0.2, 3.]).unwrap(),
+        LevelBox::meters([0., -0.1, 0.], [10., 0.2, 3.]).unwrap(),
     )
     .unwrap();
     let k = Key(2);
     g.spawn_body(
         k,
-        Position::metres(0., 0.9, 0.).unwrap(),
+        Position::meters(0., 0.9, 0.).unwrap(),
         Body::capsule(0.3, 1.8).unwrap(),
     )
     .unwrap();
@@ -197,7 +197,7 @@ fn attached_parts_share_one_plain_beat_and_an_off_switch() {
     for enabled in [true, false] {
         s.weight_shift(k, enabled);
         for _ in 0..40 {
-            g.input(k, Velocity::metres_per_second(1., 0., 0.).unwrap());
+            g.input(k, Velocity::meters_per_second(1., 0., 0.).unwrap());
             g.step().unwrap();
             s.capture(g.simulation());
         }
@@ -245,7 +245,7 @@ fn moving_boxes_do_not_change_other_poses_or_contacts() {
             game.spawn_box(Key(index as u64), shape).unwrap();
         }
         let door = |tick: f64| {
-            LevelBox::metres(
+            LevelBox::meters(
                 [tick * 0.01, 1., door_distance.unwrap_or(80.)],
                 [0.3, 2., 0.2],
             )
@@ -254,7 +254,7 @@ fn moving_boxes_do_not_change_other_poses_or_contacts() {
         game.spawn_box(Key(21), door(0.)).unwrap();
         game.spawn_body(
             player,
-            Position::metres(-0.9, 0.9, 0.).unwrap(),
+            Position::meters(-0.9, 0.9, 0.).unwrap(),
             Body::capsule(0.3, 1.8).unwrap(),
         )
         .unwrap();
@@ -265,7 +265,7 @@ fn moving_boxes_do_not_change_other_poses_or_contacts() {
                 if door_distance.is_some() {
                     game.input(Key(21), door(tick as f64));
                 }
-                let mut velocity = Velocity::metres_per_second(
+                let mut velocity = Velocity::meters_per_second(
                     if (108..145).contains(&tick) { 0. } else { 1.2 },
                     0.,
                     0.,
@@ -320,11 +320,11 @@ fn sudden_stop_after_a_bound_stands_tall_on_both_soles() {
 }
 
 #[test]
-fn stacked_flights_and_long_probes_choose_the_correct_storey() {
+fn stacked_flights_and_long_probes_choose_the_correct_story() {
     let mut boxes = steps(0.);
     for index in 0..10 {
         boxes.push(
-            LevelBox::metres(
+            LevelBox::meters(
                 [
                     0.15 + 0.3 * index as f64,
                     6.98 + 0.14 * (index + 1) as f64,
@@ -335,7 +335,7 @@ fn stacked_flights_and_long_probes_choose_the_correct_storey() {
             .unwrap(),
         );
     }
-    boxes.push(LevelBox::metres([-1., 6.98, 0.], [2., 0.04, 2.]).unwrap());
+    boxes.push(LevelBox::meters([-1., 6.98, 0.], [2., 0.04, 2.]).unwrap());
     let terrain = Terrain::new(boxes);
     let point = V::new(1.35, 0.9, 0.);
     assert!((terrain.flight(point).unwrap().rise - 0.18).abs() < 0.001);
@@ -412,9 +412,9 @@ fn custom_figure_blends_in_and_drops_the_despawned_pose() {
 #[test]
 fn crossing_cache_boundaries_keeps_the_grade_and_replacing_support_eases() {
     let flight = |lift: f64| {
-        let approach = LevelBox::metres([-1., lift - 0.02, 0.], [2., 0.04, 2.]).unwrap();
+        let approach = LevelBox::meters([-1., lift - 0.02, 0.], [2., 0.04, 2.]).unwrap();
         Terrain::new(std::iter::once(approach).chain((0..60).map(|index| {
-            LevelBox::metres(
+            LevelBox::meters(
                 [
                     0.15 + 0.3 * index as f64,
                     lift + 0.18 * (index + 1) as f64 - 0.02,
@@ -455,12 +455,12 @@ fn deep_rewind_and_new_simulation_start_a_fresh_walk() {
         let mut game = Game::new();
         game.spawn_box(
             Key(2),
-            LevelBox::metres([0., -0.1, 0.], [40., 0.2, 4.]).unwrap(),
+            LevelBox::meters([0., -0.1, 0.], [40., 0.2, 4.]).unwrap(),
         )
         .unwrap();
         game.spawn_body(
             player,
-            Position::metres(0., 0.9, 0.).unwrap(),
+            Position::meters(0., 0.9, 0.).unwrap(),
             Body::capsule(0.3, 1.8).unwrap(),
         )
         .unwrap();
@@ -473,7 +473,7 @@ fn deep_rewind_and_new_simulation_start_a_fresh_walk() {
         scene.capture(game.simulation());
         let mut contacts = 0;
         for _ in 0..ticks {
-            game.input(player, Velocity::metres_per_second(1.5, 0., 0.).unwrap());
+            game.input(player, Velocity::meters_per_second(1.5, 0., 0.).unwrap());
             game.step().unwrap();
             scene.capture(game.simulation());
             contacts += scene

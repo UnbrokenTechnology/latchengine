@@ -118,12 +118,12 @@ impl Relations {
     }
 }
 
-/// Centre distance up to which two bodies are related.
+/// Center distance up to which two bodies are related.
 fn contact(a: &Body, b: &Body, margin: u32) -> f32 {
     reach(a, b) + margin as f32
 }
 
-/// Centre distance at which two spheres touch.
+/// Center distance at which two spheres touch.
 #[inline]
 pub(crate) fn reach(a: &Body, b: &Body) -> f32 {
     (a.diameter as f32 + b.diameter as f32) * 0.5

@@ -5,7 +5,7 @@
 //! one cannot carry more than its own mass times its speed. Pressed between
 //! two bodies 1,000 times as heavy, it would need thousands of passes to make
 //! the second one feel the first. So the light body looks for the one motion
-//! at which all pushes on it balance, with each heavier neighbour giving way
+//! at which all pushes on it balance, with each heavier neighbor giving way
 //! as much as its mass asks for, and leaves each of them its push. They take
 //! it in the next pass, so influence still travels one relation per pass.
 //!
@@ -63,7 +63,7 @@ impl Press {
     }
 }
 
-/// A heavier neighbour as the previous pass left it.
+/// A heavier neighbor as the previous pass left it.
 pub(crate) struct Heavier {
     /// Where the light body's list has this relation.
     pub entry: usize,
@@ -79,7 +79,7 @@ pub(crate) struct Light<'a> {
     pub state: &'a PassState,
     /// Its momentum if none of the heavier ones pushed, as a displacement.
     pub free: Fixed3,
-    /// What it left for its neighbours in the previous pass, by entry.
+    /// What it left for its neighbors in the previous pass, by entry.
     pub pressed: &'a [Press],
 }
 
@@ -120,7 +120,7 @@ impl Scratch for Contacts {
 }
 
 impl Light<'_> {
-    /// Solve the contacts with all `heavier` neighbours. Returns what their
+    /// Solve the contacts with all `heavier` neighbors. Returns what their
     /// pushes add to the light body's momentum, and leaves them theirs in
     /// `press` (by entry).
     pub(super) fn press(&self, heavier: &mut [Heavier], press: &mut [Press], model: &ContactModel, contacts: &mut Contacts) -> Fixed3 {
@@ -173,7 +173,7 @@ impl Light<'_> {
         let motion = [0, 1, 2].map(|k| (x[k] - theirs[k]) as f32);
         let normal = match first_touch(pair.start, motion, pair.reach) {
             Some((_, at)) => pair.unit(at),
-            // They do not meet any more because this push keeps them apart.
+            // They do not meet anymore because this push keeps them apart.
             None if old.pushes() => old.normal,
             None => return None,
         };
@@ -198,7 +198,7 @@ impl Light<'_> {
         let resting = if height == 0.0 { true_ratio } else { ratio(height) };
         if height < 0.0 {
             // This body is the ground the other rests on and takes nothing
-            // from it, except where it moves towards the other: ground that
+            // from it, except where it moves toward the other: ground that
             // rises would lift any weight.
             planes.push(Plane { normal, bound: bound_now, stiff: (resting / n).min(RIGID) });
             planes.push(Plane { normal, bound: 0.0, stiff: ((true_ratio - resting) / n).min(RIGID) });

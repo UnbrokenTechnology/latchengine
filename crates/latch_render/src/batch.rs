@@ -23,7 +23,7 @@ pub struct DrawStats {
 }
 struct Targets {
     size: (u32, u32),
-    colour: TextureView,
+    color: TextureView,
     depth: TextureView,
 }
 fn texture(
@@ -239,7 +239,7 @@ impl Batch {
         if self.targets.as_ref().map(|t| t.size) != Some(size) {
             self.targets = Some(Targets {
                 size,
-                colour: texture(d, size, target.format(), SAMPLES),
+                color: texture(d, size, target.format(), SAMPLES),
                 depth: texture(d, size, DEPTH, SAMPLES),
             });
         }
@@ -324,8 +324,8 @@ impl Batch {
         stats.gpu_capacity_bytes = self.buffers.iter().map(|b| b.size() as usize).sum();
         let output = target.create_view(&Default::default());
         let mut encoder = d.create_command_encoder(&Default::default());
-        let colours = [Some(RenderPassColorAttachment {
-            view: &targets.colour,
+        let colors = [Some(RenderPassColorAttachment {
+            view: &targets.color,
             resolve_target: Some(&output),
             ops: Operations {
                 load: LoadOp::Clear(Color::BLACK),
@@ -337,7 +337,7 @@ impl Batch {
                 continue;
             }
             let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                color_attachments: if shadow { &[] } else { &colours },
+                color_attachments: if shadow { &[] } else { &colors },
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
                     view: if shadow { &self.map } else { &targets.depth },
                     depth_ops: Some(Operations {

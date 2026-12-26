@@ -2,7 +2,7 @@
 //
 // A pile settles and falls asleep, then its floor is taken away. Both halves
 // start from the same sleeping grains:
-//   left   TODAY:  every grain wakes and is solved against its neighbours
+//   left   TODAY:  every grain wakes and is solved against its neighbors
 //   right  LOCKED: the pile is one body (ResolverConfig::lock_sleeping)
 //
 // Run: cargo run --release -p latch_runtime --example poc6_locked_sleep -- --out DIR

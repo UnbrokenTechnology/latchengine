@@ -48,7 +48,7 @@ impl WakeMemory {
 
 /// Wake when remaining fixed would ignore a strike, keep a contact
 /// compressed beyond its rest allowance or leave a body unsupported.
-/// Strikes act during the passes. A local contact wakes only its neighbour.
+/// Strikes act during the passes. A local contact wakes only its neighbor.
 ///
 /// A floor change or an explicit wake also starts a support wave. Cross
 /// still-awake intermediates too. Limit each wave to the ordinary pass
