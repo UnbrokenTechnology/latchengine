@@ -21,3 +21,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libudev-dev libasound2-dev pkg-config
           cargo test -p latch_runtime --tests
+
+  # The headless job already replays the recorded games on Linux.
+  same-bits:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Recorded games give the recorded bits
+        run: cargo test -p latch_net --test golden_replay -- --nocapture
